@@ -20,6 +20,7 @@ lang-derive = { path = "./lang-derive" }
 testing = []
 
 [dev-dependencies]
+lazy_static = "1.4.0"
 arbitrary = "1.4.1"
 arbtest = "0.3.1"
 insta = { version = "1.48", features = ["yaml"] }
