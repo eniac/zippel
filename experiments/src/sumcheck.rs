@@ -254,7 +254,7 @@ mod cross_tests {
     use ark_bls12_381::Fr;
     use ark_ff::{One, UniformRand};
     use ark_poly::DenseMultilinearExtension;
-    use backend::poly_variant::{DenseMle, PolyVariant};
+    use backend::poly::variant::{DenseMle, PolyVariant};
     use backend::{ArkBls12_381, Value};
     use std::sync::Arc;
 

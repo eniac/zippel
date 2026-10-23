@@ -2,7 +2,7 @@
 pub mod error;
 
 use backend::PolyTyp;
-use backend::op::{GOp, HOp, Op, Ref};
+use backend::ir::op::{GOp, HOp, Op, Ref};
 use backend::{ATyp, Backend, Field, SelectedEvalShape, Value};
 use error::EvalError;
 use lang::ast::{BinOp, Exclusion};
@@ -848,7 +848,7 @@ mod graph_tests;
 mod tests {
     use super::*;
     use backend::ArkBn254;
-    use backend::op::mk;
+    use backend::ir::op::mk;
     use rand::rngs::ThreadRng;
 
     type Fr = <ArkBn254 as Backend>::F;
