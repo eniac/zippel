@@ -1,7 +1,7 @@
 use ark_ff::Zero;
 use ark_std::UniformRand;
 use backend::VirtualPolynomial;
-use backend::{ArkBls12_381, ArkConfig, Value};
+use backend::{ArkBls12_381, Backend, Value};
 use lang::id::Vid;
 use share::Ctx;
 
@@ -9,7 +9,7 @@ use crate::common;
 use crate::common::size;
 
 fn make_inputs(sizes: &Ctx<lang::id::Tid, usize>) -> Ctx<Vid, Value<ArkBls12_381>> {
-    type F = <ArkBls12_381 as ArkConfig>::F;
+    type F = <ArkBls12_381 as Backend>::F;
     let num_vars = size(sizes, "NUM_VARS");
 
     let eval_count = 1usize << num_vars;

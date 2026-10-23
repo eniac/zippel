@@ -25,7 +25,7 @@ pub mod zippel_side {
     use super::*;
     use ark_ff::Zero;
     use ark_std::UniformRand;
-    use backend::{ArkBls12_381, ArkConfig, Value, VirtualPolynomial};
+    use backend::{ArkBls12_381, Backend, Value, VirtualPolynomial};
     use lang::id::{Tid, Vid};
     use share::Ctx;
     use std::path::PathBuf;
@@ -110,7 +110,7 @@ pub mod zippel_side {
         /// verifier graph fails to execute, or if the verifier rejects the
         /// honestly generated proof.
         pub fn time_protocol(&mut self) -> Timing {
-            type F = <ArkBls12_381 as ArkConfig>::F;
+            type F = <ArkBls12_381 as Backend>::F;
             let nv = self.num_vars;
             let md = self.max_degree;
             let eval_count = 1usize << nv;
