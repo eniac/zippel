@@ -426,7 +426,7 @@ impl fmt::Display for UniformityPropagation {
 mod tests {
     use super::*;
     use crate::QualifierPropagation;
-    use backend::op::mk;
+    use backend::ir::op::mk;
     use log::debug;
 
     fn op_ancestors_of<C: AnalysisBackend>(

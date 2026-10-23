@@ -326,7 +326,7 @@ mod tests {
     fn test_add_op_eval_univariate_batched() {
         use crate::Var;
         use ark_bls12_381::Fr;
-        use backend::op::mk;
+        use backend::ir::op::mk;
         use graph::Ref;
         use lang::typ::Qualifier;
         use petgraph::graph::NodeIndex;
@@ -420,7 +420,7 @@ mod tests {
         // p(x) = 3 + 5x evaluated at [7, 11] should give [38, 58].
         use crate::Var;
         use ark_bls12_381::Fr;
-        use backend::op::mk;
+        use backend::ir::op::mk;
         use lang::typ::Qualifier;
         use petgraph::graph::NodeIndex;
 
@@ -543,12 +543,12 @@ mod tests {
 
         let var = Var::from_node(NodeIndex::new(2), ATyp::scalar(), Qualifier::Witness);
         let op: GOp<ArkBls12_381> = Op::Evaluate(
-            backend::op::mk::<ArkBls12_381>(Op::Ref(
+            backend::ir::op::mk::<ArkBls12_381>(Op::Ref(
                 graph::Ref::new(NodeIndex::new(0)),
                 ATyp::Poly(PolyTyp::General { vars: 2, degree: 2 }),
             )),
             None,
-            Some(backend::op::mk::<ArkBls12_381>(Op::Ref(
+            Some(backend::ir::op::mk::<ArkBls12_381>(Op::Ref(
                 graph::Ref::new(NodeIndex::new(1)),
                 ATyp::Poly(PolyTyp::Uni { degree: 1 }),
             ))),
@@ -601,12 +601,12 @@ mod tests {
             Qualifier::Witness,
         );
         let op: GOp<ArkBls12_381> = Op::Evaluate(
-            backend::op::mk::<ArkBls12_381>(Op::Ref(
+            backend::ir::op::mk::<ArkBls12_381>(Op::Ref(
                 graph::Ref::new(NodeIndex::new(0)),
                 ATyp::Poly(PolyTyp::General { vars: 3, degree: 1 }),
             )),
             None,
-            Some(backend::op::mk::<ArkBls12_381>(Op::Ref(
+            Some(backend::ir::op::mk::<ArkBls12_381>(Op::Ref(
                 graph::Ref::new(NodeIndex::new(1)),
                 ATyp::Poly(PolyTyp::Uni { degree: 0 }),
             ))),
@@ -658,12 +658,12 @@ mod tests {
 
         let var = Var::from_node(NodeIndex::new(2), ATyp::scalar(), Qualifier::Witness);
         let op: GOp<ArkBls12_381> = Op::Evaluate(
-            backend::op::mk::<ArkBls12_381>(Op::Ref(
+            backend::ir::op::mk::<ArkBls12_381>(Op::Ref(
                 graph::Ref::new(NodeIndex::new(0)),
                 ATyp::Poly(PolyTyp::Mle { vars: 2 }),
             )),
             None,
-            Some(backend::op::mk::<ArkBls12_381>(Op::Ref(
+            Some(backend::ir::op::mk::<ArkBls12_381>(Op::Ref(
                 graph::Ref::new(NodeIndex::new(1)),
                 ATyp::Poly(PolyTyp::Uni { degree: 1 }),
             ))),
@@ -711,12 +711,12 @@ mod tests {
             Qualifier::Witness,
         );
         let op: GOp<ArkBls12_381> = Op::Evaluate(
-            backend::op::mk::<ArkBls12_381>(Op::Ref(
+            backend::ir::op::mk::<ArkBls12_381>(Op::Ref(
                 graph::Ref::new(NodeIndex::new(0)),
                 ATyp::Poly(PolyTyp::Mle { vars: 3 }),
             )),
             None,
-            Some(backend::op::mk::<ArkBls12_381>(Op::Ref(
+            Some(backend::ir::op::mk::<ArkBls12_381>(Op::Ref(
                 graph::Ref::new(NodeIndex::new(1)),
                 ATyp::Poly(PolyTyp::Uni { degree: 0 }),
             ))),
