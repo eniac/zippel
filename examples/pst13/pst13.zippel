@@ -44,7 +44,7 @@ fn eq_mle<F: Field, N: Size, K: 2..N + 1>(instance z: [F; K]) -> [F; 2 ^ K] {
 // =============================================================================
 fn pst13_commit<G1: Group, G2: Group, GT: Pairing<G1, G2>, F: Scalar<G1, G2>, N: Size>(
     witness p: [F; 2 ^ N],
-    instance ck_N: [G1; 2 ^ N],
+    pkey ck_N: [G1; 2 ^ N],
 ) -> G1 {
     dot(p, ck_N)
 }
@@ -55,7 +55,7 @@ fn pst13_commit<G1: Group, G2: Group, GT: Pairing<G1, G2>, F: Scalar<G1, G2>, N:
 // =============================================================================
 fn pst13_open_rounds<G1: Group, G2: Group, GT: Pairing<G1, G2>, F: Scalar<G1, G2>>(
     witness p_curr: [F; 2],
-    instance ck_curr: [G1; 2],
+    pkey ck_curr: [G1; 2],
     instance _z_curr: [F; 1],
 ) -> [G1; 1] {
     let ck_0 = ck_curr[0..1] + ck_curr[1..2];
@@ -80,7 +80,7 @@ fn pst13_open_rounds<
     F: Scalar<G1, G2>,
     N: Size,
     K: 2..N + 1,
->(witness p_curr: [F; 2 ^ K], instance ck_curr: [G1; 2 ^ K], instance z_curr: [F; K]) -> [G1; K] {
+>(witness p_curr: [F; 2 ^ K], pkey ck_curr: [G1; 2 ^ K], instance z_curr: [F; K]) -> [G1; K] {
     // ck_{K-1}[i] = ck_curr[i] + ck_curr[i + 2^(K-1)] (Lagrange-basis split).
     let ck_lo = ck_curr[0..2 ^ (K - 1)];
     let ck_hi = ck_curr[2 ^ (K - 1)..2 ^ K];
@@ -104,8 +104,8 @@ fn pst13_open_rounds<
 //   Verifier checks ONE fused multi_pairing:
 //       dot([c_p − y·g, −π_1, ..., −π_N], [h, α_H[1] − z_1·h, ..., α_H[N] − z_N·h]) == 0_GT.
 //
-// All proving-key material (ck_N, alpha_H, g_gen, h_gen) is instance; the
-// polynomial p is witness; (z, y) is the instance statement.
+// The verifier key (alpha_H, g_gen, h_gen) is vkey and the prover's key ck_N
+// is pkey; the polynomial p is witness; (z, y) is the instance statement.
 // =============================================================================
 proto pst13<G1: Group, G2: Group, GT: Pairing<G1, G2>, F: Scalar<G1, G2>, N: Size>(
     witness p: [F; 2 ^ N], // polynomial coefficients indexed by {0,1}^N
@@ -113,14 +113,14 @@ proto pst13<G1: Group, G2: Group, GT: Pairing<G1, G2>, F: Scalar<G1, G2>, N: Siz
     instance y: F, // claimed evaluation p(z)
     // ck_N is the prover's commitment key; the verifier doesn't reference
     // it (only α_H, g_gen, h_gen enter the pairing check). Marking it
-    // `extra` keeps it out of the verifier's FS sponge — at N=16 this
+    // `pkey` keeps it out of the verifier's FS sponge — at N=16 this
     // is ~3 MB of G1 the verifier would otherwise hash for no reason.
     // The verifier's binding to ck_N flows through c_p (committed via
     // `pst13_commit(p, ck_N)`) and the recursion's structure.
-    extra ck_N: [G1; 2 ^ N], // [eq_N(α, i)·G  for i in {0,1}^N]
-    instance g_gen: G1,
-    instance h_gen: G2,
-    instance alpha_H: [G2; N], // [α_i · H  for i in 1..N]
+    pkey ck_N: [G1; 2 ^ N], // [eq_N(α, i)·G  for i in {0,1}^N]
+    vkey g_gen: G1,
+    vkey h_gen: G2,
+    vkey alpha_H: [G2; N], // [α_i · H  for i in 1..N]
 ) where
     // Trusted setup: sample the trapdoor α, then derive ck_N and alpha_H
     // as their Lagrange-basis expansions.

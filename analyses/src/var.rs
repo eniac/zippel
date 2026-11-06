@@ -21,7 +21,7 @@ pub struct Var {
     /// Type of the value at `index` (already narrowed by `with_index`).
     pub typ: ATyp,
     /// Qualifier assigned to `reference` by qualifier propagation
-    /// (`Witness`/`Instance`/`Local`/`Extra`).
+    /// (`Witness`/`Instance`/`VKey`/`Local`/`PKey`).
     pub qualifier: Qualifier,
     /// Source-level variable name. For `Node::Arg` Vars this is the
     /// argument's `Vid`; for transcript-source Vars it is the log-variable
@@ -79,9 +79,9 @@ impl Var {
     pub fn is_witness(&self) -> bool {
         self.qualifier.is_witness()
     }
-    /// Whether this slot is verifier-visible instance data.
-    pub fn is_instance(&self) -> bool {
-        self.qualifier.is_instance()
+    /// Whether this slot is verifier-visible public data (`vkey` or `instance`).
+    pub fn is_public(&self) -> bool {
+        self.qualifier.is_public()
     }
     /// Whether this slot is a prover-internal local (eliminated first during
     /// Gröbner elimination).

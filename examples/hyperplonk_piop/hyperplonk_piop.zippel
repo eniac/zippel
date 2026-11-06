@@ -8,9 +8,10 @@
 // below picks up the new size via its <S: Size, N: 2^S> parameters; no
 // edits needed in this file.
 //
-// Note: phase 2's k=2 fold randomness r2, the universal-hash r, and the
-// per-column s_id / s_sigma index encodings are computed by the driver
-// (simulating Fiat-Shamir) and passed in as instance inputs. The three
+// Note: phase 2's k=2 fold randomness r2 and the universal-hash r are
+// computed by the driver (simulating Fiat-Shamir) and passed in as instance
+// inputs; the selectors and the per-column s_id / s_sigma index encodings are
+// vkey inputs. The three
 // per-column rational product trees v_a_evs, v_b_evs, v_c_evs and the
 // inverses of their denominators are prover witnesses, constrained by the
 // where clause. The gate-identity ZeroCheck randomness tau is drawn inside
@@ -50,11 +51,11 @@ fn gate_round<F: Field, S: Size, N: 2 ^ S>(
     instance a_evs: [F; N],
     instance b_evs: [F; N],
     instance c_evs: [F; N],
-    instance q_l_evs: [F; N],
-    instance q_r_evs: [F; N],
-    instance q_o_evs: [F; N],
-    instance q_m_evs: [F; N],
-    instance q_c_evs: [F; N],
+    vkey q_l_evs: [F; N],
+    vkey q_r_evs: [F; N],
+    vkey q_o_evs: [F; N],
+    vkey q_m_evs: [F; N],
+    vkey q_c_evs: [F; N],
     instance eq_tau_evs: [F; N],
 ) -> Unit {
     let residual_poly = eval(curr_poly, [round_challenge]);
@@ -96,11 +97,11 @@ fn gate_round<F: Field, S: Size, V: 3..S + 1, N: 2 ^ S>(
     instance a_evs: [F; N],
     instance b_evs: [F; N],
     instance c_evs: [F; N],
-    instance q_l_evs: [F; N],
-    instance q_r_evs: [F; N],
-    instance q_o_evs: [F; N],
-    instance q_m_evs: [F; N],
-    instance q_c_evs: [F; N],
+    vkey q_l_evs: [F; N],
+    vkey q_r_evs: [F; N],
+    vkey q_o_evs: [F; N],
+    vkey q_m_evs: [F; N],
+    vkey q_c_evs: [F; N],
     instance eq_tau_evs: [F; N],
 ) -> Unit {
     let residual_poly = eval(curr_poly, [round_challenge]);
@@ -292,11 +293,11 @@ fn gate_identity<F: Field, S: Size, N: 2 ^ S>(
     instance a: [F; N],
     instance b: [F; N],
     instance c: [F; N],
-    instance ql: [F; N],
-    instance qr: [F; N],
-    instance qo: [F; N],
-    instance qm: [F; N],
-    instance qc: [F; N],
+    vkey ql: [F; N],
+    vkey qr: [F; N],
+    vkey qo: [F; N],
+    vkey qm: [F; N],
+    vkey qc: [F; N],
 ) -> [F; N] {
     [ql[i] * a[i] + qr[i] * b[i] + qo[i] * c[i] + qm[i] * a[i] * b[i] + qc[i] for i in 0..N]
 }
@@ -321,17 +322,17 @@ proto hyperplonk_piop<F: Field, S: Size, N: 2 ^ S>(
     instance a_evs: [F; N],
     instance b_evs: [F; N],
     instance c_evs: [F; N],
-    instance q_l_evs: [F; N],
-    instance q_r_evs: [F; N],
-    instance q_o_evs: [F; N],
-    instance q_m_evs: [F; N],
-    instance q_c_evs: [F; N],
-    instance s_id_a_evs: [F; N],
-    instance s_id_b_evs: [F; N],
-    instance s_id_c_evs: [F; N],
-    instance s_sigma_a_evs: [F; N],
-    instance s_sigma_b_evs: [F; N],
-    instance s_sigma_c_evs: [F; N],
+    vkey q_l_evs: [F; N],
+    vkey q_r_evs: [F; N],
+    vkey q_o_evs: [F; N],
+    vkey q_m_evs: [F; N],
+    vkey q_c_evs: [F; N],
+    vkey s_id_a_evs: [F; N],
+    vkey s_id_b_evs: [F; N],
+    vkey s_id_c_evs: [F; N],
+    vkey s_sigma_a_evs: [F; N],
+    vkey s_sigma_b_evs: [F; N],
+    vkey s_sigma_c_evs: [F; N],
     instance r2: F,
     instance r: F,
     witness v_a_evs: [F; 2 ^ (S + 1)],

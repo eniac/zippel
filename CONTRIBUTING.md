@@ -201,7 +201,7 @@ cargo zcheck examples/schnorr4/schnorr4.zippel
 `zippel-check` runs everything `compile` does, with no harness or inputs needed:
 parsing, the semantic checks, type checking, and splitting the protocol into
 prover and verifier programs. The last step rejects a `verify` that depends on a
-`witness`, an `extra` argument, or a `random` value, since the verifier never
+`witness`, a `pkey` argument, or a `random` value, since the verifier never
 sees those. Checking happens at concrete sizes: set a `Size` parameter with
 `--size NAME=VALUE` (repeatable). For parameters you leave unset, `zippel-check`
 chooses small defaults where possible. If checking fails, try supplying sizes
@@ -258,7 +258,7 @@ Adapt this module to your protocol:
 - Choose the concrete curve in `ExampleSpec<...>` and use the same curve for the
   input values.
 - Set `source` to your `.zippel` file's path from the repository root.
-- In `make_inputs`, return a value for every `witness`, `instance`, and `extra`
+- In `make_inputs`, return a value for every `witness`, `instance`, `vkey`, and `pkey`
   argument. The keys must be the exact argument names in the source. Compute
   public claims from the generated witness, as `h` is computed from `x` above,
   so the resulting instance satisfies your relation.

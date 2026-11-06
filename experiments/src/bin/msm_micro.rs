@@ -43,7 +43,7 @@ struct Args {
 const ONE_MSM: &str = "
 proto msm1<G1: Group, G2: Group, GT: Pairing<G1, G2>, F: Scalar<G1, G2>, N: Size>(
     witness s1: [F; N],
-    extra b1: [G1; N],
+    pkey b1: [G1; N],
 ) where 1 == 1 {
     c <- dot(s1, b1);
     verify(c == c)
@@ -54,9 +54,9 @@ proto msm3<G1: Group, G2: Group, GT: Pairing<G1, G2>, F: Scalar<G1, G2>, N: Size
     witness s1: [F; N],
     witness s2: [F; N],
     witness s3: [F; N],
-    extra b1: [G1; N],
-    extra b2: [G1; N],
-    extra b3: [G1; N],
+    pkey b1: [G1; N],
+    pkey b2: [G1; N],
+    pkey b3: [G1; N],
 ) where 1 == 1 {
     let d1 = dot(s1, b1);
     let d2 = dot(s2, b2);

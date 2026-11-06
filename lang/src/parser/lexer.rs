@@ -173,8 +173,10 @@ pub enum Token<'src> {
     KwInstance,
     /// `witness` — private qualifier (`Qualifier::Witness`).
     KwWitness,
-    /// `extra` — auxiliary qualifier (`Qualifier::Extra`).
-    KwExtra,
+    /// `pkey` — prover-only parameter qualifier (`Qualifier::PKey`).
+    KwPKey,
+    /// `vkey` — verifier-read parameter qualifier (`Qualifier::VKey`).
+    KwVKey,
     /// `Field` — field kind.
     KwField,
     /// `Group` — group kind.
@@ -284,7 +286,8 @@ impl<'src> Token<'src> {
             Token::KwWhere => Token::KwWhere,
             Token::KwInstance => Token::KwInstance,
             Token::KwWitness => Token::KwWitness,
-            Token::KwExtra => Token::KwExtra,
+            Token::KwPKey => Token::KwPKey,
+            Token::KwVKey => Token::KwVKey,
             Token::KwField => Token::KwField,
             Token::KwGroup => Token::KwGroup,
             Token::KwPairing => Token::KwPairing,
@@ -361,7 +364,8 @@ impl<'src> std::fmt::Display for Token<'src> {
             Token::KwWhere => write!(f, "where"),
             Token::KwInstance => write!(f, "instance"),
             Token::KwWitness => write!(f, "witness"),
-            Token::KwExtra => write!(f, "extra"),
+            Token::KwPKey => write!(f, "pkey"),
+            Token::KwVKey => write!(f, "vkey"),
             Token::KwField => write!(f, "Field"),
             Token::KwGroup => write!(f, "Group"),
             Token::KwPairing => write!(f, "Pairing"),
@@ -536,7 +540,8 @@ const KEYWORDS: &[(&str, Token<'static>)] = &[
     // Qualifier keywords
     ("instance", Token::KwInstance),
     ("witness", Token::KwWitness),
-    ("extra", Token::KwExtra),
+    ("pkey", Token::KwPKey),
+    ("vkey", Token::KwVKey),
     // Type keywords (uppercase)
     ("Field", Token::KwField),
     ("Group", Token::KwGroup),

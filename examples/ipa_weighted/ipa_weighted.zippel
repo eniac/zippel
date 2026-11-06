@@ -11,9 +11,9 @@
 // N_current: Current dimension of vectors g, h, a, b.
 // u_base_for_ipa: The 'u' base to be used for L,R commitments and base case check in this IPA run.
 fn ipa_recursive<G: Group, F: Scalar<G>>(
-    instance g_vec_k: [G; 1], // Current g bases for this round
-    instance h_vec_k: [G; 1], // Current h bases for this round
-    instance u_base_for_ipa: G, // The 'u' to use for this IPA instance's L,R, and base check
+    vkey g_vec_k: [G; 1], // Current g bases for this round
+    vkey h_vec_k: [G; 1], // Current h bases for this round
+    vkey u_base_for_ipa: G, // The 'u' to use for this IPA instance's L,R, and base check
     instance p_commitment_k: G, // Current P commitment for this round
     witness a_vec_k: [F; 1], // Prover's current 'a' vector (witness)
     witness b_vec_k: [F; 1], // Prover's current 'b' vector (witness)
@@ -24,7 +24,7 @@ fn ipa_recursive<G: Group, F: Scalar<G>>(
     final_a_scalar <- a_vec_k[0];
     final_b_scalar <- b_vec_k[0];
 
-    // Verifier recomputes these locally using its instance bases and the
+    // Verifier recomputes these locally using its vkey bases and the
     // proof-supplied final scalars. Soundness depends on it: ga, hb,
     // and ip_val_at_base are NOT proof elements.
     let ga = g_vec_k[0] * final_a_scalar;
@@ -39,9 +39,9 @@ fn ipa_recursive<G: Group, F: Scalar<G>>(
 }
 
 fn ipa_recursive<G: Group, F: Scalar<G>, S: Size, N_current: 1..S + 1>(
-    instance g_vec_k: [G; 2 ^ N_current], // Current g bases for this round
-    instance h_vec_k: [G; 2 ^ N_current], // Current h bases for this round
-    instance u_base_for_ipa: G, // The 'u' to use for this IPA instance's L,R, and base check
+    vkey g_vec_k: [G; 2 ^ N_current], // Current g bases for this round
+    vkey h_vec_k: [G; 2 ^ N_current], // Current h bases for this round
+    vkey u_base_for_ipa: G, // The 'u' to use for this IPA instance's L,R, and base check
     instance p_commitment_k: G, // Current P commitment for this round
     witness a_vec_k: [F; 2 ^ N_current], // Prover's current 'a' vector (witness)
     witness b_vec_k: [F; 2 ^ N_current], // Prover's current 'b' vector (witness)
@@ -55,7 +55,7 @@ fn ipa_recursive<G: Group, F: Scalar<G>, S: Size, N_current: 1..S + 1>(
     let b_p_lo = b_vec_k[0..2 ^ (N_current - 1)];
     let b_p_hi = b_vec_k[2 ^ (N_current - 1)..2 ^ N_current];
 
-    // Slice current g and h base vectors (these are instance for this round)
+    // Slice current g and h base vectors (these are vkey for this round)
     let g_v_lo = g_vec_k[0..2 ^ (N_current - 1)];
     let g_v_hi = g_vec_k[2 ^ (N_current - 1)..2 ^ N_current];
     let h_v_lo = h_vec_k[0..2 ^ (N_current - 1)];
@@ -104,15 +104,15 @@ fn ipa_recursive<G: Group, F: Scalar<G>, S: Size, N_current: 1..S + 1>(
 }
 
 proto ipa_wrapper<G: Group, F: Scalar<G>, S: Size, N_val_const: 2 ^ S>(
-    // --- Instance Inputs ---
-    instance g_vec: [G; N_val_const], // Corresponds to 'g' in the paper (vector of group elements)
-    instance h_vec: [G; N_val_const], // Corresponds to 'h' in the paper (vector of group elements)
+    // --- Public Inputs ---
+    vkey g_vec: [G; N_val_const], // Corresponds to 'g' in the paper (vector of group elements)
+    vkey h_vec: [G; N_val_const], // Corresponds to 'h' in the paper (vector of group elements)
     // Generator weighting factors (g_factors, h_factors in the Rust implementation)
     instance g_factors: [F; N_val_const],
     instance h_factors: [F; N_val_const],
     instance p_initial_commitment: G, // Corresponds to 'P' in the paper
     instance ip_val_claimed: F, // Corresponds to 'c' (the inner product value) in the paper
-    instance u_aux_base: G, // Corresponds to 'u' in the paper
+    vkey u_aux_base: G, // Corresponds to 'u' in the paper
 
     // --- Witness Inputs ---
     witness a_vec_witness: [
@@ -145,7 +145,7 @@ proto ipa_wrapper<G: Group, F: Scalar<G>, S: Size, N_val_const: 2 ^ S>(
 
     // 3. "Run Protocol 2 (ipa recursive) on Input(g, h, u^x, P'; a, b)"
     //    We call the assumed 'protocol_2' function.
-    //    The inputs g_vec, h_vec are the original instance base vectors.
+    //    The inputs g_vec, h_vec are the original vkey base vectors.
     //    u_raised_to_x and p_prime are the values computed above.
     //    a_vec_witness and b_vec_witness are the original witness vectors.
     // Apply generator weighting once at the start (g_factors, h_factors) to obtain

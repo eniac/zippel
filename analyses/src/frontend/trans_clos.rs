@@ -256,7 +256,7 @@ impl<C: ArkConfig + HasOpFactory> TransClos<C> {
             .into_iter()
             .filter_map(|n| match &dag[n] {
                 Node::Arg(name, typ, qual, _kind) => {
-                    if qual.is_instance() {
+                    if qual.is_public() {
                         let var = Var::new_named(Ref(n), name.0.clone(), typ.clone(), *qual);
                         Some(var)
                     } else {
@@ -540,7 +540,7 @@ mod tests {
             "prover should include witness args"
         );
         assert!(
-            tc.vars.iter().any(|p| p.is_instance()),
+            tc.vars.iter().any(|p| p.is_public()),
             "prover should include instance args"
         );
         assert!(!tc.clos.is_empty(), "clos should not be empty");
@@ -645,7 +645,7 @@ mod tests {
             "prover should see witness inputs"
         );
         assert!(
-            tc_prover.vars.iter().any(|p| p.is_instance()),
+            tc_prover.vars.iter().any(|p| p.is_public()),
             "prover should see instance inputs"
         );
     }
@@ -674,7 +674,7 @@ mod tests {
             "prover should see witness inputs"
         );
         assert!(
-            tc_prover.vars.iter().any(|p| p.is_instance()),
+            tc_prover.vars.iter().any(|p| p.is_public()),
             "prover should see instance inputs"
         );
     }
@@ -693,7 +693,7 @@ mod tests {
         let tc = TransClos::verifier(&g);
 
         assert!(
-            tc.vars.iter().all(|p| p.is_instance()),
+            tc.vars.iter().all(|p| p.is_public()),
             "verifier vars should all be instance, got: {:?}",
             tc.vars
         );

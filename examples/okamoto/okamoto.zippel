@@ -1,8 +1,8 @@
 proto pedersen_schnorr<G: Group, F: Scalar<G>>(
     witness x: F,
     witness r: F,
-    instance g: G,
-    instance h: G,
+    vkey g: G,
+    vkey h: G,
     instance comm: G,
 ) where comm == g * x + h * r {
     let rx = random<F>;

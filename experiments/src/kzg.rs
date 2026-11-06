@@ -24,14 +24,14 @@ pub const DEFAULT_N: usize = 4;
 /// baseline trusts its setup and doesn't re-verify it per call; this
 /// version makes the comparison apples-to-apples on the verifier side.
 ///
-/// Mirrors examples/kzg/kzg.zippel's `extra srs_g1` decision so that
+/// Mirrors examples/kzg/kzg.zippel's `pkey srs_g1` decision so that
 /// the only meaningful difference is the `where` clause (which is what
 /// the diagnostic is supposed to isolate). N is the type-parameter
 /// default; the caller still rebinds it via `sizes.insert("N", n)`.
 fn render_zippel_source_no_srs_check() -> &'static str {
     r#"proto kzg<G1: Group, G2: Group, GT: Pairing<G1, G2>, F: Scalar<G1, G2>, N: Size>
-        (witness poly_coeffs: [F; N], instance eval_point: F, instance eval_result: F, witness srs_g1: [G1; N],
-        instance gen_g1: G1, instance gen_g2: G2, instance srs_g2_s: G2)
+        (witness poly_coeffs: [F; N], instance eval_point: F, instance eval_result: F, pkey srs_g1: [G1; N],
+        vkey gen_g1: G1, vkey gen_g2: G2, vkey srs_g2_s: G2)
         where dot(poly_coeffs, [eval_point ^ i for i in 0..N]) == eval_result {
 
         let poly_x = poly(poly_coeffs);

@@ -7,19 +7,19 @@
 
 // Matrix-vector product for an m×N matrix (flat, row-major) times an N-vector.
 fn mat_vec<G: Group, F: Scalar<G>, N: Size, m: Size>(
-    instance mat: [F; m * N],
+    vkey mat: [F; m * N],
     instance v: [F; N],
 ) -> [F; m] {
     [reduce(+, [mat[i * N + j] * v[j] for j in 0..N]) for i in 0..m]
 }
 
 proto r1cs_sigma<G: Group, F: Scalar<G>, N: Size, n: Size, m: Size>(
-    // Instance inputs
-    instance ck: [G; m], // Commitment key (m generators)
-    instance h_base: G, // Blinding base
-    instance mat_A: [F; m * N], // Matrix A (m × N, flattened row-major)
-    instance mat_B: [F; m * N], // Matrix B
-    instance mat_C: [F; m * N], // Matrix C
+    // Public inputs
+    vkey ck: [G; m], // Commitment key (m generators)
+    vkey h_base: G, // Blinding base
+    vkey mat_A: [F; m * N], // Matrix A (m × N, flattened row-major)
+    vkey mat_B: [F; m * N], // Matrix B
+    vkey mat_C: [F; m * N], // Matrix C
     instance x: [F; n], // Instance input portion of z
 
     // Witness inputs

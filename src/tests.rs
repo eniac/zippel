@@ -465,6 +465,57 @@ fn verifier_projection_returns_source_diagnostics_for_private_dependencies() {
     }
 }
 
+#[test]
+fn the_verifier_may_read_vkey_but_not_pkey_arguments() {
+    let pkey = "proto leak<F: Field>(pkey s: F) where s == s { verify(s == s) }";
+    let protocol = ParsedSource::parse("pkey.zippel", pkey)
+        .unwrap()
+        .compile::<ArkBls12_381>(&Ctx::new(), CompileOptions::default())
+        .unwrap();
+    let error = protocol
+        .project_verifier()
+        .err()
+        .expect("private dependency");
+    assert_eq!(&pkey[error.diagnostics()[0].span.clone()], "s");
+
+    let vkey = "proto read<F: Field>(vkey s: F) where s == s { verify(s == s) }";
+    let protocol = ParsedSource::parse("vkey.zippel", vkey)
+        .unwrap()
+        .compile::<ArkBls12_381>(&Ctx::new(), CompileOptions::default())
+        .unwrap();
+    assert!(protocol.project_verifier().is_ok());
+}
+
+/// Schnorr with a `vkey` the checks never read: only the transcript sees `_k`.
+const VKEY_BOUND: &str = "
+proto bind<G: Group, F: Scalar<G>>(witness x: F, vkey _k: G, instance g: G, instance h: G) where h == g * x {
+    let r = random<F>;
+    u <- g * r;
+    c <- challenge<F>;
+    z <- r + x * c;
+    verify(g * z == u + h * c)
+}";
+
+/// Fiat–Shamir absorbs every `vkey` value, so a proof made under one key does not
+/// verify under another, even when no check reads the key.
+#[test]
+fn the_transcript_absorbs_vkey_arguments() {
+    use ark_std::UniformRand;
+    let protocol = compile_src(VKEY_BOUND);
+    let prover = protocol.project_prover();
+    let verifier = protocol.project_verifier().unwrap();
+    let mut rng = rand::rngs::OsRng;
+    let key = |k| (Vid("_k".to_string()), Value::g1(k));
+    let k1 = <ArkBls12_381 as ArkConfig>::G1::rand(&mut rng);
+    let k2 = <ArkBls12_381 as ArkConfig>::G1::rand(&mut rng);
+    let mut inputs = schnorr_inputs();
+    inputs.insert(&key(k1).0, &key(k1).1);
+    let proof = prover.prove(inputs.clone()).unwrap();
+    assert!(verifier.verify(proof.clone(), inputs.clone()).unwrap());
+    inputs.insert(&key(k2).0, &key(k2).1);
+    assert!(!verifier.verify(proof, inputs).unwrap());
+}
+
 /// Execution compilation preserves the graphs and transcript of full relation lowering.
 #[test]
 fn execution_matches_full_relation_lowering() {

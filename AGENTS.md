@@ -67,8 +67,10 @@ libraries.
 
 A `.zippel` file declares one or more `proto`s, generic over curve/field types
 (`G: Group`, `F: Scalar<G>`, `GT: Pairing<G1, G2>`), with arguments qualified
-`witness` (prover-secret), `instance` (public to both), or `extra` (prover-only,
-not part of the witness/transcript). An optional `where` clause states the
+`witness` (prover-secret), `instance` (the public statement), `vkey` (a public
+parameter the verifier reads, such as a verifying or commitment key; absorbed
+into the transcript like `instance`), or `pkey` (a prover-only parameter, such
+as a proving key; not part of the witness/transcript). An optional `where` clause states the
 relation being proven (used only by the static analyses, not executed). Inside
 the body: `random<T>` samples blinding values, `challenge<T>` draws a
 Fiat–Shamir challenge, `<-` both computes and appends a value to the transcript,

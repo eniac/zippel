@@ -5,7 +5,7 @@
 // C1 - C2 = h*r_diff.
 proto prove_pedersen_eq<G: Group, F: Scalar<G>>(
     witness r_diff: F, // The randomness of the difference commitment, r1 - r2
-    instance h: G, // Base for randomness
+    vkey h: G, // Base for randomness
     instance c1: G, // Commitment C1 = g*x + h*r1
     instance c2: G, // Commitment C2 = g*x + h*r2
 ) where c1 - c2 == h * r_diff {

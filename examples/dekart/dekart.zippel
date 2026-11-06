@@ -30,16 +30,16 @@ proto dekart<
     instance com_f: g1,
 
     // Public parameters
-    instance b_pow: [f; l_chunk],
-    instance gen_g1: g1,
-    instance gen_g2: g2,
-    instance srs_g2_tau: g2,
-    instance srs_g2_xi: g2,
-    instance xi_g1: g1,
-    instance s0_commit: g1,
-    extra srs_g1_lagr: [g1; n + 1], // [ℓ_i(τ)]_1 over the size-(n + 1) domain
-    extra srs_g1_h: [g1; h_deg + 1], // [τ^i]_1
-    extra v_star: [f; n + 1], // coefficients of V*(X) = 1 + X + ... + X^n
+    vkey b_pow: [f; l_chunk],
+    vkey gen_g1: g1,
+    vkey gen_g2: g2,
+    vkey srs_g2_tau: g2,
+    vkey srs_g2_xi: g2,
+    vkey xi_g1: g1,
+    vkey s0_commit: g1,
+    pkey srs_g1_lagr: [g1; n + 1], // [ℓ_i(τ)]_1 over the size-(n + 1) domain
+    pkey srs_g1_h: [g1; h_deg + 1], // [τ^i]_1
+    pkey v_star: [f; n + 1], // coefficients of V*(X) = 1 + X + ... + X^n
 ) where
     // Trusted setup: sample the trapdoors (τ, ξ) and derive the SRS.
     let tau = random<f>;

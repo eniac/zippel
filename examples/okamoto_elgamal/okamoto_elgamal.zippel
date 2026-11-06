@@ -2,8 +2,8 @@ proto okamoto_elgamal<G: Group, F: Scalar<G>>(
     // Perfectly binding ElGamal commitment: g must be a generator of G.
     witness x: F,
     witness r: F,
-    instance g: G,
-    instance h: G,
+    vkey g: G,
+    vkey h: G,
     instance c1: G,
     instance c2: G,
 ) where c1 == g * r && c2 == h * r + g * x {

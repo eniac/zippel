@@ -1,7 +1,7 @@
 // Helper function for Pedersen vector commitment: h*r + reduce(+, g_vec * x_vec)
 fn commit_vec<G: Group, F: Scalar<G>, S: Size, N: S>(
-    instance g_vec: [G; N],
-    instance h: G,
+    vkey g_vec: [G; N],
+    vkey h: G,
     instance x_vec: [F; N],
     instance r: F,
 ) -> G {
@@ -11,12 +11,7 @@ fn commit_vec<G: Group, F: Scalar<G>, S: Size, N: S>(
 }
 
 // Helper function for Pedersen scalar commitment: g*y + h*r
-fn commit_scalar<G: Group, F: Scalar<G>>(
-    instance g: G,
-    instance h: G,
-    instance y: F,
-    instance r: F,
-) -> G {
+fn commit_scalar<G: Group, F: Scalar<G>>(vkey g: G, vkey h: G, instance y: F, instance r: F) -> G {
     g * y + h * r
 }
 
@@ -31,11 +26,11 @@ proto proof_of_dot_product<G: Group, F: Scalar<G>, S: Size, N: S>(
     witness y: F, // Scalar committed in tau (must equal <x_vec, a_vec>)
     witness r_tau: F, // Randomness for tau commitment
 
-    // Instance inputs known to prover and verifier:
-    instance g_vec: [G; N], // Vector of bases for vector commitment
+    // Public inputs known to prover and verifier:
+    vkey g_vec: [G; N], // Vector of bases for vector commitment
     instance a_vec: [F; N], // Instance vector for dot product
-    instance g: G, // Base for scalar value commitment (in tau)
-    instance h: G, // Base for randomness (in xi, tau, delta, beta)
+    vkey g: G, // Base for scalar value commitment (in tau)
+    vkey h: G, // Base for randomness (in xi, tau, delta, beta)
     instance xi: G, // Commitment xi = commit_vec(g_vec, h, x_vec, r_xi)
     instance tau: G, // Commitment tau = commit_scalar(g, h, y, r_tau)
 )

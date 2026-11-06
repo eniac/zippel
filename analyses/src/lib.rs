@@ -33,7 +33,7 @@ pub mod frontend;
 pub mod ideal;
 /// Knowledge analysis: detects polynomials leaking witness data.
 pub mod knowledge;
-/// Qualifier propagation: labels nodes `Witness`/`Instance`/`Local`/`Extra`.
+/// Qualifier propagation: labels nodes `Witness`/`Instance`/`VKey`/`Local`/`PKey`.
 pub mod qualifier;
 /// Special-soundness analysis over `2n+1`-move protocols.
 pub mod soundness;

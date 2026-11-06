@@ -14,7 +14,7 @@ pub struct QualifierPropagation {
     pub quals: Ctx<NodeIndex, Qualifier>,
 }
 
-/// Propagate qualifiers [witness, local, extra, instance] through the DAG
+/// Propagate qualifiers [witness, local, pkey, vkey, instance] through the DAG
 impl QualifierPropagation {
     #[allow(clippy::wrong_self_convention)]
     fn from_op<C: ArkConfig>(&self, op: &GOp<C>) -> Option<Qualifier> {

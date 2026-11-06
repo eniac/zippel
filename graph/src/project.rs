@@ -215,7 +215,7 @@ impl<C: HasOpFactory, A> Dag<C, A> {
         selected.extend(
             self.input_args()
                 .into_iter()
-                .filter(|&n| matches!(&self[n], Node::Arg(_, _, qual, _) if qual.is_instance())),
+                .filter(|&n| matches!(&self[n], Node::Arg(_, _, qual, _) if qual.is_public())),
         );
         selected.extend_from_slice(transcript);
         let mut retained: HashSet<_> = selected.iter().copied().collect();
@@ -268,7 +268,7 @@ impl<C: HasOpFactory, A> Dag<C, A> {
                 let target = r.node();
                 if self[target].is_input_arg()
                     && let Node::Arg(name, _, qual, _) = &self[target]
-                    && !qual.is_instance()
+                    && !qual.is_public()
                 {
                     let (steps, check) = self.use_path(&via, n);
                     return Err(GraphError::private_value_in_verifier(

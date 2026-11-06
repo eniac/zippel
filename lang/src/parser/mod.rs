@@ -603,7 +603,7 @@ where
 // ── Arg parser ─────────────────────────────────────────────────────────
 
 /// Parse a qualifier.
-/// Mirrors `qualifier = { instance | witness | extra }`
+/// Mirrors `qualifier = { instance | witness | pkey | vkey }`
 fn qualifier_parser<'src, I>() -> impl Parser<'src, I, Spanned<Qualifier>, Extra<'src>> + Clone
 where
     I: ValueInput<'src, Token = Token<'src>, Span = SimpleSpan>,
@@ -611,7 +611,8 @@ where
     choice((
         just(Token::KwInstance).ignored().to(Qualifier::Instance),
         just(Token::KwWitness).ignored().to(Qualifier::Witness),
-        just(Token::KwExtra).ignored().to(Qualifier::Extra),
+        just(Token::KwPKey).ignored().to(Qualifier::PKey),
+        just(Token::KwVKey).ignored().to(Qualifier::VKey),
     ))
     .map_with(|q, e| {
         let sp: SimpleSpan = e.span();

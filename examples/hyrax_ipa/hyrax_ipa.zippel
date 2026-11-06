@@ -5,9 +5,9 @@
 fn bullet_reduce<G: Group, F: Scalar<G>>(
     instance upsilon: G,
     instance a_hat: [F; 1],
-    instance g_hat: [G; 1],
-    instance g_base: G,
-    instance h_base: G,
+    vkey g_hat: [G; 1],
+    vkey g_base: G,
+    vkey h_base: G,
     witness _x_hat: [F; 1],
     witness y_hat: F,
     witness r_Upsilon_hat: F,
@@ -39,9 +39,9 @@ fn bullet_reduce<G: Group, F: Scalar<G>>(
 fn bullet_reduce<G: Group, F: Scalar<G>, S: Size, N: 1..S + 1>(
     instance upsilon: G,
     instance a_vec: [F; 2 ^ N],
-    instance g_vec: [G; 2 ^ N],
-    instance g_base: G,
-    instance h_base: G,
+    vkey g_vec: [G; 2 ^ N],
+    vkey g_base: G,
+    vkey h_base: G,
     witness x_vec: [F; 2 ^ N],
     witness y: F,
     witness r_Upsilon: F,
@@ -110,13 +110,13 @@ fn bullet_reduce<G: Group, F: Scalar<G>, S: Size, N: 1..S + 1>(
 
 // Corrected Figure 7 protocol wrapper
 proto proof_log_of_dot_prod<G: Group, F: Scalar<G>, S: Size, N_CONST: 2 ^ S>(
-    // Instance Inputs
+    // Public Inputs
     instance xi: G,
     instance tau: G,
     instance a_vec: [F; N_CONST],
-    instance g_vec: [G; N_CONST],
-    instance g_base: G,
-    instance h_base: G,
+    vkey g_vec: [G; N_CONST],
+    vkey g_base: G,
+    vkey h_base: G,
 
     // Witness Inputs
     witness x_vec: [F; N_CONST],

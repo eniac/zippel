@@ -25,46 +25,46 @@ fn eq_weights<F: Field, K: Size, J: 2..K + 1>(instance x: [F; J]) -> [F; 2 ^ J] 
 //   delta_2r[k] = <Γ1[..2^(k-1)], Γ2[2^(k-1)..2^k]>, delta_2r[0] = 0
 // and delta_1l = delta_2l = [0] ++ chi[0..K].
 fn chi_vec<G1: Group, G2: Group, GT: Pairing<G1, G2>>(
-    instance g1: [G1; 1],
-    instance g2: [G2; 1],
+    pkey g1: [G1; 1],
+    pkey g2: [G2; 1],
 ) -> [GT; 1] {
     [dot(g1, g2)]
 }
 
 fn chi_vec<G1: Group, G2: Group, GT: Pairing<G1, G2>, K: Size, J: 1..K + 1>(
-    instance g1: [G1; 2 ^ J],
-    instance g2: [G2; 2 ^ J],
+    pkey g1: [G1; 2 ^ J],
+    pkey g2: [G2; 2 ^ J],
 ) -> [GT; J + 1] {
     chi_vec(g1[0..2 ^ (J - 1)], g2[0..2 ^ (J - 1)]) ++ [dot(g1, g2)]
 }
 
 fn delta_1r_vec<G1: Group, G2: Group, GT: Pairing<G1, G2>>(
-    instance g1: [G1; 1],
-    instance g2: [G2; 1],
+    pkey g1: [G1; 1],
+    pkey g2: [G2; 1],
 ) -> [GT; 1] {
     let e = dot(g1, g2);
     [e - e]
 }
 
 fn delta_1r_vec<G1: Group, G2: Group, GT: Pairing<G1, G2>, K: Size, J: 1..K + 1>(
-    instance g1: [G1; 2 ^ J],
-    instance g2: [G2; 2 ^ J],
+    pkey g1: [G1; 2 ^ J],
+    pkey g2: [G2; 2 ^ J],
 ) -> [GT; J + 1] {
     delta_1r_vec(g1[0..2 ^ (J - 1)], g2[0..2 ^ (J - 1)])
         ++ [dot(g1[2 ^ (J - 1)..2 ^ J], g2[0..2 ^ (J - 1)])]
 }
 
 fn delta_2r_vec<G1: Group, G2: Group, GT: Pairing<G1, G2>>(
-    instance g1: [G1; 1],
-    instance g2: [G2; 1],
+    pkey g1: [G1; 1],
+    pkey g2: [G2; 1],
 ) -> [GT; 1] {
     let e = dot(g1, g2);
     [e - e]
 }
 
 fn delta_2r_vec<G1: Group, G2: Group, GT: Pairing<G1, G2>, K: Size, J: 1..K + 1>(
-    instance g1: [G1; 2 ^ J],
-    instance g2: [G2; 2 ^ J],
+    pkey g1: [G1; 2 ^ J],
+    pkey g2: [G2; 2 ^ J],
 ) -> [GT; J + 1] {
     delta_2r_vec(g1[0..2 ^ (J - 1)], g2[0..2 ^ (J - 1)])
         ++ [dot(g1[0..2 ^ (J - 1)], g2[2 ^ (J - 1)..2 ^ J])]
@@ -77,8 +77,8 @@ fn dory_rounds<G1: Group, G2: Group, GT: Pairing<G1, G2>, F: Scalar<G1, G2>, K: 
     witness v2: [G2; 1],
     witness s1: [F; 1],
     witness s2: [F; 1],
-    witness _g1_vec: [G1; 1],
-    witness _g2_vec: [G2; 1],
+    pkey _g1_vec: [G1; 1],
+    pkey _g2_vec: [G2; 1],
     // verifier state
     instance c: GT,
     instance d1: GT,
@@ -89,15 +89,15 @@ fn dory_rounds<G1: Group, G2: Group, GT: Pairing<G1, G2>, F: Scalar<G1, G2>, K: 
     instance s2_acc: F,
     instance _col_pt: [F; K],
     instance _row_pt: [F; K],
-    instance chi: [GT; K + 1],
-    instance _delta_1l: [GT; K + 1],
-    instance _delta_1r: [GT; K + 1],
-    instance _delta_2r: [GT; K + 1],
-    instance g1_0: G1,
-    instance g2_0: G2,
-    instance h1: G1,
-    instance h2: G2,
-    instance ht: GT,
+    vkey chi: [GT; K + 1],
+    vkey _delta_1l: [GT; K + 1],
+    vkey _delta_1r: [GT; K + 1],
+    vkey _delta_2r: [GT; K + 1],
+    vkey g1_0: G1,
+    vkey g2_0: G2,
+    vkey h1: G1,
+    vkey h2: G2,
+    vkey ht: GT,
     instance e1_init: G1,
     instance d2_init: GT,
 ) -> Unit {
@@ -127,8 +127,8 @@ fn dory_rounds<G1: Group, G2: Group, GT: Pairing<G1, G2>, F: Scalar<G1, G2>, K: 
     witness v2: [G2; 2 ^ R],
     witness s1: [F; 2 ^ R],
     witness s2: [F; 2 ^ R],
-    witness g1_vec: [G1; 2 ^ R],
-    witness g2_vec: [G2; 2 ^ R],
+    pkey g1_vec: [G1; 2 ^ R],
+    pkey g2_vec: [G2; 2 ^ R],
     instance c: GT,
     instance d1: GT,
     instance d2: GT,
@@ -138,15 +138,15 @@ fn dory_rounds<G1: Group, G2: Group, GT: Pairing<G1, G2>, F: Scalar<G1, G2>, K: 
     instance s2_acc: F,
     instance col_pt: [F; K],
     instance row_pt: [F; K],
-    instance chi: [GT; K + 1],
-    instance delta_1l: [GT; K + 1],
-    instance delta_1r: [GT; K + 1],
-    instance delta_2r: [GT; K + 1],
-    instance g1_0: G1,
-    instance g2_0: G2,
-    instance h1: G1,
-    instance h2: G2,
-    instance ht: GT,
+    vkey chi: [GT; K + 1],
+    vkey delta_1l: [GT; K + 1],
+    vkey delta_1r: [GT; K + 1],
+    vkey delta_2r: [GT; K + 1],
+    vkey g1_0: G1,
+    vkey g2_0: G2,
+    vkey h1: G1,
+    vkey h2: G2,
+    vkey ht: GT,
     instance e1_init: G1,
     instance d2_init: GT,
 ) -> Unit {
@@ -240,17 +240,17 @@ proto dory_pcs<
     instance row_pt: [F; K],
     instance y: F,
     // Setup: Γ1, Γ2 (prover), their precomputed pairings (verifier), H1, H2, HT
-    extra g1_vec: [G1; NV],
-    extra g2_vec: [G2; NV],
-    instance g1_0: G1,
-    instance g2_0: G2,
-    instance h1: G1,
-    instance h2: G2,
-    instance ht: GT,
-    instance chi: [GT; K + 1],
-    instance delta_1l: [GT; K + 1],
-    instance delta_1r: [GT; K + 1],
-    instance delta_2r: [GT; K + 1],
+    pkey g1_vec: [G1; NV],
+    pkey g2_vec: [G2; NV],
+    vkey g1_0: G1,
+    vkey g2_0: G2,
+    vkey h1: G1,
+    vkey h2: G2,
+    vkey ht: GT,
+    vkey chi: [GT; K + 1],
+    vkey delta_1l: [GT; K + 1],
+    vkey delta_1r: [GT; K + 1],
+    vkey delta_2r: [GT; K + 1],
 ) where
     let eqr = eq_weights(row_pt);
     let eqc = eq_weights(col_pt);

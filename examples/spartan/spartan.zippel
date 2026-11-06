@@ -162,9 +162,9 @@ fn compute_s_vec<G: Group, F: Scalar<G>, M: Size, K: 2..M + 1>(
 }
 
 fn bullet_collect<G: Group, F: Scalar<G>>(
-    instance g_base: G,
-    instance h_base: G,
-    witness g_folded: [G; 2],
+    vkey g_base: G,
+    vkey h_base: G,
+    vkey g_folded: [G; 2],
     witness a_folded: [F; 2],
     witness x_folded: [F; 2],
     witness y_folded: F,
@@ -209,9 +209,9 @@ fn bullet_collect<G: Group, F: Scalar<G>>(
 }
 
 fn bullet_collect<G: Group, F: Scalar<G>, M: Size, N: 2..M - 1 - (M - 1) / 2 + 1>(
-    instance g_base: G,
-    instance h_base: G,
-    witness g_folded: [G; 2 ^ N],
+    vkey g_base: G,
+    vkey h_base: G,
+    vkey g_folded: [G; 2 ^ N],
     witness a_folded: [F; 2 ^ N],
     witness x_folded: [F; 2 ^ N],
     witness y_folded: F,
@@ -262,7 +262,7 @@ fn bullet_collect<G: Group, F: Scalar<G>, M: Size, N: 2..M - 1 - (M - 1) / 2 + 1
 // MLE takes the row bits first, so entry (i, c) is its evaluation at
 // bits(i) ++ bits(c), least significant bit first.
 fn mat_vec<G: Group, F: Scalar<G>, M: Size>(
-    instance mat: Mle<F, 2 * M>,
+    vkey mat: Mle<F, 2 * M>,
     instance z: [F; 2 ^ M],
 ) -> [F; 2 ^ M] {
     let bits = [[k / 2 ^ j % 2 for j in 0..M] for k in 0..2 ^ M];
@@ -270,21 +270,21 @@ fn mat_vec<G: Group, F: Scalar<G>, M: Size>(
 }
 
 proto spartan<G: Group, F: Scalar<G>, M: Size>(
-    instance mat_a_t: Mle<F, 2 * M>,
-    instance mat_b_t: Mle<F, 2 * M>,
-    instance mat_c_t: Mle<F, 2 * M>,
+    vkey mat_a_t: Mle<F, 2 * M>,
+    vkey mat_b_t: Mle<F, 2 * M>,
+    vkey mat_c_t: Mle<F, 2 * M>,
     instance io: [F; 2 ^ (M - 1) - 1],
     witness w: [F; 2 ^ (M - 1)],
     witness az: [F; 2 ^ M],
     witness bz: [F; 2 ^ M],
     witness cz: [F; 2 ^ M],
-    instance g_vec_w: [G; 2 ^ (M - 1 - (M - 1) / 2)],
-    instance g_base_w: G,
-    instance h_base_w: G,
-    instance g_evs_d3: [G; 4],
-    instance g_evs_d2: [G; 3],
-    instance h_evs: G,
-    instance placeholder_tau: [F; M],
+    vkey g_vec_w: [G; 2 ^ (M - 1 - (M - 1) / 2)],
+    vkey g_base_w: G,
+    vkey h_base_w: G,
+    vkey g_evs_d3: [G; 4],
+    vkey g_evs_d2: [G; 3],
+    vkey h_evs: G,
+    pkey placeholder_tau: [F; M],
 ) where
     // R1CS: (A·z) ∘ (B·z) == C·z for z = w ++ io ++ [1], with az, bz, cz the
     // three products.

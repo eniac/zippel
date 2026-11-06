@@ -11,9 +11,9 @@ proto proof_of_product<G: Group, F: Scalar<G>>(
     witness r_Y: F, // Randomness for big_y
     witness r_Z: F, // Randomness for big_z (such that big_z commits x*y)
 
-    // Instance inputs known to prover and verifier:
-    instance g: G, // Base G1 for Pedersen commitments
-    instance h: G, // Base G2 for Pedersen commitments
+    // Public inputs known to prover and verifier:
+    vkey g: G, // Base G1 for Pedersen commitments
+    vkey h: G, // Base G2 for Pedersen commitments
     instance big_x: G, // Commitment big_x = g*x + h*r_X
     instance big_y: G, // Commitment big_y = g*y + h*r_Y
     instance big_z: G, // Commitment big_z = g*(x*y) + h*r_Z

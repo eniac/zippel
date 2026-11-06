@@ -101,7 +101,7 @@ pub enum GraphError {
     #[error("`{0}` has no `where` relation")]
     RelationNotFound(Spanned<Vid>),
     /// The verifier projection reached a value only the prover has: an argument
-    /// that is not `Qualifier::Instance`, or a `random` sample.
+    /// that is not public (`Qualifier::VKey` or `Qualifier::Instance`), or a `random` sample.
     #[error("The verifier depends on {}, which only the prover knows", describe_private(*.kind, .name.as_ref()))]
     PrivateValueInVerifier {
         /// What kind of prover-only value was reached.
@@ -130,7 +130,7 @@ pub enum GraphError {
 /// A value reachable from a verifier check that the verifier cannot know or recompute.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PrivateValue {
-    /// An argument that is not qualified `instance`; holds its qualifier.
+    /// An argument that is not public (`vkey` or `instance`); holds its qualifier.
     Arg(Qualifier),
     /// A `random` sample, which the verifier would draw independently of the prover.
     Random,
@@ -139,8 +139,8 @@ pub enum PrivateValue {
 fn describe_private(kind: PrivateValue, name: Option<&Vid>) -> String {
     let what = match kind {
         PrivateValue::Arg(Qualifier::Witness) => "witness",
-        PrivateValue::Arg(Qualifier::Extra) => "`extra` argument",
-        PrivateValue::Arg(_) => "argument not marked `instance`",
+        PrivateValue::Arg(Qualifier::PKey) => "`pkey` argument",
+        PrivateValue::Arg(_) => "argument not marked `instance` or `vkey`",
         PrivateValue::Random => "random value",
     };
     match name {
@@ -187,7 +187,7 @@ impl From<&GraphError> for Diagnostic {
                 }
                 d.secondary_label(check.clone(), "the verifier uses it here")
                     .note(
-                        "the verifier may only use `instance` arguments, challenges, and values \
+                        "the verifier may only use `instance` and `vkey` arguments, challenges, and values \
                          the prover sends with `<-` (directly or through `let`s)",
                     )
             }

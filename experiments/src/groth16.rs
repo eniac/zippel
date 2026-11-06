@@ -602,7 +602,7 @@ pub mod zippel_side {
             // delta_g2 appear in the pairing equation; gamma_abc_g1 + the
             // instance_assignment build IC. beta_g1, delta_g1,
             // a_query, b_g1_query, b_g2_query, h_query, l_query are
-            // prover-only (now `extra` in the proto), so they must NOT
+            // prover-only (now `pkey` in the proto), so they must NOT
             // be in the verifier's input ctx — absorbing them into FS
             // would dominate verify time at large M+L.
 

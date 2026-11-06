@@ -193,7 +193,7 @@ fn sumcheck_deg2<F: Field, S: Size>(
 // next SRS level; `levels` holds levels of 2^(KO-1), ..., 2, 1 bases.
 fn kzg_open<G1: Group, G2: Group, GT: Pairing<G1, G2>, F: Scalar<G1, G2>>(
     witness f: [F; 2],
-    extra levels: [G1; 1],
+    pkey levels: [G1; 1],
     instance _z: [F; 1],
 ) -> [G1; 1] {
     let q = f[1..2] - f[0..1];
@@ -203,7 +203,7 @@ fn kzg_open<G1: Group, G2: Group, GT: Pairing<G1, G2>, F: Scalar<G1, G2>>(
 
 fn kzg_open<G1: Group, G2: Group, GT: Pairing<G1, G2>, F: Scalar<G1, G2>, S: Size, KO: 2..S + 1>(
     witness f: [F; 2 ^ KO],
-    extra levels: [G1; 2 ^ KO - 1],
+    pkey levels: [G1; 2 ^ KO - 1],
     instance z: [F; KO],
 ) -> [G1; KO] {
     let f_even = f[0, 2..2 ^ KO];
@@ -227,23 +227,23 @@ proto hyperplonk_snark<
     witness w2: [F; N],
     // Circuit: selectors and wiring permutation (prover's copies) and their
     // commitments (the verifying key).
-    extra q0: [F; N],
-    extra q1: [F; N],
-    extra q2: [F; N],
-    extra q3: [F; N],
-    extra q4: [F; N],
-    extra s0: [F; N],
-    extra s1: [F; N],
-    extra s2: [F; N],
-    instance sel_comms: [G1; 5],
-    instance perm_comms: [G1; 3],
+    pkey q0: [F; N],
+    pkey q1: [F; N],
+    pkey q2: [F; N],
+    pkey q3: [F; N],
+    pkey q4: [F; N],
+    pkey s0: [F; N],
+    pkey s1: [F; N],
+    pkey s2: [F; N],
+    vkey sel_comms: [G1; 5],
+    vkey perm_comms: [G1; 3],
     instance pub_input: [F; 4],
     // Multilinear KZG: prover key levels of N, N/2, ..., 1 bases (the last
     // is g); verifier key g, h, and t_i·h.
-    extra ck: [G1; 2 * N - 1],
-    instance g: G1,
-    instance h: G2,
-    instance h_mask: [G2; S],
+    pkey ck: [G1; 2 * N - 1],
+    vkey g: G1,
+    vkey h: G2,
+    vkey h_mask: [G2; S],
 ) where
     // Wiring as a scalar identity: the multisets of (cell, value) pairs
     // agree between the identity and the permuted wiring (Schwartz-Zippel

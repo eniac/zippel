@@ -1,10 +1,10 @@
 // The Cramer-Damgård-Schoenmakers (CDS) protocol for proofs of partial knowledge.
 // Proves knowledge of (N-K) out of N discrete logs (Schnorr witnesses).
 proto cds<G: Group, F: Scalar<G>, N: Size, K: 1>(
-    // Instance inputs
-    instance g: G,
+    // Public inputs
+    vkey g: G,
     instance keys: [G; N],
-    instance eval_points: [F; N],
+    vkey eval_points: [F; N],
 
     // Witness variables known only to the prover (real instances only)
     witness w: [F; N],

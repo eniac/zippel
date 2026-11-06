@@ -7,7 +7,7 @@
 // Where <a, b> represents the inner pairing product (IPP).
 //
 // The generators gamma1, gamma2 (and the halves gamma1_prime, gamma2_prime)
-// are the public proving key, so they are `extra`: only the prover reads
+// are the public proving key, so they are `pkey`: only the prover reads
 // them. The verifier instead reads the preprocessed verifier key (the
 // per-level hash and IPP values, plus the final generators), and the `where`
 // clause states how that key is derived from the generators.
@@ -17,8 +17,8 @@ fn dory_reduce<G1: Group, G2: Group, GT: Pairing<G1, G2>, F: Scalar<G1, G2>>(
     instance c1: GT,
     instance c2: GT,
     instance c3: GT,
-    instance final_gamma1: G1,
-    instance final_gamma2: G2,
+    vkey final_gamma1: G1,
+    vkey final_gamma2: G2,
     witness u_vec: [G1; 1],
     witness g_vec: [G2; 1],
 ) -> Unit {
@@ -38,19 +38,19 @@ fn dory_reduce<G1: Group, G2: Group, GT: Pairing<G1, G2>, F: Scalar<G1, G2>>(
     instance c1: GT,
     instance c2: GT,
     instance c3: GT,
-    instance hash1_l_vec: [GT; 1],
-    instance hash1_r_vec: [GT; 1],
-    instance hash2_l_vec: [GT; 1],
-    instance hash2_r_vec: [GT; 1],
-    instance gamma_pair_ipp_vec: [GT; 1],
-    instance final_gamma1: G1,
-    instance final_gamma2: G2,
+    vkey hash1_l_vec: [GT; 1],
+    vkey hash1_r_vec: [GT; 1],
+    vkey hash2_l_vec: [GT; 1],
+    vkey hash2_r_vec: [GT; 1],
+    vkey gamma_pair_ipp_vec: [GT; 1],
+    vkey final_gamma1: G1,
+    vkey final_gamma2: G2,
 
     // Proving key: the public generators, read only by the prover
-    extra gamma1: [G1; 2],
-    extra gamma2: [G2; 2],
-    extra gamma1_prime: [G1; 1],
-    extra gamma2_prime: [G2; 1],
+    pkey gamma1: [G1; 2],
+    pkey gamma2: [G2; 2],
+    pkey gamma1_prime: [G1; 1],
+    pkey gamma2_prime: [G2; 1],
 
     // Prover's witness state
     witness u_vec: [G1; 2],
@@ -73,7 +73,7 @@ fn dory_reduce<G1: Group, G2: Group, GT: Pairing<G1, G2>, F: Scalar<G1, G2>>(
     let hash2_r = hash2_r_vec[0];
     let gamma_pair_ipp = gamma_pair_ipp_vec[0];
 
-    // Prover verifies hash structures privately, but Verifier uses the instance hashes provided
+    // Prover verifies hash structures privately, but Verifier uses the vkey hashes provided
 
     let d1_l = reduce(+, [pair(u_l[0], gamma2_prime[0]) for _ in 0..1]);
     let d1_r = reduce(+, [pair(u_r[0], gamma2_prime[0]) for _ in 0..1]);
@@ -141,19 +141,19 @@ fn dory_reduce<
     instance c2: GT,
     instance c3: GT,
     // Preprocessed evaluations
-    instance hash1_l_vec: [GT; LOG_N],
-    instance hash1_r_vec: [GT; LOG_N],
-    instance hash2_l_vec: [GT; LOG_N],
-    instance hash2_r_vec: [GT; LOG_N],
-    instance gamma_pair_ipp_vec: [GT; LOG_N],
-    instance final_gamma1: G1,
-    instance final_gamma2: G2,
+    vkey hash1_l_vec: [GT; LOG_N],
+    vkey hash1_r_vec: [GT; LOG_N],
+    vkey hash2_l_vec: [GT; LOG_N],
+    vkey hash2_r_vec: [GT; LOG_N],
+    vkey gamma_pair_ipp_vec: [GT; LOG_N],
+    vkey final_gamma1: G1,
+    vkey final_gamma2: G2,
 
     // Proving key: the public generators, read only by the prover
-    extra gamma1: [G1; 2 ^ LOG_N],
-    extra gamma2: [G2; 2 ^ LOG_N],
-    extra gamma1_prime: [G1; 2 ^ (LOG_N - 1)],
-    extra gamma2_prime: [G2; 2 ^ (LOG_N - 1)],
+    pkey gamma1: [G1; 2 ^ LOG_N],
+    pkey gamma2: [G2; 2 ^ LOG_N],
+    pkey gamma1_prime: [G1; 2 ^ (LOG_N - 1)],
+    pkey gamma2_prime: [G2; 2 ^ (LOG_N - 1)],
 
     // Prover's witness state
     witness u_vec: [G1; 2 ^ LOG_N],
@@ -176,7 +176,7 @@ fn dory_reduce<
     let hash2_r = hash2_r_vec[0];
     let gamma_pair_ipp = gamma_pair_ipp_vec[0];
 
-    // Prover verifies hash structures privately, but Verifier uses the instance hashes provided
+    // Prover verifies hash structures privately, but Verifier uses the vkey hashes provided
 
     let d1_l = reduce(+, [pair(u_l[i], gamma2_prime[i]) for i in 0..2 ^ (LOG_N - 1)]);
     let d1_r = reduce(+, [pair(u_r[i], gamma2_prime[i]) for i in 0..2 ^ (LOG_N - 1)]);
@@ -270,15 +270,15 @@ fn dory_reduce<
 
 // Last level (LOG_N = 1): two generators per side.
 fn dory_setup_ok<G1: Group, G2: Group, GT: Pairing<G1, G2>, F: Scalar<G1, G2>>(
-    instance hash1_l_vec: [GT; 1],
-    instance hash1_r_vec: [GT; 1],
-    instance hash2_l_vec: [GT; 1],
-    instance hash2_r_vec: [GT; 1],
-    instance gamma_pair_ipp_vec: [GT; 1],
-    extra gamma1: [G1; 2],
-    extra gamma2: [G2; 2],
-    extra gamma1_prime: [G1; 1],
-    extra gamma2_prime: [G2; 1],
+    vkey hash1_l_vec: [GT; 1],
+    vkey hash1_r_vec: [GT; 1],
+    vkey hash2_l_vec: [GT; 1],
+    vkey hash2_r_vec: [GT; 1],
+    vkey gamma_pair_ipp_vec: [GT; 1],
+    pkey gamma1: [G1; 2],
+    pkey gamma2: [G2; 2],
+    pkey gamma1_prime: [G1; 1],
+    pkey gamma2_prime: [G2; 1],
 ) -> Bool {
     hash1_l_vec[0] == pair(gamma1[0], gamma2_prime[0])
         && hash1_r_vec[0] == pair(gamma1[1], gamma2_prime[0])
@@ -296,15 +296,15 @@ fn dory_setup_ok<
     S: Size,
     LOG_N: 2..S + 1,
 >(
-    instance hash1_l_vec: [GT; LOG_N],
-    instance hash1_r_vec: [GT; LOG_N],
-    instance hash2_l_vec: [GT; LOG_N],
-    instance hash2_r_vec: [GT; LOG_N],
-    instance gamma_pair_ipp_vec: [GT; LOG_N],
-    extra gamma1: [G1; 2 ^ LOG_N],
-    extra gamma2: [G2; 2 ^ LOG_N],
-    extra gamma1_prime: [G1; 2 ^ (LOG_N - 1)],
-    extra gamma2_prime: [G2; 2 ^ (LOG_N - 1)],
+    vkey hash1_l_vec: [GT; LOG_N],
+    vkey hash1_r_vec: [GT; LOG_N],
+    vkey hash2_l_vec: [GT; LOG_N],
+    vkey hash2_r_vec: [GT; LOG_N],
+    vkey gamma_pair_ipp_vec: [GT; LOG_N],
+    pkey gamma1: [G1; 2 ^ LOG_N],
+    pkey gamma2: [G2; 2 ^ LOG_N],
+    pkey gamma1_prime: [G1; 2 ^ (LOG_N - 1)],
+    pkey gamma2_prime: [G2; 2 ^ (LOG_N - 1)],
 ) -> Bool {
     let gamma1_l = gamma1[0..2 ^ (LOG_N - 1)];
     let gamma1_r = gamma1[2 ^ (LOG_N - 1)..2 ^ LOG_N];
@@ -340,19 +340,19 @@ proto dory_eval<G1: Group, G2: Group, GT: Pairing<G1, G2>, F: Scalar<G1, G2>, S:
     instance c3: GT,
 
     // Verifier key, derived from the generators (see dory_setup_ok)
-    instance hash1_l_vec: [GT; LOG_N],
-    instance hash1_r_vec: [GT; LOG_N],
-    instance hash2_l_vec: [GT; LOG_N],
-    instance hash2_r_vec: [GT; LOG_N],
-    instance gamma_pair_ipp_vec: [GT; LOG_N],
-    instance final_gamma1: G1,
-    instance final_gamma2: G2,
+    vkey hash1_l_vec: [GT; LOG_N],
+    vkey hash1_r_vec: [GT; LOG_N],
+    vkey hash2_l_vec: [GT; LOG_N],
+    vkey hash2_r_vec: [GT; LOG_N],
+    vkey gamma_pair_ipp_vec: [GT; LOG_N],
+    vkey final_gamma1: G1,
+    vkey final_gamma2: G2,
 
     // Proving key: the public generators, read only by the prover
-    extra gamma1: [G1; 2 ^ LOG_N],
-    extra gamma2: [G2; 2 ^ LOG_N],
-    extra gamma1_prime: [G1; 2 ^ (LOG_N - 1)],
-    extra gamma2_prime: [G2; 2 ^ (LOG_N - 1)],
+    pkey gamma1: [G1; 2 ^ LOG_N],
+    pkey gamma2: [G2; 2 ^ LOG_N],
+    pkey gamma1_prime: [G1; 2 ^ (LOG_N - 1)],
+    pkey gamma2_prime: [G2; 2 ^ (LOG_N - 1)],
 
     // Prover's witness secrets
     witness u_vec: [G1; 2 ^ LOG_N],

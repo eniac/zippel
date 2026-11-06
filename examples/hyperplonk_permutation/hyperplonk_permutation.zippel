@@ -8,9 +8,9 @@
 // below picks up the new size via its <S: Size, N: 2^S> parameters; no
 // edits needed in this file.
 //
-// Note: the k=2 fold randomness r2, the universal-hash r, and the s_id index
-// encoding are computed by the driver (simulating Fiat-Shamir) and passed in
-// as instance inputs. The rational product tree v_evs and the inverses
+// Note: the k=2 fold randomness r2 and the universal-hash r are computed by
+// the driver (simulating Fiat-Shamir) and passed in as instance inputs; the
+// s_id / s_sigma index encodings are vkey inputs. The rational product tree v_evs and the inverses
 // g_shift_inv are prover witnesses, constrained by the where clause. This
 // keeps the proto fully parametric in S.
 
@@ -130,8 +130,8 @@ fn perm_round<F: Field, S: Size, V: 3..S + 1, N: 2 ^ S>(
 proto hyperplonk_permutation<F: Field, S: Size, N: 2 ^ S>(
     instance f_evs: [F; N],
     instance g_evs: [F; N],
-    instance s_sigma_evs: [F; N],
-    instance s_id_evs: [F; N],
+    vkey s_sigma_evs: [F; N],
+    vkey s_id_evs: [F; N],
     instance r2: F, // k=2 fold randomness (Fiat-Shamir on driver)
     instance r: F, // universal-hash randomness  (FS on driver)
     witness v_evs: [F; 2 ^ (S + 1)],

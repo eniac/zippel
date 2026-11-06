@@ -12,7 +12,7 @@ use share::Ctx;
 /// An argument of a declaration: `[qualifier ]id: typ`, e.g. `witness x: F`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Arg<P: Phase> {
-    /// Who knows the argument (`witness`, `extra`, `instance`, or local when unwritten), in
+    /// Who knows the argument (`witness`, `pkey`, `vkey`, `instance`, or local when unwritten), in
     /// the representation of phase `P`.
     pub qualifier: P::Qualifier,
     /// The bound value variable.

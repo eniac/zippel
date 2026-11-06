@@ -35,11 +35,11 @@ proto kzh<
     instance y0: [F; NY],
     instance z0: F,
     // SRS: H1[x, y] = µ1_x µ2_y G (prover only), H2[y] = µ2_y G, V1[x] = µ1_x V
-    extra h1: [G1; NXY],
-    instance h2: [G1; NYV],
-    instance v1: [G2; NXV],
-    instance v_gen: G2,
-    instance g_gen: G1,
+    pkey h1: [G1; NXY],
+    vkey h2: [G1; NYV],
+    vkey v1: [G2; NXV],
+    vkey v_gen: G2,
+    vkey g_gen: G1,
 ) where
     // Trusted setup: sample the trapdoors µ1, µ2 and derive the SRS.
     let mu1 = [random<F> for _ in 0..NXV];

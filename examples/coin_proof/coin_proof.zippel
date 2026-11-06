@@ -17,12 +17,12 @@ proto coin_proof<G: Group, F: Scalar<G>>(
     witness r_c_alpha: F,
     witness r_d_beta: F,
 
-    // Instance parameters
-    instance f: G,
-    instance g: G,
-    instance h: G,
-    instance h1: G,
-    instance h2: G,
+    // Public parameters
+    vkey f: G,
+    vkey g: G,
+    vkey h: G,
+    vkey h1: G,
+    vkey h2: G,
 
     // Instance inputs
     instance big_y: G,

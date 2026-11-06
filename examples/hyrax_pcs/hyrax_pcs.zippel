@@ -16,9 +16,9 @@ proto hyrax_pcs<G: Group, F: Scalar<G>, L: Size, M: Size, NR: 2 ^ L, NC: 2 ^ M, 
     instance z_row: [F; L],
     instance z_col: [F; M],
     instance y: F,
-    instance g_vec: [G; NC],
-    instance g_base: G,
-    instance h_base: G,
+    vkey g_vec: [G; NC],
+    vkey g_base: G,
+    vkey h_base: G,
 ) where
     // Hyrax proves y == p̃(z_row, z_col), where p̃ is the multilinear
     // extension of `p` indexed as a NR×NC matrix (row-major: p[i*NC + j]).

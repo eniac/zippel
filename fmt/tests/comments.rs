@@ -982,3 +982,16 @@ fn f<F: Field>(instance a: F) -> F {
 ",
     );
 }
+
+#[test]
+fn key_qualifiers_round_trip() {
+    assert_ok(
+        "\
+proto p<G: Group, F: Scalar<G>>(pkey ck: [G; 2], vkey g: G, instance h: G) where h == g { h }",
+        "\
+proto p<G: Group, F: Scalar<G>>(pkey ck: [G; 2], vkey g: G, instance h: G) where h == g {
+    h
+}
+",
+    );
+}

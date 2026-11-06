@@ -140,15 +140,13 @@ impl<C: ArkConfig + HasOpFactory> CompiledVerifier<C> {
     ) -> Result<bool, RuntimeError> {
         let verifier = &self.graph;
 
-        // Instance inputs: filter by qual.is_instance() from verifier graph,
+        // Instance inputs: filter by qual.is_public() from verifier graph,
         // each checked against its declared type.
         let instance_args: Vec<(&Vid, &ATyp)> = verifier
             .input_args()
             .into_iter()
             .filter_map(|n| match &verifier[n] {
-                Node::Arg(name, typ, qual, ArgKind::Input) if qual.is_instance() => {
-                    Some((name, typ))
-                }
+                Node::Arg(name, typ, qual, ArgKind::Input) if qual.is_public() => Some((name, typ)),
                 _ => None,
             })
             .collect();

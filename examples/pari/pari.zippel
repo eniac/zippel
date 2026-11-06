@@ -54,25 +54,25 @@ proto pari<
     witness w_b_evals: [F; K], // B · (0∥w), on K
     witness w: [F; KMN], // witness portion of z (size k-N)
 
-    // --- Instance side (verifier-known, length N) ---
+    // --- Statement and its domain points (verifier-known, length N) ---
     instance x: [F; N], // instance inputs (z[0]=1, then user inputs)
-    instance omegas: [F; N], // omegas[i] = ω^{K-N+i}
+    vkey omegas: [F; N], // omegas[i] = ω^{K-N+i}
 
     // --- Setup keys (from Generator G in Fig. 6) ---
-    // SRS bases are marked `extra` so they only flow to the prover
+    // SRS bases are marked `pkey` so they only flow to the prover
     // and don't enter the FS transcript. The native verifier doesn't
     // hash the SRS either: it binds the setup via the succinct
-    // verifier key. Marking these `extra` (or worse, leaving them `instance`…
+    // verifier key. Marking these `pkey` (or worse, leaving them `instance`…
     // the FS absorption) would make the zippel verifier do O(K) hash
     // work per call, defeating the verifier-time speedup we get from
     // the Lagrange shortcut below.
 
     // Witness commitment basis: Σ[i] = (α a_i(τ) + β b_i(τ))/δ_2 · G,
     //   for i = n+1, …, k.
-    extra sigma_w: [G1; KMN],
+    pkey sigma_w: [G1; KMN],
 
     // Quotient commitment basis: Σ_q[i] = τ^i / δ_2 · G, for i = 0, …, K-1.
-    extra sigma_q: [G1; K],
+    pkey sigma_q: [G1; K],
 
     // Opening proof bases (no δ_1 — matches the reference impl
     // arkworks-rs/garuda-pari, which omits δ_1 entirely; δ_1 only
@@ -80,20 +80,20 @@ proto pari<
     //   Σ_A[i]    = α τ^i · G
     //   Σ_B[i]    = β τ^i · G
     //   Σ_q'[i]   =   τ^i · G                       for i = 0, …, K-1.
-    extra sigma_a: [G1; K],
-    extra sigma_b: [G1; K],
-    extra sigma_q_prime: [G1; K],
+    pkey sigma_a: [G1; K],
+    pkey sigma_b: [G1; K],
+    pkey sigma_q_prime: [G1; K],
 
     // --- Verifier keys ---
-    instance alpha_g: G1,
-    instance beta_g: G1,
-    instance g_g1: G1,
-    instance delta2_h: G2, // δ_2 · H
-    instance tau_h: G2, // τ · H
-    instance h_g2: G2, // H
+    vkey alpha_g: G1,
+    vkey beta_g: G1,
+    vkey g_g1: G1,
+    vkey delta2_h: G2, // δ_2 · H
+    vkey tau_h: G2, // τ · H
+    vkey h_g2: G2, // H
 
     // 1/K (mod the scalar field), precomputed by the verifier once at setup.
-    instance k_inv: F,
+    vkey k_inv: F,
 ) where
     // Trusted setup: sample the trapdoors (τ, α, β, δ_2), then derive
     // the SRS elements from them (Fig. 6 Generator).

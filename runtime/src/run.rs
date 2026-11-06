@@ -175,7 +175,7 @@ impl<C: ArkConfig, H: DuplexSpongeInterface<U = u8> + Send> Run<'_, C, H> {
         // Successors are sorted, so arguments are in node-index order.
         for &arg in self.graph.successors(node) {
             if let Node::Arg(name, _, qual, kind) = &self.graph.dag[arg]
-                && qual.is_instance()
+                && qual.is_public()
                 && !matches!(kind, ArgKind::TranscriptInput)
             {
                 let Some(value) = self.inputs.lock().unwrap().get(name).cloned() else {

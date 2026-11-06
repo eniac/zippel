@@ -15,12 +15,12 @@ proto marlin_kzg<G1: Group, G2: Group, GT: Pairing<G1, G2>, F: Scalar<G1, G2>, N
     witness p_val: Uni<F, N - 1>,
     instance z: F,
     instance y: F,
-    extra ss: [G1; N],
-    extra gs: [G1; N],
-    instance g: G1,
-    instance gamma_g: G1,
-    instance h: G2,
-    instance h_val: G2,
+    pkey ss: [G1; N],
+    pkey gs: [G1; N],
+    vkey g: G1,
+    vkey gamma_g: G1,
+    vkey h: G2,
+    vkey h_val: G2,
 ) where
     let tau = random<F>;
     let gamma = random<F>;

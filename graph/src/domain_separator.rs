@@ -59,7 +59,7 @@ impl<C: ArkConfig> ZippelDomainSeparator<C> {
             .into_iter()
             .filter_map(|n| match &dag[n] {
                 Node::Arg(name, typ, qual, ArgKind::Input) => {
-                    if qual.is_instance() {
+                    if qual.is_public() {
                         Some((name, typ))
                     } else {
                         None

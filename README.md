@@ -75,7 +75,7 @@ If you are developing a new Zippel protocol and just want to typecheck it to
 make sure your syntax is correct and there are no obvious bugs, you can use
 `cargo zcheck`. Note that typechecking does not invoke any of our static
 analyses. This only ensures the program is valid and the verifier is not using
-prover-only variables (instance, extra, random). Since Zippel has sized types,
+prover-only variables (witness, pkey, random). Since Zippel has sized types,
 you can also specify the sizes. Some examples:
 
 ```bash

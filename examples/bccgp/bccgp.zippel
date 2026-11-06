@@ -2,8 +2,8 @@
 
 // Base case (n=1)
 fn bccgp_recursive<G: Group, F: Scalar<G>>(
-    instance g_vec: [G; 1],
-    instance h_vec: [G; 1],
+    vkey g_vec: [G; 1],
+    vkey h_vec: [G; 1],
     instance p_commitment: G,
     instance c_val: F,
     witness a_vec: [F; 1],
@@ -27,8 +27,8 @@ fn bccgp_recursive<G: Group, F: Scalar<G>>(
 
 // Recursive step (n > 1)
 fn bccgp_recursive<G: Group, F: Scalar<G>, S: Size, N: 1..S + 1>(
-    instance g_vec: [G; 2 ^ N],
-    instance h_vec: [G; 2 ^ N],
+    vkey g_vec: [G; 2 ^ N],
+    vkey h_vec: [G; 2 ^ N],
     instance p_commitment: G,
     instance c_val: F,
     witness a_vec: [F; 2 ^ N],
@@ -75,8 +75,8 @@ fn bccgp_recursive<G: Group, F: Scalar<G>, S: Size, N: 1..S + 1>(
 }
 
 proto bccgp_ipa<G: Group, F: Scalar<G>, S: Size, N_CONST: 2 ^ S>(
-    instance g_vec: [G; N_CONST],
-    instance h_vec: [G; N_CONST],
+    vkey g_vec: [G; N_CONST],
+    vkey h_vec: [G; N_CONST],
     instance p_commitment: G,
     instance c_val: F,
     witness a_vec: [F; N_CONST],

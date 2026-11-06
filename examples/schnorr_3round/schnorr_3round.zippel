@@ -1,4 +1,4 @@
-proto schnorr_3round<G: Group, F: Scalar<G>>(witness x: F, instance g: G, instance h: G) where
+proto schnorr_3round<G: Group, F: Scalar<G>>(witness x: F, vkey g: G, instance h: G) where
     h == g * x
 {
     let r1 = random<F>;

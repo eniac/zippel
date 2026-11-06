@@ -334,7 +334,8 @@ impl<'doc> Formatter<'doc, '_> {
                 .cursor
                 .advance_to_token(end, |token| match qualifier.node {
                     Qualifier::Witness => matches!(token, Token::KwWitness),
-                    Qualifier::Extra => matches!(token, Token::KwExtra),
+                    Qualifier::PKey => matches!(token, Token::KwPKey),
+                    Qualifier::VKey => matches!(token, Token::KwVKey),
                     Qualifier::Instance => matches!(token, Token::KwInstance),
                     Qualifier::Local => false,
                 });
@@ -368,7 +369,8 @@ fn qualifier_text(qualifier: Qualifier) -> &'static str {
     match qualifier {
         Qualifier::Witness => "witness",
         Qualifier::Local => "local",
-        Qualifier::Extra => "extra",
+        Qualifier::PKey => "pkey",
+        Qualifier::VKey => "vkey",
         Qualifier::Instance => "instance",
     }
 }
