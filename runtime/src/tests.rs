@@ -86,9 +86,7 @@ mod runtime_tests {
             .input_args()
             .into_iter()
             .filter_map(|n| match &verifier[n] {
-                graph::Node::Arg(name, _, _, _, graph::ArgKind::TranscriptInput) => {
-                    Some(name.clone())
-                }
+                graph::Node::Arg(name, _, _, graph::ArgKind::TranscriptInput) => Some(name.clone()),
                 _ => None,
             })
             .collect();

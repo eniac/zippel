@@ -1,34 +1,14 @@
-use num::BigUint;
+use crate::ast::phase::{Concrete, Parsed, Phase};
 use share::Ctx;
 use std::fmt;
 use std::ops::Index;
 
-use share::traversal::ToTraversal1;
-
+use crate::ast::Block;
 use crate::ast::arena::{ExpId, ExpRef, Expr, Exprs};
 use crate::ast::exclusion::Exclusion;
-use crate::ast::range::{Range, RangeTraversal};
 use crate::ast::spanned::Spanned;
 use crate::ast::walk::{InScope, Visit};
-use crate::ast::{Block, Size};
 use crate::id::{Tid, TidSubst, Vid};
-
-/// The carrier of an [`Exp`]'s numeric literals, paired with the size type of its ranges
-/// and evaluation selectors: symbolic [`Size`] for both before concretization, a
-/// full-magnitude [`BigUint`] literal with machine-sized `usize` ranges afterwards.
-pub trait ExpLiteral: Clone {
-    /// Representation of the sizes in ranges and `eval<range>` selectors.
-    type Size: Clone + Eq + Ord + fmt::Debug;
-    /// The small compiler-synthesized literal `value`.
-    fn lit(value: usize) -> Self;
-}
-
-impl ExpLiteral for BigUint {
-    type Size = usize;
-    fn lit(value: usize) -> Self {
-        value.into()
-    }
-}
 
 /// Represents binary operations in the Zippel language.
 /// Each variant corresponds to a different kind of binary operation that can be performed on arithmetic expressions.
@@ -102,15 +82,15 @@ pub enum BinOp {
 
 /// Represents arithmetic expressions in the Zippel language: one node of an [`Exprs`] arena,
 /// whose children are [`ExpId`]s in the same arena.
-/// It is parameterized by the literal carrier `N`; ranges and selectors use `N::Size`.
+/// Literals, sizes, ranges and selectors are in the representation of phase `P`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Exp<N: ExpLiteral> {
+pub enum Exp<P: Phase> {
     ///     Numeric literal
     ///     **Zippel Code:**
     ///     ```zippel
     ///     let a = 5;
     ///     ```
-    Lit(N),
+    Lit(P::Literal),
 
     ///     Unit value (the empty value of type Unit)
     Unit,
@@ -159,7 +139,7 @@ pub enum Exp<N: ExpLiteral> {
     /// let g   = eval<0>(p, tail);           // unit-range sugar for eval<0..1>
     /// let h   = eval<1..3>(p, fixed);       // keep variables 1 and 2 free
     /// ```
-    Evaluate(ExpId, Option<Range<N::Size>>, Option<ExpId>),
+    Evaluate(ExpId, Option<P::Range>, Option<ExpId>),
 
     ///     Get vector of coefficients of polynomial
     ///     **Zippel Code:**
@@ -200,7 +180,7 @@ pub enum Exp<N: ExpLiteral> {
     ///     ```zippel
     ///     let r = 0..5;
     ///     ```
-    Range(Range<N::Size>),
+    Range(P::Range),
 
     ///     Map comprehension
     ///     **Zippel Code:**
@@ -235,14 +215,14 @@ pub enum Exp<N: ExpLiteral> {
     ///     ```zippel
     ///     let r = random<F - [0]>;
     ///     ```
-    Random(Spanned<Tid>, Option<Spanned<ExpExclusion<N>>>),
+    Random(Spanned<Tid>, Option<Spanned<ExpExclusion<P>>>),
 
     ///     Random oracle challenge, resampled while excluded
     ///     **Zippel Code:**
     ///     ```zippel
     ///     r <- challenge<F - [1]>;
     ///     ```
-    Challenge(Spanned<Tid>, Option<Spanned<ExpExclusion<N>>>),
+    Challenge(Spanned<Tid>, Option<Spanned<ExpExclusion<P>>>),
 
     ///     A block: typed statements in order, then the expression it evaluates to; a block without one
     ///     evaluates to `()`. A statement's binding is in scope in the rest of its block.
@@ -297,44 +277,43 @@ pub enum Exp<N: ExpLiteral> {
 pub struct Exps(pub Vec<ExpId>);
 
 /// The values a sample in an [`Exp`] excludes.
-pub type ExpExclusion<N> = Exclusion<ExpId, Spanned<<N as ExpLiteral>::Size>>;
+pub type ExpExclusion<P> = Exclusion<ExpId, <P as Phase>::Size>;
 
 /// Symbolic sized AST node, as parsed from input
-pub type UExp = Exp<Size>;
+pub type UExp = Exp<Parsed>;
 /// Sequence of symbolically sized expressions.
 pub type UExps = Exps;
 /// A symbolically sized expression tree.
-pub type UExpr = Expr<Size>;
+pub type UExpr = Expr<Parsed>;
 /// A node of a symbolically sized expression tree, for reading it.
-pub type URef<'a> = ExpRef<'a, Size>;
+pub type URef<'a> = ExpRef<'a, Parsed>;
 
 /// Concrete AST node: full-magnitude literals, machine-sized ranges
-pub type CExp = Exp<BigUint>;
+pub type CExp = Exp<Concrete>;
 /// Sequence of concrete expressions.
 pub type CExps = Exps;
 /// A concrete expression tree.
-pub type CExpr = Expr<BigUint>;
+pub type CExpr = Expr<Concrete>;
 /// A node of a concrete expression tree, for reading it.
-pub type CRef<'a> = ExpRef<'a, BigUint>;
+pub type CRef<'a> = ExpRef<'a, Concrete>;
 
-impl<N: ExpLiteral> Exp<N> {
-    /// The same node over the literal carrier `M`: literals mapped by `literal`, range and
+impl<P: Phase> Exp<P> {
+    /// The same node in phase `Q`: literals mapped by `literal`, range and
     /// selector bounds and root orders by `size`; children keep their ids.
-    fn map_leaves<M: ExpLiteral, E>(
+    fn map_leaves<Q: Phase, E>(
         self,
-        literal: &mut dyn FnMut(N) -> Result<M, E>,
-        size: &mut dyn FnMut(N::Size) -> Result<M::Size, E>,
-    ) -> Result<Exp<M>, E> {
-        let exclusion = |x: Option<Spanned<ExpExclusion<N>>>,
-                         size: &mut dyn FnMut(N::Size) -> Result<M::Size, E>|
-         -> Result<Option<Spanned<ExpExclusion<M>>>, E> {
+        literal: &mut dyn FnMut(P::Literal) -> Result<Q::Literal, E>,
+        size: &mut dyn FnMut(P::Size) -> Result<Q::Size, E>,
+        range: &mut dyn FnMut(P::Range) -> Result<Q::Range, E>,
+    ) -> Result<Exp<Q>, E> {
+        let exclusion = |x: Option<Spanned<ExpExclusion<P>>>,
+                         size: &mut dyn FnMut(P::Size) -> Result<Q::Size, E>|
+         -> Result<Option<Spanned<ExpExclusion<Q>>>, E> {
             x.map(|x| {
                 let Spanned { node, span } = x;
                 let node = match node {
                     Exclusion::Values(v) => Exclusion::Values(v),
-                    Exclusion::RootsOfUnity(n) => {
-                        Exclusion::RootsOfUnity(Spanned::new(size(n.node)?, n.span))
-                    }
+                    Exclusion::RootsOfUnity(n) => Exclusion::RootsOfUnity(size(n)?),
                 };
                 Ok(Spanned::new(node, span))
             })
@@ -344,9 +323,9 @@ impl<N: ExpLiteral> Exp<N> {
             Exp::Lit(x) => Exp::Lit(literal(x)?),
             Exp::Unit => Exp::Unit,
             Exp::Var(v) => Exp::Var(v),
-            Exp::Range(r) => Exp::Range(r.traverse1(size)?),
+            Exp::Range(r) => Exp::Range(range(r)?),
             Exp::Evaluate(p, selector, ox) => {
-                Exp::Evaluate(p, selector.map(|r| r.traverse1(size)).transpose()?, ox)
+                Exp::Evaluate(p, selector.map(&mut *range).transpose()?, ox)
             }
             Exp::Challenge(t, x) => Exp::Challenge(t, exclusion(x, size)?),
             Exp::Random(t, x) => Exp::Random(t, exclusion(x, size)?),
@@ -372,34 +351,36 @@ impl<N: ExpLiteral> Exp<N> {
     }
 }
 
-/// Maps an expression's literal carrier and its size carrier separately: literals with
-/// `literal`, range and selector sizes with `size`.
-pub trait ExpTraversal<N: ExpLiteral>: Sized {
-    /// The same shape over the literal carrier `M`.
-    type Output<M: ExpLiteral>;
-    /// Rebuilds `self` over `M`, short-circuiting on the first error.
+/// Maps an expression from one phase to another: literals with `literal`, written sizes
+/// (`roots_of_unity(n)`) with `size`, and ranges and `eval` selectors with `range`.
+pub trait ExpTraversal<P: Phase>: Sized {
+    /// The same shape in phase `Q`.
+    type Output<Q: Phase>;
+    /// Rebuilds `self` over `Q`, short-circuiting on the first error.
     ///
     /// # Errors
-    /// Returns the first `E` produced by `literal` or `size`.
-    fn traverse_exp<M: ExpLiteral, E>(
+    /// Returns the first `E` produced by `literal`, `size` or `range`.
+    fn traverse_exp<Q: Phase, E>(
         self,
-        literal: &mut dyn FnMut(N) -> Result<M, E>,
-        size: &mut dyn FnMut(N::Size) -> Result<M::Size, E>,
-    ) -> Result<Self::Output<M>, E>;
+        literal: &mut dyn FnMut(P::Literal) -> Result<Q::Literal, E>,
+        size: &mut dyn FnMut(P::Size) -> Result<Q::Size, E>,
+        range: &mut dyn FnMut(P::Range) -> Result<Q::Range, E>,
+    ) -> Result<Self::Output<Q>, E>;
 }
 
 /// Node by node, in arena order; every id stays the same.
-impl<N: ExpLiteral> ExpTraversal<N> for Expr<N> {
-    type Output<M: ExpLiteral> = Expr<M>;
-    fn traverse_exp<M: ExpLiteral, E>(
+impl<P: Phase> ExpTraversal<P> for Expr<P> {
+    type Output<Q: Phase> = Expr<Q>;
+    fn traverse_exp<Q: Phase, E>(
         self,
-        literal: &mut dyn FnMut(N) -> Result<M, E>,
-        size: &mut dyn FnMut(N::Size) -> Result<M::Size, E>,
-    ) -> Result<Expr<M>, E> {
+        literal: &mut dyn FnMut(P::Literal) -> Result<Q::Literal, E>,
+        size: &mut dyn FnMut(P::Size) -> Result<Q::Size, E>,
+        range: &mut dyn FnMut(P::Range) -> Result<Q::Range, E>,
+    ) -> Result<Expr<Q>, E> {
         let Exprs { nodes, spans } = self.exprs;
         let nodes = nodes
             .into_iter()
-            .map(|node| node.map_leaves(literal, size))
+            .map(|node| node.map_leaves(literal, size, range))
             .collect::<Result<_, _>>()?;
         Ok(Expr {
             exprs: Exprs { nodes, spans },
@@ -408,30 +389,29 @@ impl<N: ExpLiteral> ExpTraversal<N> for Expr<N> {
     }
 }
 
-impl<T: ExpTraversal<N>, N: ExpLiteral> ExpTraversal<N> for Option<T> {
-    type Output<M: ExpLiteral> = Option<T::Output<M>>;
-    fn traverse_exp<M: ExpLiteral, E>(
+impl<T: ExpTraversal<P>, P: Phase> ExpTraversal<P> for Option<T> {
+    type Output<Q: Phase> = Option<T::Output<Q>>;
+    fn traverse_exp<Q: Phase, E>(
         self,
-        literal: &mut dyn FnMut(N) -> Result<M, E>,
-        size: &mut dyn FnMut(N::Size) -> Result<M::Size, E>,
-    ) -> Result<Self::Output<M>, E> {
-        self.map(|x| x.traverse_exp(literal, size)).transpose()
+        literal: &mut dyn FnMut(P::Literal) -> Result<Q::Literal, E>,
+        size: &mut dyn FnMut(P::Size) -> Result<Q::Size, E>,
+        range: &mut dyn FnMut(P::Range) -> Result<Q::Range, E>,
+    ) -> Result<Self::Output<Q>, E> {
+        self.map(|x| x.traverse_exp(literal, size, range))
+            .transpose()
     }
 }
 
-/// Range and `eval` selector bounds, node by node in arena order.
-impl<N: ExpLiteral> RangeTraversal<N::Size> for Expr<N> {
-    fn range_traverse<E>(
-        mut self,
-        f: &mut dyn FnMut(Range<N::Size>) -> Result<Range<N::Size>, E>,
-    ) -> Result<Self, E> {
-        for node in &mut self.exprs.nodes {
-            match node {
-                Exp::Range(r) | Exp::Evaluate(_, Some(r), _) => *r = f(r.clone())?,
-                _ => {}
-            }
-        }
-        Ok(self)
+impl CExpr {
+    /// Checks every range and `eval` selector, node by node in arena order.
+    ///
+    /// # Errors
+    /// The first malformed range.
+    pub fn check_ranges(&self) -> Result<(), crate::ast::RangeError> {
+        self.exprs.nodes.iter().try_for_each(|node| match node {
+            Exp::Range(r) | Exp::Evaluate(_, Some(r), _) => r.check(),
+            _ => Ok(()),
+        })
     }
 }
 
@@ -448,7 +428,7 @@ impl TidSubst for CExpr {
     }
 }
 
-impl<N: ExpLiteral> ExpRef<'_, N> {
+impl<P: Phase> ExpRef<'_, P> {
     /// Whether the tree reads `name` where the tree itself does not bind it.
     pub fn reads_free(self, name: &Vid) -> bool {
         let mut in_scope = InScope::new();
@@ -561,7 +541,7 @@ impl BinOp {
     }
 
     /// Whether `lhs` needs parentheses as the left operand of `self` to parse back unchanged.
-    pub fn lhs_needs_paren<N: ExpLiteral>(&self, lhs: &Exp<N>) -> bool {
+    pub fn lhs_needs_paren<P: Phase>(&self, lhs: &Exp<P>) -> bool {
         match lhs {
             // `-x op y` parses as `(-x) op y` only when `op` binds looser than prefix minus.
             Exp::Neg(_) => self.precedence() >= Precedence::Neg,
@@ -576,7 +556,7 @@ impl BinOp {
     }
 
     /// Whether `rhs` needs parentheses as the right operand of `self` to parse back unchanged.
-    pub fn rhs_needs_paren<N: ExpLiteral>(&self, rhs: &Exp<N>) -> bool {
+    pub fn rhs_needs_paren<P: Phase>(&self, rhs: &Exp<P>) -> bool {
         match rhs {
             // Prefix minus is allowed in any operand position.
             Exp::Neg(_) => false,
@@ -590,7 +570,7 @@ impl BinOp {
     }
 }
 
-impl<N: ExpLiteral> Exp<N> {
+impl<P: Phase> Exp<P> {
     /// Whether `self` must be parenthesized as the operand of prefix `-`: a binary operator
     /// that binds looser than `-`, or a range, would otherwise take `-` into its left operand.
     pub fn needs_paren_under_neg(&self) -> bool {

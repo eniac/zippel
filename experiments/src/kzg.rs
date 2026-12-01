@@ -66,7 +66,7 @@ pub mod zippel_side {
     use std::io::Write;
     use std::path::PathBuf;
     use tempfile::NamedTempFile;
-    use zippel::{CompileOptions, CompiledProver, CompiledVerifier, ParsedModule};
+    use zippel::{CompileOptions, CompiledProver, CompiledVerifier, ParsedSource};
 
     type F = <ArkBls12_381 as ArkConfig>::F;
     type G1 = <ArkBls12_381 as ArkConfig>::G1;
@@ -133,10 +133,10 @@ pub mod zippel_side {
             };
 
             let ((prover, verifier), compile_time) = crate::sample_compile(|| {
-                let module = ParsedModule::load(&path).expect("parse protocol");
+                let source = ParsedSource::load(&path).expect("parse protocol");
                 let mut sizes = Ctx::new();
                 sizes.insert(&Tid::new("N"), &n);
-                let protocol = module
+                let protocol = source
                     .compile::<ArkBls12_381>(&sizes, CompileOptions::default())
                     .expect("compile protocol");
                 (

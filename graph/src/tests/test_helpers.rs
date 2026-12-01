@@ -8,7 +8,7 @@ use crate::{GOp, Node, Ref, UDag, mk};
 use backend::op::HasOpFactory;
 use backend::{ATyp, ArkBls12_381, ArkConfig, ArkScalarOps, Value};
 use lang::id::Vid;
-use lang::typ::{Distribution, Nothing, Qualifier};
+use lang::typ::{Nothing, Qualifier};
 use petgraph::graph::NodeIndex;
 
 /// Type alias for test configuration (BLS12-381 curve)
@@ -34,13 +34,7 @@ impl<C: HasOpFactory> GraphBuilder<C> {
     pub fn add_input(&mut self, name: &str, typ: ATyp) -> Ref {
         let vid = Vid::from(name);
         let arg = self.dag.add_node(
-            Node::Arg(
-                vid,
-                typ,
-                Qualifier::Witness,
-                Distribution::Nonuniform,
-                ArgKind::Input,
-            ),
+            Node::Arg(vid, typ, Qualifier::Witness, ArgKind::Input),
             0..0,
         );
         self.dag.add_edge(self.input_node, arg, Dep::data());

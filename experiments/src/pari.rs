@@ -228,7 +228,7 @@ pub mod zippel_side {
     use share::Ctx;
     use std::path::PathBuf;
     use zippel::{
-        CompileOptions, CompiledProtocol, CompiledProver, CompiledVerifier, ParsedModule,
+        CompileOptions, CompiledProtocol, CompiledProver, CompiledVerifier, ParsedSource,
     };
 
     type C = ArkBls12_381;
@@ -376,7 +376,7 @@ pub mod zippel_side {
             let num_vars = inst.num_vars;
             let kmn = num_vars - n_pub;
             let ((prover, verifier), compile_time) = crate::sample_compile(|| {
-                let module = ParsedModule::load(
+                let source = ParsedSource::load(
                     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                         .join("..")
                         .join("examples/pari/pari.zippel"),
@@ -386,7 +386,7 @@ pub mod zippel_side {
                 sizes.insert(&Tid::new("M"), &m_log);
                 sizes.insert(&Tid::new("N"), &n_pub);
                 sizes.insert(&Tid::new("KMN"), &kmn);
-                let protocol: CompiledProtocol<C> = module
+                let protocol: CompiledProtocol<C> = source
                     .compile(&sizes, CompileOptions::default())
                     .expect("compile protocol");
                 (

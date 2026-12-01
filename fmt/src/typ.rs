@@ -1,10 +1,11 @@
 //! Type formatting.
 
+use lang::ast::Parsed;
 use lang::ast::{Size, Spanned};
 use lang::id::Tid;
 use lang::parser::Token;
 use lang::stack_guard;
-use lang::typ::{GTyp, PolyTyp, Typ, TypeVar, TypeVars};
+use lang::typ::{PolyTyp, TypeVar, TypeVars, UTyp};
 use pretty::DocAllocator;
 
 use crate::ctx::{Doc, Formatter};
@@ -12,7 +13,7 @@ use crate::delim_list::{DelimList, take_separator_gap_split};
 use crate::trivia::{TriviaGap, gap_none, gap_space};
 
 impl<'doc> Formatter<'doc, '_> {
-    pub(crate) fn format_typevars(&mut self, typevars: &TypeVars<Size>, end: usize) -> Doc<'doc> {
+    pub(crate) fn format_typevars(&mut self, typevars: &TypeVars<Parsed>, end: usize) -> Doc<'doc> {
         let alloc = self.alloc;
         let style = self.style;
         let open_comments = gap_none(
@@ -39,7 +40,7 @@ impl<'doc> Formatter<'doc, '_> {
         alloc.concat([open_comments, list.finish("<", ">", close_comments)])
     }
 
-    fn format_typevar(&mut self, typevar: &Spanned<TypeVar<Size>>) -> (TriviaGap, Doc<'doc>) {
+    fn format_typevar(&mut self, typevar: &Spanned<TypeVar<Parsed>>) -> (TriviaGap, Doc<'doc>) {
         let alloc = self.alloc;
         let style = self.style;
         let end = typevar.span.end;
@@ -64,11 +65,11 @@ impl<'doc> Formatter<'doc, '_> {
     }
 
     #[stack_guard]
-    pub(crate) fn format_typ(&mut self, typ: &GTyp<Size>, end: usize) -> (TriviaGap, Doc<'doc>) {
+    pub(crate) fn format_typ(&mut self, typ: &UTyp, end: usize) -> (TriviaGap, Doc<'doc>) {
         let alloc = self.alloc;
         let style = self.style;
         match typ {
-            Typ::Poly(base, shape) => {
+            UTyp::Poly(base, shape) => {
                 let keyword = match shape {
                     PolyTyp::Uni { .. } => "Uni",
                     PolyTyp::Mle { .. } => "Mle",
@@ -77,7 +78,7 @@ impl<'doc> Formatter<'doc, '_> {
                 let sizes: Vec<&Size> = shape.sizes().into_iter().map(|s| &s.node).collect();
                 self.format_poly(keyword, base, &sizes, end)
             }
-            Typ::Vec(typ, size) => {
+            UTyp::Vec(typ, size) => {
                 let open_gap = self
                     .cursor
                     .advance_to_token(end, |token| matches!(token, Token::LBrack));
@@ -97,13 +98,13 @@ impl<'doc> Formatter<'doc, '_> {
 
                 (open_gap, list.finish("[", "]", close_comments))
             }
-            Typ::Base(base) => {
+            UTyp::Base(base) => {
                 let gap = self
                     .cursor
                     .advance_to_token(end, |token| matches!(token, Token::Id(_)));
                 (gap, alloc.as_string(base))
             }
-            Typ::Fin(range) => {
+            UTyp::Fin(range) => {
                 let keyword_gap = self
                     .cursor
                     .advance_to_token(end, |token| matches!(token, Token::KwFin));
@@ -128,22 +129,19 @@ impl<'doc> Formatter<'doc, '_> {
                     ]),
                 )
             }
-            Typ::Unit => {
+            UTyp::Unit => {
                 let gap = self
                     .cursor
                     .advance_to_token(end, |token| matches!(token, Token::KwUnit));
                 (gap, alloc.text("Unit"))
             }
-            Typ::Bool => {
+            UTyp::Bool => {
                 let gap = self
                     .cursor
                     .advance_to_token(end, |token| matches!(token, Token::KwBool));
                 (gap, alloc.text("Bool"))
             }
-            Typ::FieldLiteral => {
-                unreachable!("field literals are internal and have no source syntax")
-            }
-            Typ::Record(fields) => {
+            UTyp::Record(fields) => {
                 let open_gap = self
                     .cursor
                     .advance_to_token(end, |token| matches!(token, Token::LBrace));
@@ -217,7 +215,7 @@ impl<'doc> Formatter<'doc, '_> {
     }
 
     /// Format a list of `name: value` fields as comma-terminated items.
-    /// Used by both Typ::Record and Exp::Record.
+    /// Used by both UTyp::Record and Exp::Record.
     pub(crate) fn format_field_items<N, V, F>(
         &mut self,
         fields: &[(&N, V)],

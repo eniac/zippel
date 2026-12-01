@@ -174,41 +174,41 @@ impl<A> ToTraversal1<A> for Box<A> {
     }
 }
 
-#[test]
-fn test_traversal_good() {
-    let v = vec![(0, 'a'), (2, 'b')];
-    let v2 = Vec2Traversal1::traverse(v.clone(), &mut |a| {
-        if a % 2 == 0 {
-            Ok(a)
-        } else {
-            Err("Only expected even numbers")
-        }
-    });
-    assert_eq!(v2, Ok(v));
-}
-
-#[test]
-fn test_traversal_bad() {
-    let v = vec![(1, 'a'), (2, 'b')];
-    let v2 = Vec2Traversal1::traverse(v.clone(), &mut |a| {
-        if a % 2 == 0 {
-            Ok(a)
-        } else {
-            Err("Only expected even numbers")
-        }
-    });
-    assert!(v2.is_err())
-}
-
-#[test]
-fn test_traversal_option() {
-    let v: Option<usize> = None;
-    assert_eq!(OptionTraversal::traverse::<()>(v, &mut |a| Ok(a)), Ok(None));
-}
-
 #[cfg(test)]
 mod additional_tests {
     use super::*;
+
+    #[test]
+    fn test_traversal_good() {
+        let v = vec![(0, 'a'), (2, 'b')];
+        let v2 = Vec2Traversal1::traverse(v.clone(), &mut |a| {
+            if a % 2 == 0 {
+                Ok(a)
+            } else {
+                Err("Only expected even numbers")
+            }
+        });
+        assert_eq!(v2, Ok(v));
+    }
+
+    #[test]
+    fn test_traversal_bad() {
+        let v = vec![(1, 'a'), (2, 'b')];
+        let v2 = Vec2Traversal1::traverse(v.clone(), &mut |a| {
+            if a % 2 == 0 {
+                Ok(a)
+            } else {
+                Err("Only expected even numbers")
+            }
+        });
+        assert!(v2.is_err())
+    }
+
+    #[test]
+    fn test_traversal_option() {
+        let v: Option<usize> = None;
+        assert_eq!(OptionTraversal::traverse::<()>(v, &mut |a| Ok(a)), Ok(None));
+    }
 
     #[test]
     fn test_vec2_traversal2_success() {

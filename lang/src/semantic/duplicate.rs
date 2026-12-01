@@ -1,8 +1,8 @@
 //! Duplicate declaration check — two declarations with the same signature.
 
+use crate::ast::phase::Parsed;
 use std::ops::Range;
 
-use crate::ast::Size;
 use crate::ast::decl::UDecl;
 use crate::ast::sig::Sig;
 use crate::ast::spanned::Spanned;
@@ -23,12 +23,9 @@ struct DuplicateDeclaration {
 /// Check for duplicate declarations across a list of declarations.
 pub fn check_duplicate_declarations(decls: &[Spanned<UDecl>]) -> Vec<Diagnostic> {
     let mut errors = Vec::new();
-    let mut seen: Vec<(Sig<Size>, Range<usize>)> = Vec::new();
+    let mut seen: Vec<(Sig<Parsed>, Range<usize>)> = Vec::new();
 
     for d in decls {
-        if d.node.body.is_type_alias() {
-            continue;
-        }
         if let Some((_, orig_span)) = seen.iter().find(|(s, _)| *s == d.node.sig) {
             let kind = if d.node.body.is_proto() {
                 "proto"

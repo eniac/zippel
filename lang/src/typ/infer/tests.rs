@@ -1,142 +1,140 @@
 use super::*;
-use crate::ast::range::{CRange, Range};
+use crate::ast::range::CRange;
 use crate::ast::spanned::Spanned;
-use crate::ast::{Args, BinOp, Block, CArg, CExp, Exp, ExpLiteral, Expr, Exprs, Exps, Sig, Stmt};
+use crate::ast::{Args, BinOp, Block, CExp, Exp, Expr, Exprs, Exps, Sig, Stmt};
+use crate::ast::{Concrete, Phase};
 use crate::id::{Tid, Vid};
-use crate::typ::{CTyp, Kind, TypeVar, TypeVars};
-use lazy_static::lazy_static;
+use crate::testing::{concrete_instance_arg, dummy, typevar};
+use crate::typ::{CTyp, TypeVars};
 use share::{Ctx, Set};
+use std::sync::LazyLock;
 
-fn leaf<N: ExpLiteral>(node: Exp<N>) -> Expr<N> {
+fn leaf<P: Phase>(node: Exp<P>) -> Expr<P> {
     Expr::leaf(node, 0..0)
 }
-fn lit<N: ExpLiteral>(value: usize) -> Expr<N> {
-    leaf(Exp::Lit(N::lit(value)))
+fn lit<P: Phase>(value: usize) -> Expr<P> {
+    leaf(Exp::Lit(P::lit(value)))
 }
-fn varstr<N: ExpLiteral>(x: &str) -> Expr<N> {
-    leaf(Exp::Var(Spanned::dummy(Vid::from(x))))
+fn varstr<P: Phase>(x: &str) -> Expr<P> {
+    leaf(Exp::Var(dummy(Vid::from(x))))
 }
-fn range<N: ExpLiteral>(r: Range<N::Size>) -> Expr<N> {
+fn range<P: Phase>(r: P::Range) -> Expr<P> {
     leaf(Exp::Range(r))
 }
-fn challenge<N: ExpLiteral>(t: Tid) -> Expr<N> {
-    leaf(Exp::Challenge(Spanned::dummy(t), None))
+fn challenge<P: Phase>(t: Tid) -> Expr<P> {
+    leaf(Exp::Challenge(dummy(t), None))
 }
-fn random<N: ExpLiteral>(t: Tid) -> Expr<N> {
-    leaf(Exp::Random(Spanned::dummy(t), None))
+fn random<P: Phase>(t: Tid) -> Expr<P> {
+    leaf(Exp::Random(dummy(t), None))
 }
-fn bin<N: ExpLiteral>(op: BinOp, l: Expr<N>, r: Expr<N>) -> Expr<N> {
+fn bin<P: Phase>(op: BinOp, l: Expr<P>, r: Expr<P>) -> Expr<P> {
     Expr::compose([l, r], 0..0, |c| Exp::Bin(op, c[0], c[1]))
 }
-fn add<N: ExpLiteral>(l: Expr<N>, r: Expr<N>) -> Expr<N> {
+fn add<P: Phase>(l: Expr<P>, r: Expr<P>) -> Expr<P> {
     bin(BinOp::Add, l, r)
 }
-fn sub<N: ExpLiteral>(l: Expr<N>, r: Expr<N>) -> Expr<N> {
+fn sub<P: Phase>(l: Expr<P>, r: Expr<P>) -> Expr<P> {
     bin(BinOp::Sub, l, r)
 }
-fn mul<N: ExpLiteral>(l: Expr<N>, r: Expr<N>) -> Expr<N> {
+fn mul<P: Phase>(l: Expr<P>, r: Expr<P>) -> Expr<P> {
     bin(BinOp::Mul, l, r)
 }
-fn div<N: ExpLiteral>(l: Expr<N>, r: Expr<N>) -> Expr<N> {
+fn div<P: Phase>(l: Expr<P>, r: Expr<P>) -> Expr<P> {
     bin(BinOp::Div, l, r)
 }
-fn pow<N: ExpLiteral>(l: Expr<N>, r: Expr<N>) -> Expr<N> {
+fn pow<P: Phase>(l: Expr<P>, r: Expr<P>) -> Expr<P> {
     bin(BinOp::Pow, l, r)
 }
-fn dot<N: ExpLiteral>(l: Expr<N>, r: Expr<N>) -> Expr<N> {
+fn dot<P: Phase>(l: Expr<P>, r: Expr<P>) -> Expr<P> {
     bin(BinOp::Dot, l, r)
 }
-fn rem<N: ExpLiteral>(l: Expr<N>, r: Expr<N>) -> Expr<N> {
+fn rem<P: Phase>(l: Expr<P>, r: Expr<P>) -> Expr<P> {
     bin(BinOp::Rem, l, r)
 }
-fn concat<N: ExpLiteral>(l: Expr<N>, r: Expr<N>) -> Expr<N> {
+fn concat<P: Phase>(l: Expr<P>, r: Expr<P>) -> Expr<P> {
     bin(BinOp::Concat, l, r)
 }
-fn poly<N: ExpLiteral>(a: Expr<N>) -> Expr<N> {
+fn poly<P: Phase>(a: Expr<P>) -> Expr<P> {
     Expr::compose([a], 0..0, |c| Exp::Poly(c[0]))
 }
-fn mle<N: ExpLiteral>(a: Expr<N>) -> Expr<N> {
+fn mle<P: Phase>(a: Expr<P>) -> Expr<P> {
     Expr::compose([a], 0..0, |c| Exp::Mle(c[0]))
 }
-fn coef<N: ExpLiteral>(a: Expr<N>) -> Expr<N> {
+fn coef<P: Phase>(a: Expr<P>) -> Expr<P> {
     Expr::compose([a], 0..0, |c| Exp::Coef(c[0]))
 }
-fn vec<N: ExpLiteral>(v: Vec<Expr<N>>) -> Expr<N> {
+fn vec<P: Phase>(v: Vec<Expr<P>>) -> Expr<P> {
     Expr::compose(v, 0..0, |c| Exp::Vec(Exps(c.to_vec())))
 }
-fn map<N: ExpLiteral>(l: Expr<N>, x: Vid, range: Expr<N>) -> Expr<N> {
-    Expr::compose([l, range], 0..0, |c| {
-        Exp::Map(c[0], Spanned::dummy(x), c[1])
-    })
+fn map<P: Phase>(l: Expr<P>, x: Vid, range: Expr<P>) -> Expr<P> {
+    Expr::compose([l, range], 0..0, |c| Exp::Map(c[0], dummy(x), c[1]))
 }
-fn reduce<N: ExpLiteral>(op: BinOp, a: Expr<N>) -> Expr<N> {
+fn reduce<P: Phase>(op: BinOp, a: Expr<P>) -> Expr<P> {
     Expr::compose([a], 0..0, |c| Exp::Reduce(op, c[0]))
 }
-fn ram<N: ExpLiteral>(v: Expr<N>, i: Expr<N>) -> Expr<N> {
+fn ram<P: Phase>(v: Expr<P>, i: Expr<P>) -> Expr<P> {
     Expr::compose([v, i], 0..0, |c| Exp::Ram(c[0], c[1]))
 }
-fn interpolate_at<N: ExpLiteral>(points: Expr<N>, evals: Expr<N>) -> Expr<N> {
+fn interpolate_at<P: Phase>(points: Expr<P>, evals: Expr<P>) -> Expr<P> {
     Expr::compose([points, evals], 0..0, |c| {
         Exp::Interpolate(Some(c[0]), c[1])
     })
 }
-fn interpolate_grid<N: ExpLiteral>(evals: Expr<N>) -> Expr<N> {
+fn interpolate_grid<P: Phase>(evals: Expr<P>) -> Expr<P> {
     Expr::compose([evals], 0..0, |c| Exp::Interpolate(None, c[0]))
 }
-fn evaluate_at<N: ExpLiteral>(p: Expr<N>, points: Expr<N>) -> Expr<N> {
+fn evaluate_at<P: Phase>(p: Expr<P>, points: Expr<P>) -> Expr<P> {
     Expr::compose([p, points], 0..0, |c| Exp::Evaluate(c[0], None, Some(c[1])))
 }
-fn evaluate_grid<N: ExpLiteral>(p: Expr<N>) -> Expr<N> {
+fn evaluate_grid<P: Phase>(p: Expr<P>) -> Expr<P> {
     Expr::compose([p], 0..0, |c| Exp::Evaluate(c[0], None, None))
 }
-fn evaluate_selected<N: ExpLiteral>(range: Range<N::Size>, p: Expr<N>, fixed: Expr<N>) -> Expr<N> {
+fn evaluate_selected<P: Phase>(range: P::Range, p: Expr<P>, fixed: Expr<P>) -> Expr<P> {
     Expr::compose([p, fixed], 0..0, |c| {
         Exp::Evaluate(c[0], Some(range), Some(c[1]))
     })
 }
-fn verify_eq<N: ExpLiteral>(lhs: Expr<N>, rhs: Expr<N>) -> Expr<N> {
+fn verify_eq<P: Phase>(lhs: Expr<P>, rhs: Expr<P>) -> Expr<P> {
     let equ = bin(BinOp::Equ, lhs, rhs);
     Expr::compose([equ], 0..0, |c| Exp::Verify(c[0]))
 }
 /// A statement of a test block, before its value is placed in the block's arena.
-enum TStmt<N: ExpLiteral> {
-    Let(Vid, Expr<N>),
-    Log(Vid, Expr<N>),
-    Exp(Expr<N>),
+enum TStmt<P: Phase> {
+    Let(Vid, Expr<P>),
+    Log(Vid, Expr<P>),
+    Exp(Expr<P>),
 }
 /// A block of `stmts` evaluating to `e`.
-fn block<N: ExpLiteral>(stmts: Vec<TStmt<N>>, e: Expr<N>) -> Expr<N> {
+fn block<P: Phase>(stmts: Vec<TStmt<P>>, e: Expr<P>) -> Expr<P> {
     let mut exprs = Exprs::new();
     let stmts = stmts
         .into_iter()
         .map(|stmt| {
             let stmt = match stmt {
-                TStmt::Let(name, value) => Stmt::Let(Spanned::dummy(name), exprs.append(value)),
-                TStmt::Log(name, value) => Stmt::Log(Spanned::dummy(name), exprs.append(value)),
+                TStmt::Let(name, value) => Stmt::Let(dummy(name), exprs.append(value)),
+                TStmt::Log(name, value) => Stmt::Log(dummy(name), exprs.append(value)),
                 TStmt::Exp(value) => Stmt::Discard(exprs.append(value)),
             };
-            Spanned::dummy(stmt)
+            dummy(stmt)
         })
         .collect();
     let tail = Some(exprs.append(e));
     let root = exprs.push(Exp::Block(Block { stmts, tail }), 0..0);
     Expr { exprs, root }
 }
-fn letx<N: ExpLiteral>(a: Vid, d: Expr<N>, e: Expr<N>) -> Expr<N> {
+fn letx<P: Phase>(a: Vid, d: Expr<P>, e: Expr<P>) -> Expr<P> {
     block(vec![TStmt::Let(a, d)], e)
 }
-fn logx<N: ExpLiteral>(a: Vid, d: Expr<N>, e: Expr<N>) -> Expr<N> {
+fn logx<P: Phase>(a: Vid, d: Expr<P>, e: Expr<P>) -> Expr<P> {
     block(vec![TStmt::Log(a, d)], e)
 }
-fn seq<N: ExpLiteral>(a: Expr<N>, b: Expr<N>) -> Expr<N> {
+fn seq<P: Phase>(a: Expr<P>, b: Expr<P>) -> Expr<P> {
     block(vec![TStmt::Exp(a)], b)
 }
-fn app<N: ExpLiteral>(id: Vid, args: Vec<Expr<N>>) -> Expr<N> {
-    Expr::compose(args, 0..0, |c| {
-        Exp::App(Spanned::dummy(id), Exps(c.to_vec()))
-    })
+fn app<P: Phase>(id: Vid, args: Vec<Expr<P>>) -> Expr<P> {
+    Expr::compose(args, 0..0, |c| Exp::App(dummy(id), Exps(c.to_vec())))
 }
-fn record<N: ExpLiteral>(fields: Ctx<Spanned<String>, Expr<N>>) -> Expr<N> {
+fn record<P: Phase>(fields: Ctx<Spanned<String>, Expr<P>>) -> Expr<P> {
     let names: Vec<_> = fields.iter().map(|(name, _)| name.clone()).collect();
     let values: Vec<_> = fields.iter().map(|(_, v)| v.clone()).collect();
     Expr::compose(values, 0..0, |c| {
@@ -149,52 +147,59 @@ fn record<N: ExpLiteral>(fields: Ctx<Spanned<String>, Expr<N>>) -> Expr<N> {
         )
     })
 }
-fn proj<N: ExpLiteral>(exp: Expr<N>, field: String) -> Expr<N> {
-    Expr::compose([exp], 0..0, |c| Exp::Proj(c[0], Spanned::dummy(field)))
+fn proj<P: Phase>(exp: Expr<P>, field: String) -> Expr<P> {
+    Expr::compose([exp], 0..0, |c| Exp::Proj(c[0], dummy(field)))
 }
-fn set_record<N: ExpLiteral>(record: Expr<N>, field: String, value: Expr<N>) -> Expr<N> {
+fn set_record<P: Phase>(record: Expr<P>, field: String, value: Expr<P>) -> Expr<P> {
     Expr::compose([record, value], 0..0, |c| {
-        Exp::SetRecord(c[0], Spanned::dummy(field), c[1])
+        Exp::SetRecord(c[0], dummy(field), c[1])
     })
 }
 
-lazy_static! {
-    static ref KIND_CTX: Ctx<Tid, CKind> = {
-        let mut kctx = Ctx::new();
-        // Add field type "F"
-        kctx.insert(&Tid::from("F"), &Kind::Field);
-        // Add group type "G"
-        kctx.insert(&Tid::from("G"), &Kind::Group);
-        // Add scalar type "S"
-        kctx.insert(&Tid::from("S"), &Kind::Scalar(Set::singleton(Spanned::dummy(Tid::from("G")))));
-        kctx
-    };
+static KIND_CTX: LazyLock<Ctx<Tid, CKind>> = LazyLock::new(|| {
+    let mut kctx = Ctx::new();
+    // Add field type "F"
+    kctx.insert(&Tid::from("F"), &CKind::Field);
+    // Add group type "G"
+    kctx.insert(&Tid::from("G"), &CKind::Group);
+    // Add scalar type "S"
+    kctx.insert(
+        &Tid::from("S"),
+        &CKind::Scalar(Set::singleton(Tid::from("G"))),
+    );
+    kctx
+});
 
-    static ref VAR_CTX: Ctx<Vid, CTyp> = {
-        let mut vctx = Ctx::new();
-        // Add variable "x" of type "F"
-        vctx.insert(&Vid::from("f1"), &CTyp::Base(Tid::from("F")));
-        // Add variable "y" of type "F"
-        vctx.insert(&Vid::from("f2"), &CTyp::Base(Tid::from("F")));
-        // Add vector variable "v1" with element type "F" and length 5
-        vctx.insert(&Vid::from("v1"), &CTyp::Vec(Box::new(Spanned::dummy(CTyp::Base(Tid::from("F")))), Spanned::dummy(5)));
-        // Add vector variable "v2" with element type "F" and length 4
-        vctx.insert(&Vid::from("v2"), &CTyp::Vec(Box::new(Spanned::dummy(CTyp::Base(Tid::from("F")))), Spanned::dummy(4)));
-        // Add variable "g" of type "G"
-        vctx.insert(&Vid::from("g1"), &CTyp::Base(Tid::from("G")));
-        // Add variable "g2" of type "G"
-        vctx.insert(&Vid::from("g2"), &CTyp::Base(Tid::from("G")));
-        // Add variable "s1" of type "S"
-        vctx.insert(&Vid::from("s1"), &CTyp::Base(Tid::from("S")));
-        // Add variable "s2" of type "S"
-        vctx.insert(&Vid::from("s2"), &CTyp::Base(Tid::from("S")));
-        // Add variable "p" of type "Uni<F, 5>"
-        vctx.insert(&Vid::from("p"), &CTyp::uni(&Tid::from("F"), 5));
-        // Add variable "m" of type "Mle<F, 8>"
-        vctx.insert(&Vid::from("m"), &CTyp::mle(&Tid::from("F"), 8));
-        vctx
-    };
-}
+static VAR_CTX: LazyLock<Ctx<Vid, CTyp>> = LazyLock::new(|| {
+    let mut vctx = Ctx::new();
+    // Add variable "x" of type "F"
+    vctx.insert(&Vid::from("f1"), &CTyp::Base(Tid::from("F")));
+    // Add variable "y" of type "F"
+    vctx.insert(&Vid::from("f2"), &CTyp::Base(Tid::from("F")));
+    // Add vector variable "v1" with element type "F" and length 5
+    vctx.insert(
+        &Vid::from("v1"),
+        &CTyp::Vec(Box::new(CTyp::Base(Tid::from("F"))), 5),
+    );
+    // Add vector variable "v2" with element type "F" and length 4
+    vctx.insert(
+        &Vid::from("v2"),
+        &CTyp::Vec(Box::new(CTyp::Base(Tid::from("F"))), 4),
+    );
+    // Add variable "g" of type "G"
+    vctx.insert(&Vid::from("g1"), &CTyp::Base(Tid::from("G")));
+    // Add variable "g2" of type "G"
+    vctx.insert(&Vid::from("g2"), &CTyp::Base(Tid::from("G")));
+    // Add variable "s1" of type "S"
+    vctx.insert(&Vid::from("s1"), &CTyp::Base(Tid::from("S")));
+    // Add variable "s2" of type "S"
+    vctx.insert(&Vid::from("s2"), &CTyp::Base(Tid::from("S")));
+    // Add variable "p" of type "Uni<F, 5>"
+    vctx.insert(&Vid::from("p"), &CTyp::uni(&Tid::from("F"), 5));
+    // Add variable "m" of type "Mle<F, 8>"
+    vctx.insert(&Vid::from("m"), &CTyp::mle(&Tid::from("F"), 8));
+    vctx
+});
 
 // Tests for literals
 #[test]
@@ -208,7 +213,7 @@ fn test_literal_inference() {
     // Run type inference
     assert_eq!(
         lit.infer(&KIND_CTX, &fctx, &vctx),
-        Ok(CTyp::Fin(Range::singleton(5)))
+        Ok(CTyp::Fin(CRange::singleton(5)))
     );
 }
 
@@ -244,10 +249,7 @@ fn test_binary_add_inference() {
     let vec_add1 = add(varstr("v1"), varstr("v1"));
     assert_eq!(
         vec_add1.infer(&KIND_CTX, &fctx, &vctx),
-        Ok(CTyp::Vec(
-            Box::new(Spanned::dummy(CTyp::Base(Tid::from("F")))),
-            Spanned::dummy(5)
-        ))
+        Ok(CTyp::Vec(Box::new(CTyp::Base(Tid::from("F"))), 5))
     );
 
     // Create expression v1 + v2
@@ -287,10 +289,7 @@ fn test_binary_sub_inference() {
     let vec_sub1 = sub(varstr("v1"), varstr("v1"));
     assert_eq!(
         vec_sub1.infer(&KIND_CTX, &fctx, &vctx),
-        Ok(CTyp::Vec(
-            Box::new(Spanned::dummy(CTyp::Base(Tid::from("F")))),
-            Spanned::dummy(5)
-        ))
+        Ok(CTyp::Vec(Box::new(CTyp::Base(Tid::from("F"))), 5))
     );
 
     // Create expression v1 - v2
@@ -327,10 +326,7 @@ fn test_binary_mul_inference() {
     let vec_mul1 = mul(varstr("v1"), varstr("v1"));
     assert_eq!(
         vec_mul1.infer(&KIND_CTX, &fctx, &vctx),
-        Ok(CTyp::Vec(
-            Box::new(Spanned::dummy(CTyp::Base(Tid::from("F")))),
-            Spanned::dummy(5)
-        ))
+        Ok(CTyp::Vec(Box::new(CTyp::Base(Tid::from("F"))), 5))
     );
 
     // Create expression v1 * v2
@@ -368,10 +364,7 @@ fn test_binary_div_inference() {
     let vec_div1 = div(varstr("v1"), varstr("v1"));
     assert_eq!(
         vec_div1.infer(&KIND_CTX, &fctx, &vctx),
-        Ok(CTyp::Vec(
-            Box::new(Spanned::dummy(CTyp::Base(Tid::from("F")))),
-            Spanned::dummy(5)
-        ))
+        Ok(CTyp::Vec(Box::new(CTyp::Base(Tid::from("F"))), 5))
     );
 
     // Create expression v1 / v2
@@ -671,17 +664,17 @@ fn test_phase14_coef_poly_roundtrip() {
 #[test]
 fn test_app() {
     let fctx = Set::singleton(Sig {
-        name: Spanned::dummy(Vid::from("fun")),
-        typevars: Spanned::dummy(TypeVars::from([
-            Spanned::dummy(TypeVar::new(&Tid::from("F"), &Kind::Field)),
-            Spanned::dummy(TypeVar::new(&Tid::from("G"), &Kind::Group)),
+        name: dummy(Vid::from("fun")),
+        typevars: dummy(TypeVars::from([
+            dummy(typevar(&Tid::from("F"), &CKind::Field)),
+            dummy(typevar(&Tid::from("G"), &CKind::Group)),
         ])),
-        args: Spanned::dummy(Args::from([
-            Spanned::dummy(CArg::instance("a", CTyp::Base(Tid::from("F")))),
-            Spanned::dummy(CArg::instance("b", CTyp::Base(Tid::from("F")))),
-            Spanned::dummy(CArg::instance("c", CTyp::Base(Tid::from("G")))),
+        args: dummy(Args::from([
+            dummy(concrete_instance_arg("a", CTyp::Base(Tid::from("F")))),
+            dummy(concrete_instance_arg("b", CTyp::Base(Tid::from("F")))),
+            dummy(concrete_instance_arg("c", CTyp::Base(Tid::from("G")))),
         ])),
-        ret: Some(Spanned::dummy(CTyp::Base(Tid::from("G")))),
+        ret: Some(dummy(CTyp::Base(Tid::from("G")))),
     });
 
     let vctx = VAR_CTX.clone();
@@ -1157,19 +1150,13 @@ fn test_record_inference() {
     let vctx = VAR_CTX.clone();
 
     let mut fields = Ctx::new();
-    fields.insert(&Spanned::dummy("x".to_string()), &lit(1));
-    fields.insert(&Spanned::dummy("y".to_string()), &varstr("f1"));
+    fields.insert(&dummy("x".to_string()), &lit(1));
+    fields.insert(&dummy("y".to_string()), &varstr("f1"));
     let record_exp = record(fields);
 
     let mut expected_fields = Ctx::new();
-    expected_fields.insert(
-        &Spanned::dummy("x".to_string()),
-        &Spanned::dummy(CTyp::Fin(Range::singleton(1))),
-    );
-    expected_fields.insert(
-        &Spanned::dummy("y".to_string()),
-        &Spanned::dummy(CTyp::Base(Tid::from("F"))),
-    );
+    expected_fields.insert(&"x".to_string(), &CTyp::Fin(CRange::singleton(1)));
+    expected_fields.insert(&"y".to_string(), &CTyp::Base(Tid::from("F")));
     let expected_typ = CTyp::Record(expected_fields);
 
     assert_eq!(record_exp.infer(&KIND_CTX, &fctx, &vctx), Ok(expected_typ));
@@ -1181,10 +1168,7 @@ fn test_proj_inference() {
     let mut vctx = VAR_CTX.clone();
 
     let mut fields = Ctx::new();
-    fields.insert(
-        &Spanned::dummy("x".to_string()),
-        &Spanned::dummy(CTyp::Base(Tid::from("F"))),
-    );
+    fields.insert(&"x".to_string(), &CTyp::Base(Tid::from("F")));
     vctx.insert(&Vid::from("r"), &CTyp::Record(fields));
 
     let proj_exp = proj(varstr("r"), "x".to_string());
@@ -1203,19 +1187,13 @@ fn test_set_record_inference() {
     let mut vctx = VAR_CTX.clone();
 
     let mut fields = Ctx::new();
-    fields.insert(
-        &Spanned::dummy("x".to_string()),
-        &Spanned::dummy(CTyp::Base(Tid::from("F"))),
-    );
+    fields.insert(&"x".to_string(), &CTyp::Base(Tid::from("F")));
     vctx.insert(&Vid::from("r"), &CTyp::Record(fields));
 
     let set_exp = set_record(varstr("r"), "x".to_string(), varstr("f2"));
 
     let mut expected_fields = Ctx::new();
-    expected_fields.insert(
-        &Spanned::dummy("x".to_string()),
-        &Spanned::dummy(CTyp::Base(Tid::from("F"))),
-    );
+    expected_fields.insert(&"x".to_string(), &CTyp::Base(Tid::from("F")));
     let expected_typ = CTyp::Record(expected_fields);
 
     assert_eq!(set_exp.infer(&KIND_CTX, &fctx, &vctx), Ok(expected_typ));
@@ -1306,29 +1284,20 @@ fn test_record_nested_inference() {
 
     // {| a: {| b: 1 |}, c: f1 |}
     let mut inner_fields = Ctx::new();
-    inner_fields.insert(&Spanned::dummy("b".to_string()), &lit(1));
+    inner_fields.insert(&dummy("b".to_string()), &lit(1));
 
     let mut fields = Ctx::new();
-    fields.insert(&Spanned::dummy("a".to_string()), &record(inner_fields));
-    fields.insert(&Spanned::dummy("c".to_string()), &varstr("f1"));
+    fields.insert(&dummy("a".to_string()), &record(inner_fields));
+    fields.insert(&dummy("c".to_string()), &varstr("f1"));
 
     let record_exp = record(fields);
 
     let mut expected_inner = Ctx::new();
-    expected_inner.insert(
-        &Spanned::dummy("b".to_string()),
-        &Spanned::dummy(CTyp::Fin(Range::singleton(1))),
-    );
+    expected_inner.insert(&"b".to_string(), &CTyp::Fin(CRange::singleton(1)));
 
     let mut expected_fields = Ctx::new();
-    expected_fields.insert(
-        &Spanned::dummy("a".to_string()),
-        &Spanned::dummy(CTyp::Record(expected_inner)),
-    );
-    expected_fields.insert(
-        &Spanned::dummy("c".to_string()),
-        &Spanned::dummy(CTyp::Base(Tid::from("F"))),
-    );
+    expected_fields.insert(&"a".to_string(), &CTyp::Record(expected_inner));
+    expected_fields.insert(&"c".to_string(), &CTyp::Base(Tid::from("F")));
     let expected_typ = CTyp::Record(expected_fields);
 
     assert_eq!(record_exp.infer(&KIND_CTX, &fctx, &vctx), Ok(expected_typ));
@@ -1340,10 +1309,7 @@ fn test_record_set_type_mismatch() {
     let mut vctx = VAR_CTX.clone();
 
     let mut fields = Ctx::new();
-    fields.insert(
-        &Spanned::dummy("x".to_string()),
-        &Spanned::dummy(CTyp::Base(Tid::from("F"))),
-    );
+    fields.insert(&"x".to_string(), &CTyp::Base(Tid::from("F")));
     vctx.insert(&Vid::from("r"), &CTyp::Record(fields));
 
     // setting x to g1 (G type, mismatch with F) should fail
@@ -1385,18 +1351,12 @@ fn test_mle_eval_inference() {
     // Add variable "v3" of type [F; 3]
     vctx.insert(
         &Vid::from("v3"),
-        &CTyp::Vec(
-            Box::new(Spanned::dummy(CTyp::Base(Tid::from("F")))),
-            Spanned::dummy(3),
-        ),
+        &CTyp::Vec(Box::new(CTyp::Base(Tid::from("F"))), 3),
     );
     // Add variable "v2" of type [F; 2]
     vctx.insert(
         &Vid::from("v2"),
-        &CTyp::Vec(
-            Box::new(Spanned::dummy(CTyp::Base(Tid::from("F")))),
-            Spanned::dummy(2),
-        ),
+        &CTyp::Vec(Box::new(CTyp::Base(Tid::from("F"))), 2),
     );
 
     // eval(m3, v2) -> Mle<F, 1>: the remaining variable stays multilinear
@@ -1458,20 +1418,14 @@ fn test_selected_eval_inference() {
     vctx.insert(&Vid::from("m3"), &CTyp::poly(&Tid::from("F"), 3, 4));
     vctx.insert(
         &Vid::from("fixed1"),
-        &CTyp::Vec(
-            Box::new(Spanned::dummy(CTyp::Base(Tid::from("F")))),
-            Spanned::dummy(1),
-        ),
+        &CTyp::Vec(Box::new(CTyp::Base(Tid::from("F"))), 1),
     );
     vctx.insert(
         &Vid::from("fixed2"),
-        &CTyp::Vec(
-            Box::new(Spanned::dummy(CTyp::Base(Tid::from("F")))),
-            Spanned::dummy(2),
-        ),
+        &CTyp::Vec(Box::new(CTyp::Base(Tid::from("F"))), 2),
     );
 
-    let unit = evaluate_selected(Range::singleton(1), varstr("m3"), varstr("fixed2"));
+    let unit = evaluate_selected(CRange::singleton(1), varstr("m3"), varstr("fixed2"));
     assert_eq!(
         unit.infer(&KIND_CTX, &fctx, &vctx),
         Ok(CTyp::poly(&Tid::from("F"), 1, 4))
@@ -1498,10 +1452,7 @@ fn test_selected_eval_rejects_invalid_ranges_and_arity() {
     vctx.insert(&Vid::from("m3"), &CTyp::poly(&Tid::from("F"), 3, 4));
     vctx.insert(
         &Vid::from("fixed2"),
-        &CTyp::Vec(
-            Box::new(Spanned::dummy(CTyp::Base(Tid::from("F")))),
-            Spanned::dummy(2),
-        ),
+        &CTyp::Vec(Box::new(CTyp::Base(Tid::from("F"))), 2),
     );
 
     let empty = evaluate_selected(CRange::from_raw(1, 1, 1), varstr("m3"), varstr("fixed2"));
@@ -1511,7 +1462,7 @@ fn test_selected_eval_rejects_invalid_ranges_and_arity() {
         evaluate_selected(CRange::from_raw(2, 1, 4), varstr("m3"), varstr("fixed2"));
     assert!(out_of_bounds.infer(&KIND_CTX, &fctx, &vctx).is_err());
 
-    let wrong_arity = evaluate_selected(Range::singleton(1), varstr("m3"), varstr("v1"));
+    let wrong_arity = evaluate_selected(CRange::singleton(1), varstr("m3"), varstr("v1"));
     assert!(wrong_arity.infer(&KIND_CTX, &fctx, &vctx).is_err());
 
     let wide_wrong_arity =
@@ -1545,10 +1496,7 @@ fn test_mle_eval_pbt() {
         let eval_len = u.int_in_range(1..=num_vars)?;
 
         let mle_t = CTyp::mle(&Tid::from("F"), num_vars);
-        let vec_t = CTyp::Vec(
-            Box::new(Spanned::dummy(CTyp::Base(Tid::from("F")))),
-            Spanned::dummy(eval_len),
-        );
+        let vec_t = CTyp::Vec(Box::new(CTyp::Base(Tid::from("F"))), eval_len);
 
         let mut vctx = VAR_CTX.clone();
         vctx.insert(&Vid::from("m_rand"), &mle_t);
@@ -1580,15 +1528,15 @@ fn test_range_rejection() {
     let vctx = VAR_CTX.clone();
 
     // start > end
-    let bad_range1 = leaf::<BigUint>(CExp::Range(CRange::from_raw(5, 1, 1)));
+    let bad_range1 = leaf::<Concrete>(CExp::Range(CRange::from_raw(5, 1, 1)));
     assert!(bad_range1.infer(&KIND_CTX, &fctx, &vctx).is_err());
 
     // step == 0
-    let bad_range2 = leaf::<BigUint>(CExp::Range(CRange::from_raw(0, 0, 5)));
+    let bad_range2 = leaf::<Concrete>(CExp::Range(CRange::from_raw(0, 0, 5)));
     assert!(bad_range2.infer(&KIND_CTX, &fctx, &vctx).is_err());
 
     // step does not cleanly divide distance
-    let bad_range3 = leaf::<BigUint>(CExp::Range(CRange::from_raw(0, 3, 5)));
+    let bad_range3 = leaf::<Concrete>(CExp::Range(CRange::from_raw(0, 3, 5)));
     assert!(bad_range3.infer(&KIND_CTX, &fctx, &vctx).is_err());
 }
 
@@ -1671,13 +1619,13 @@ fn test_record_lub_vector_subtyping() {
 
     // r1 = {| x: 1 |}
     let mut r1_fields = Ctx::new();
-    r1_fields.insert(&Spanned::dummy("x".to_string()), &lit(1));
+    r1_fields.insert(&dummy("x".to_string()), &lit(1));
     let r1 = record(r1_fields);
 
     // r2 = {| x: 1, y: 2 |}
     let mut r2_fields = Ctx::new();
-    r2_fields.insert(&Spanned::dummy("x".to_string()), &lit(1));
-    r2_fields.insert(&Spanned::dummy("y".to_string()), &lit(2));
+    r2_fields.insert(&dummy("x".to_string()), &lit(1));
+    r2_fields.insert(&dummy("y".to_string()), &lit(2));
     let r2 = record(r2_fields);
 
     // v = [r1, r2]
@@ -1699,9 +1647,9 @@ fn test_record_lub_vector_subtyping() {
 #[test]
 fn test_fin_coercion_avoids_fragile_alphabetical_fallback() {
     let mut ctx = Ctx::new();
-    ctx.insert(&Tid::from("F"), &Kind::<usize>::Field);
-    ctx.insert(&Tid::from("E"), &Kind::<usize>::Field);
-    let typ = CTyp::Fin(Range::singleton(0));
+    ctx.insert(&Tid::from("F"), &CKind::Field);
+    ctx.insert(&Tid::from("E"), &CKind::Field);
+    let typ = CTyp::Fin(CRange::singleton(0));
     // Under correct behavior, we shouldn't arbitrarily fallback to "E".
     // We expect it to either return None (ambiguity) or a specific resolved field type if annotated,
     // but definitely not just "E" alphabetically.
@@ -1711,18 +1659,15 @@ fn test_fin_coercion_avoids_fragile_alphabetical_fallback() {
 #[test]
 fn test_lub_concat_appends_vector_element() {
     let mut ctx = Ctx::new();
-    ctx.insert(&Tid::from("F"), &Kind::<usize>::Field);
+    ctx.insert(&Tid::from("F"), &CKind::Field);
     let inner_t = CTyp::Base(Tid::from("F"));
-    let tb = CTyp::Vec(Box::new(Spanned::dummy(inner_t.clone())), Spanned::dummy(3)); // Vec<F, 3>
-    let ta = CTyp::Vec(Box::new(Spanned::dummy(tb.clone())), Spanned::dummy(2)); // Vec<Vec<F, 3>, 2>
+    let tb = CTyp::Vec(Box::new(inner_t.clone()), 3); // Vec<F, 3>
+    let ta = CTyp::Vec(Box::new(tb.clone()), 2); // Vec<Vec<F, 3>, 2>
 
     let res = CTyp::lub_concat(&ta, &tb, &ctx);
     // Under correct behavior, appending a vector elements (tb) to a vector of vectors (ta)
     // should succeed and return Vec<Vec<F, 3>, 3>.
-    assert_eq!(
-        res,
-        Ok(CTyp::Vec(Box::new(Spanned::dummy(tb)), Spanned::dummy(3)))
-    );
+    assert_eq!(res, Ok(CTyp::Vec(Box::new(tb), 3)));
 }
 
 #[test]
@@ -1736,13 +1681,13 @@ fn test_type_alias_cycle_returns_error_instead_of_overflow() {
     );
     // Under correct behavior, this should return diagnostics containing a cycle/malformed conversion error,
     // rather than stack-overflowing and crashing.
-    let (_, diags) = crate::ast::UModule::parse(ex);
+    let (_, diags) = crate::ast::ParsedModule::parse(ex);
     assert!(!diags.is_empty());
 }
 
 /// A block of `let x_i = x_{i-1} + 1` for `i` in `1..=n` from `x_0 = f1`, with every third
 /// statement a `<-` and every fifth followed by a `verify` statement, ending in `x_n`.
-fn let_chain(n: usize) -> Expr<BigUint> {
+fn let_chain(n: usize) -> Expr<Concrete> {
     let x = |i: usize| -> Vid {
         if i == 0 {
             Vid::from("f1")
@@ -1780,12 +1725,11 @@ fn test_long_let_chain_infers_on_small_stack() {
 #[test]
 fn test_block_error_located_at_statement() {
     // A spanless failure in a statement is located at that statement.
-    let var =
-        |a: &mut Exprs<BigUint>, x: &str| a.push(Exp::Var(Spanned::dummy(Vid::from(x))), 0..0);
-    let y = || Spanned::dummy(Vid::from("y"));
+    let var = |a: &mut Exprs<Concrete>, x: &str| a.push(Exp::Var(dummy(Vid::from(x))), 0..0);
+    let y = || dummy(Vid::from("y"));
     let mut a = Exprs::new();
     let (f1, missing) = (var(&mut a, "f1"), var(&mut a, "missing"));
-    let zero = a.push(Exp::Lit(BigUint::from(0u8)), 0..0);
+    let zero = a.push(Exp::Lit(num::BigUint::from(0u8)), 0..0);
     let value = var(&mut a, "y");
     let stmts = vec![
         Spanned::new(Stmt::Let(y(), f1), 0..10),
@@ -1806,7 +1750,7 @@ fn test_block_error_located_at_statement() {
     // A statement without a span leaves the failure to the block's span.
     let mut a = Exprs::new();
     let (missing, value) = (var(&mut a, "missing"), var(&mut a, "y"));
-    let stmts = vec![Spanned::dummy(Stmt::Let(y(), missing))];
+    let stmts = vec![dummy(Stmt::Let(y(), missing))];
     let root = a.push(
         CExp::Block(Block {
             stmts,
@@ -1826,7 +1770,7 @@ fn test_deep_nesting_infers_on_small_stack() {
         .stack_size(256 << 10)
         .spawn(|| {
             let mut a = Exprs::new();
-            let mut e = a.push(Exp::Lit(BigUint::from(1u8)), 0..0);
+            let mut e = a.push(Exp::Lit(num::BigUint::from(1u8)), 0..0);
             for _ in 0..1_000_000 {
                 e = a.push(Exp::Neg(e), 0..0);
             }
@@ -1849,7 +1793,10 @@ fn resolved_calls_keep_declaration_signature_and_substitution() {
         .into_iter()
         .map(|d| {
             d.node
-                .concretize(&crate::typ::subst::SizeSubsts::new())
+                .concretize(
+                    &crate::typ::subst::SizeSubsts::new(),
+                    &crate::ast::item::TypeAliases::default(),
+                )
                 .unwrap()
         })
         .collect();

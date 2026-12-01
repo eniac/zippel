@@ -16,7 +16,7 @@ use std::process::ExitCode;
 use backend::ArkBls12_381;
 use clap::Parser;
 use graph::{Relations, UDags};
-use lang::ast::{MAX_DEFAULT_SIZE, SizeSearchError, TypedModule, UModule, minimal_sizes};
+use lang::ast::{MAX_DEFAULT_SIZE, ParsedModule, SizeSearchError, TypedModule, minimal_sizes};
 use lang::diagnostic::{Diagnostic, Phase, Severity, render_diagnostic};
 use lang::id::Tid;
 use lang::typ::Kind;
@@ -152,11 +152,11 @@ impl Report {
     }
 }
 
-/// Everything `ParsedModule::compile` does short of running the protocol: parse, concretize
+/// Everything `ParsedSource::compile` does short of running the protocol: parse, concretize
 /// sizes, type-check, then build the Graph IR and project each protocol. A stage runs only if
 /// the ones before it reported no errors, which would otherwise cascade.
 fn check(src: &str, given: &Ctx<Tid, usize>) -> Report {
-    let (module, diagnostics) = UModule::parse(src);
+    let (module, diagnostics) = ParsedModule::parse(src);
     let mut report = Report {
         diagnostics,
         sizes: None,
@@ -227,7 +227,7 @@ fn check(src: &str, given: &Ctx<Tid, usize>) -> Report {
 
 /// Reports bounded-search exhaustion at the first unset `Size` parameter.
 fn no_default_sizes(
-    module: &UModule,
+    module: &ParsedModule,
     given: &Ctx<Tid, usize>,
     error: &SizeSearchError,
 ) -> Diagnostic {
@@ -238,15 +238,14 @@ fn no_default_sizes(
         .map(|tv| &tv.id)
         .collect();
     let names: Vec<String> = unset.iter().map(|id| format!("`{}`", id.node)).collect();
-    let diagnostic = Diagnostic::error(
-        Phase::Type,
-        unset.first().map_or(0..0, |id| id.span.clone()),
-        &error.to_string(),
-    )
-    .primary_label(&format!(
-        "unset sizes are bounded by 1..={MAX_DEFAULT_SIZE}: {}",
-        names.join(", ")
-    ));
+    let first = unset
+        .first()
+        .expect("the size search runs only when a `Size` parameter is unset");
+    let diagnostic = Diagnostic::error(Phase::Type, first.span.clone(), &error.to_string())
+        .primary_label(&format!(
+            "unset sizes are bounded by 1..={MAX_DEFAULT_SIZE}: {}",
+            names.join(", ")
+        ));
     let diagnostic = match error {
         SizeSearchError::Exhausted { .. } => {
             diagnostic.note("this does not rule out valid configurations beyond the search bound")

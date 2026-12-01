@@ -1,12 +1,12 @@
 //! The `lang`-level type system: source types, kinds, qualifiers, and type inference.
 //!
-//! Source types are [`Typ`](crate::typ::Typ), where `T` is the base-type tag (normally
-//! [`Tid`](crate::id::Tid)) and `N` is the size representation — [`Size`](crate::ast::size::Size)
-//! before concretization ([`UTyp`](crate::typ::UTyp)) and `usize` afterwards
-//! ([`CTyp`](crate::typ::CTyp)). The IR-level counterpart is `backend::ATyp`.
+//! Parsed types are [`UTyp`](crate::typ::UTyp) (symbolic sizes, a source
+//! position on every part); concretization lowers them to [`CTyp`](crate::typ::CTyp), with
+//! numeric sizes and no positions. The IR-level counterpart is `backend::ATyp`.
 
 /// Bridge from source types to the `arkworks`-flavoured base types.
 pub mod ark;
+mod ctyp;
 mod distribution;
 /// Kind-directed type inference (`TypeTable`, `TypeError`).
 pub mod infer;
@@ -24,11 +24,13 @@ mod typevar;
 pub mod unify;
 
 use crate::ast::Size;
+use crate::ast::item::TypeAliases;
 pub use crate::ast::range::{CRange, Range, RangeError, RangeTraversal};
 use crate::ast::spanned::Spanned;
-use crate::id::{Tid, TidSubst};
+use crate::id::Tid;
 
 pub use ark::Ark;
+pub use ctyp::{CTyp, CTyps};
 pub use distribution::Distribution;
 pub use infer::{TypeError, TypeTable};
 pub use kind::{CKind, Kind, UKind};
@@ -40,390 +42,102 @@ pub use subst::SizeSubsts;
 pub use typevar::{CTypeVar, CTypeVars, TypeVar, TypeVars, UTypeVar, UTypeVars};
 
 use share::Ctx;
-use share::traversal::{ToTraversal1, ToTraversal2};
 use std::fmt;
 
-/// The types of expressions, `N` is the size parameter
+/// A type as written, with symbolic sizes and the source position of each part.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Typ<T, N> {
+pub enum UTyp {
     /// Polynomial over base type T, in the encoding [`PolyTyp`] names (source `Uni<F, D>`,
     /// `Mle<F, N>` or `Poly<F, V, D>`).
-    Poly(T, PolyTyp<Spanned<N>>),
-    /// Vector of size `N` and base type [Typ]
-    Vec(Box<Spanned<Typ<T, N>>>, Spanned<N>),
+    Poly(Tid, PolyTyp<Spanned<Size>>),
+    /// Vector of the given length and element type
+    Vec(Box<Spanned<UTyp>>, Spanned<Size>),
     /// Tid type [Tid]
-    Base(T),
+    Base(Tid),
     /// Fin within range
-    Fin(Range<N>),
+    Fin(Range<Size>),
     /// Unit type (verify/protocol return)
     Unit,
     /// Boolean type (result of `==`)
     Bool,
     /// Record type with named fields
-    Record(Ctx<Spanned<String>, Spanned<Typ<T, N>>>),
-    /// Internal type of an integer literal outside the finite-index range (or negated):
-    /// it embeds into whichever scalar field the context selects, modulo its prime, and is
-    /// never an index. No source syntax produces it.
-    FieldLiteral,
+    Record(Ctx<Spanned<String>, Spanned<UTyp>>),
 }
 
-/// Many types
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Typs<T, N>(pub Vec<Spanned<Typ<T, N>>>);
-
-/// Generic type [Tid]
-pub type GTyp<N> = Typ<Tid, N>;
-/// Several generic types over [`Tid`] base tags.
-pub type GTyps<N> = Typs<Tid, N>;
-
-/// Symbolically sized type
-pub type UTyp = Typ<Tid, Size>;
-/// Alias intended for several symbolically sized types; note it currently expands to a single
-/// `Typ<Tid, Size>`, i.e. it is identical to [`UTyp`].
-pub type UTyps = Typ<Tid, Size>;
-
-/// Concrete size type
-pub type CTyp = Typ<Tid, usize>;
-/// Several concretely sized types.
-pub type CTyps = Typs<Tid, usize>;
-
-impl<N: Clone> TidSubst for GTyp<N> {
-    fn map_tids(&mut self, f: &dyn Fn(&Tid) -> Option<Tid>) {
-        match self {
-            Typ::Poly(b, _) | Typ::Base(b) => {
-                if let Some(t) = f(b) {
-                    *b = t;
-                }
-            }
-            Typ::Vec(b, _) => b.node.map_tids(f),
-            Typ::Record(fields) => {
-                fields.modify(|_, field_typ| {
-                    field_typ.node.map_tids(f);
-                });
-            }
-            Typ::Fin(_) | Typ::Unit | Typ::Bool | Typ::FieldLiteral => {}
-        }
-    }
-}
-
-impl<T, N> IntoIterator for Typs<T, N> {
-    type Item = Spanned<Typ<T, N>>;
-    type IntoIter = std::vec::IntoIter<Spanned<Typ<T, N>>>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
-    }
-}
-
-impl<T, N> FromIterator<Spanned<Typ<T, N>>> for Typs<T, N> {
-    fn from_iter<I: IntoIterator<Item = Spanned<Typ<T, N>>>>(iter: I) -> Self {
-        Typs(iter.into_iter().collect())
-    }
-}
-
-impl<N: Clone> TidSubst for GTyps<N> {
-    fn map_tids(&mut self, f: &dyn Fn(&Tid) -> Option<Tid>) {
-        self.0.iter_mut().for_each(|t| t.node.map_tids(f))
-    }
-}
-
-impl<T, N> Typ<T, N> {
-    /// Wraps a base-type tag as a [`Typ::Base`].
-    pub fn base(b: &T) -> Self
-    where
-        T: Clone,
-    {
-        Typ::Base(b.clone())
-    }
-    /// Builds the type of a length-`n` vector whose elements have type `b`, with dummy spans.
-    pub fn vec(b: &Typ<T, N>, n: N) -> Self
-    where
-        T: Clone,
-        N: Clone,
-    {
-        Typ::Vec(Box::new(Spanned::dummy(b.clone())), Spanned::dummy(n))
-    }
-    /// Builds a [`Typ::Fin`] constrained to the integer `range`.
-    pub fn fin(range: Range<N>) -> Self {
-        Typ::Fin(range)
-    }
-    /// The unit type, returned by `verify` / protocol bodies.
-    pub fn unit() -> Self {
-        Typ::Unit
-    }
-    /// The boolean type, produced by `==`.
-    pub fn bool() -> Self {
-        Typ::Bool
-    }
-    /// Splits a vector type into its element type and length.
+impl UTyp {
+    /// This type with every size evaluated at `sizes` and every alias in `aliases` expanded.
     ///
-    /// # Panics
-    /// Panics if `self` is not a [`Typ::Vec`]; callers must have established the shape already.
-    pub fn into_vec(self) -> (Spanned<Self>, Spanned<N>) {
-        match self {
-            Typ::Vec(deref!(t), n) => (t, n),
-            _ => unreachable!(),
-        }
-    }
-}
-
-impl<N> GTyp<N> {
-    /// A univariate polynomial of degree `n` over base type `b`, with a dummy span.
-    pub fn uni(b: &Tid, n: N) -> Self {
-        Typ::Poly(
-            b.clone(),
-            PolyTyp::Uni {
-                degree: Spanned::dummy(n),
-            },
-        )
-    }
-    /// A multilinear polynomial in `m` variables over base type `b`, with a dummy span.
-    pub fn mle(b: &Tid, m: N) -> Self {
-        Typ::Poly(
-            b.clone(),
-            PolyTyp::Mle {
-                vars: Spanned::dummy(m),
-            },
-        )
-    }
-    /// A general polynomial in `m` variables of degree `n` over base type `b`, with dummy spans.
-    pub fn poly(b: &Tid, m: N, n: N) -> Self {
-        Typ::Poly(
-            b.clone(),
-            PolyTyp::General {
-                vars: Spanned::dummy(m),
-                degree: Spanned::dummy(n),
-            },
-        )
-    }
-
-    /// Resolves this type to the scalar-kinded [`Tid`] it can be treated as, if any.
-    ///
-    /// A [`Typ::Base`] resolves to itself when its kind in `ctx` is scalar-shaped. An integer
-    /// [`Typ::Fin`] or [`Typ::FieldLiteral`] has no base tag of its own, so it resolves to the
-    /// unique `Field` in `ctx`, or — when no field is present — to the unique `Scalar` kind. Ambiguity (several candidates) and
-    /// any other type shape yield `None`.
-    pub fn to_scalar<M>(&self, ctx: &Ctx<Tid, Kind<M>>) -> Option<Tid> {
-        match self {
-            Typ::Base(b) => {
-                let k = ctx.get(b)?;
-                if k.is_scalar() { Some(b.clone()) } else { None }
+    /// # Errors
+    /// A size does not evaluate under `sizes`.
+    pub fn concretize(
+        &self,
+        sizes: &Ctx<Tid, usize>,
+        aliases: &TypeAliases,
+    ) -> Result<CTyp, crate::ast::EvalError> {
+        Ok(match self {
+            UTyp::Poly(b, shape) => {
+                CTyp::Poly(b.clone(), shape.clone().try_map(|s| s.node.eval(sizes))?)
             }
-            Typ::Fin(_) | Typ::FieldLiteral => {
-                let fields: Vec<_> = ctx
+            UTyp::Vec(elem, n) => CTyp::Vec(
+                Box::new(elem.node.concretize(sizes, aliases)?),
+                n.node.eval(sizes)?,
+            ),
+            UTyp::Base(b) => match aliases.get(b) {
+                Some(aliased) => aliased.concretize(sizes, aliases)?,
+                None => CTyp::Base(b.clone()),
+            },
+            UTyp::Fin(r) => CTyp::Fin(r.concretize(sizes)?),
+            UTyp::Unit => CTyp::Unit,
+            UTyp::Bool => CTyp::Bool,
+            UTyp::Record(fields) => CTyp::Record(
+                fields
                     .iter()
-                    .filter(|(_, k)| matches!(k, Kind::Field))
-                    .map(|(b, _)| b.clone())
-                    .collect();
-                if fields.len() == 1 {
-                    Some(fields[0].clone())
-                } else if fields.is_empty() {
-                    let scalars: Vec<_> = ctx
-                        .iter()
-                        .filter(|(_, k)| matches!(k, Kind::Scalar(_)))
-                        .map(|(b, _)| b.clone())
-                        .collect();
-                    if scalars.len() == 1 {
-                        Some(scalars[0].clone())
-                    } else {
-                        None
-                    }
-                } else {
-                    None
+                    .map(|(name, t)| Ok((name.node.clone(), t.node.concretize(sizes, aliases)?)))
+                    .collect::<Result<Ctx<_, _>, crate::ast::EvalError>>()?,
+            ),
+        })
+    }
+}
+
+impl UTyp {
+    /// Calls `f` on every size in this type, including those of the aliases in `aliases` it
+    /// names.
+    pub fn for_each_size(&self, aliases: &TypeAliases, f: &mut dyn FnMut(&Size)) {
+        match self {
+            UTyp::Poly(_, shape) => shape.sizes().into_iter().for_each(|s| f(&s.node)),
+            UTyp::Vec(elem, n) => {
+                elem.node.for_each_size(aliases, f);
+                f(&n.node);
+            }
+            UTyp::Fin(range) => range.bounds().for_each(|s| f(&s.node)),
+            UTyp::Record(fields) => fields
+                .iter()
+                .for_each(|(_, t)| t.node.for_each_size(aliases, f)),
+            UTyp::Base(b) => {
+                if let Some(aliased) = aliases.get(b) {
+                    aliased.for_each_size(aliases, f);
                 }
             }
-            _ => None,
+            UTyp::Unit | UTyp::Bool => {}
         }
-    }
-}
-
-impl<T, N> Typs<T, N> {
-    /// Number of types in the sequence.
-    pub fn len(&self) -> usize {
-        self.0.len()
-    }
-    /// Iterates over the spanned types in declaration order.
-    pub fn iter(&self) -> std::slice::Iter<'_, Spanned<Typ<T, N>>> {
-        self.0.iter()
-    }
-    /// Whether the sequence is empty.
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-}
-
-impl<T: Clone, N: Clone> ToTraversal1<T> for Typ<T, N> {
-    type Output<Z> = Typ<Z, N>;
-    fn traverse1<Z: Clone, E>(
-        self,
-        f: &mut dyn FnMut(T) -> Result<Z, E>,
-    ) -> Result<Self::Output<Z>, E> {
-        match self {
-            Typ::Poly(b, p) => Ok(Typ::Poly(f(b)?, p)),
-            Typ::Base(b) => Ok(Typ::Base(f(b)?)),
-            Typ::Vec(deref!(b), n) => Ok(Typ::Vec(Box::new(b.traverse1(f)?), n)),
-            Typ::Fin(r) => Ok(Typ::Fin(r)),
-            Typ::Unit => Ok(Typ::Unit),
-            Typ::Bool => Ok(Typ::Bool),
-            Typ::FieldLiteral => Ok(Typ::FieldLiteral),
-            Typ::Record(fields) => {
-                let pairs: Vec<_> = fields
-                    .into_iter()
-                    .map(|(name, typ)| typ.traverse1(f).map(|new_typ| (name, new_typ)))
-                    .collect::<Result<_, _>>()?;
-                Ok(Typ::Record(Ctx::from_iter(pairs)))
-            }
-        }
-    }
-}
-
-impl<T: Clone, N: Clone> ToTraversal2<N> for Typ<T, N> {
-    type Output<Z> = Typ<T, Z>;
-    fn traverse2<Z: Clone, E>(
-        self,
-        f: &mut dyn FnMut(N) -> Result<Z, E>,
-    ) -> Result<Self::Output<Z>, E> {
-        match self {
-            Typ::Poly(b, p) => Ok(Typ::Poly(
-                b,
-                p.try_map(|s| Ok(Spanned::new(f(s.node)?, s.span)))?,
-            )),
-            Typ::Base(b) => Ok(Typ::Base(b)),
-            Typ::Vec(b, n) => Ok(Typ::Vec(
-                Box::new(b.traverse2(f)?),
-                Spanned::new(f(n.node)?, n.span),
-            )),
-            Typ::Fin(r) => Ok(Typ::Fin(r.traverse1(f)?)),
-            Typ::Unit => Ok(Typ::Unit),
-            Typ::Bool => Ok(Typ::Bool),
-            Typ::FieldLiteral => Ok(Typ::FieldLiteral),
-            Typ::Record(fields) => {
-                let pairs: Vec<_> = fields
-                    .into_iter()
-                    .map(|(name, typ)| typ.traverse2(f).map(|new_typ| (name, new_typ)))
-                    .collect::<Result<_, _>>()?;
-                Ok(Typ::Record(Ctx::from_iter(pairs)))
-            }
-        }
-    }
-}
-
-impl<T: Clone, N: Clone> RangeTraversal<N> for Typ<T, N> {
-    fn range_traverse<E>(
-        self,
-        f: &mut dyn FnMut(Range<N>) -> Result<Range<N>, E>,
-    ) -> Result<Self, E> {
-        match self {
-            Typ::Fin(r) => Ok(Typ::Fin(f(r)?)),
-            Typ::Vec(t, n) => Ok(Typ::Vec(Box::new(t.range_traverse(f)?), n)),
-            Typ::Record(fields) => {
-                let pairs: Vec<_> = fields
-                    .into_iter()
-                    .map(|(name, typ)| typ.range_traverse(f).map(|new_typ| (name, new_typ)))
-                    .collect::<Result<_, _>>()?;
-                Ok(Typ::Record(Ctx::from_iter(pairs)))
-            }
-            _ => Ok(self),
-        }
-    }
-}
-
-impl<T: Clone, N: Clone> ToTraversal1<T> for Typs<T, N> {
-    type Output<Z> = Typs<Z, N>;
-    fn traverse1<Z: Clone, E>(
-        self,
-        f: &mut dyn FnMut(T) -> Result<Z, E>,
-    ) -> Result<Self::Output<Z>, E> {
-        Ok(Typs(
-            self.0
-                .into_iter()
-                .map(|t| t.traverse1(f))
-                .collect::<Result<Vec<_>, _>>()?,
-        ))
-    }
-}
-
-impl<T: Clone, N: Clone> ToTraversal2<N> for Typs<T, N> {
-    type Output<Z> = Typs<T, Z>;
-    fn traverse2<Z: Clone, E>(
-        self,
-        f: &mut dyn FnMut(N) -> Result<Z, E>,
-    ) -> Result<Self::Output<Z>, E> {
-        Ok(Typs(
-            self.0
-                .into_iter()
-                .map(|t| t.traverse2(f))
-                .collect::<Result<Vec<_>, _>>()?,
-        ))
-    }
-}
-
-impl<T: Clone, N: Clone> RangeTraversal<N> for Typs<T, N> {
-    fn range_traverse<E>(
-        self,
-        f: &mut dyn FnMut(Range<N>) -> Result<Range<N>, E>,
-    ) -> Result<Self, E> {
-        Ok(Typs(
-            self.0
-                .into_iter()
-                .map(|t| t.range_traverse(f))
-                .collect::<Result<Vec<_>, _>>()?,
-        ))
-    }
-}
-
-/// Trait for inlining type aliases. Replaces `Typ::Base(name)` with the
-/// expanded type when `name` is a key in the type alias context.
-pub trait TypeInline<N>: Sized {
-    /// Expands every alias occurring in `self` using the alias context `ctx`.
-    fn type_inline(self, ctx: &Ctx<Tid, GTyp<N>>) -> Self;
-}
-
-impl<N: Clone> TypeInline<N> for GTyp<N> {
-    fn type_inline(self, ctx: &Ctx<Tid, GTyp<N>>) -> Self {
-        match self {
-            Typ::Base(ref b) => {
-                if let Some(expanded) = ctx.get(b) {
-                    expanded.clone().type_inline(ctx)
-                } else {
-                    self
-                }
-            }
-            Typ::Vec(t, n) => Typ::Vec(Box::new(t.type_inline(ctx)), n),
-            Typ::Poly(b, p) => Typ::Poly(b, p),
-            Typ::Fin(r) => Typ::Fin(r),
-            Typ::Unit => Typ::Unit,
-            Typ::Bool => Typ::Bool,
-            Typ::FieldLiteral => Typ::FieldLiteral,
-            Typ::Record(fields) => Typ::Record(Ctx::from_iter(
-                fields.into_iter().map(|(k, v)| (k, v.type_inline(ctx))),
-            )),
-        }
-    }
-}
-
-impl<N: Clone> TypeInline<N> for GTyps<N> {
-    fn type_inline(self, ctx: &Ctx<Tid, GTyp<N>>) -> Self {
-        Typs(self.0.into_iter().map(|t| t.type_inline(ctx)).collect())
     }
 }
 
 /// Zippel type syntax, e.g. `Uni<F, 3>`, `Mle<F, 2>`, `Poly<F, 2, 3>`, `[F; 4]`, `{a: F, b: G}`.
-impl<T: fmt::Display, N: fmt::Display> fmt::Display for Typ<T, N> {
+impl fmt::Display for UTyp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Typ::Poly(b, PolyTyp::Uni { degree }) => write!(f, "Uni<{b}, {}>", degree.node),
-            Typ::Poly(b, PolyTyp::Mle { vars }) => write!(f, "Mle<{b}, {}>", vars.node),
-            Typ::Poly(b, PolyTyp::General { vars, degree }) => {
+            UTyp::Poly(b, PolyTyp::Uni { degree }) => write!(f, "Uni<{b}, {}>", degree.node),
+            UTyp::Poly(b, PolyTyp::Mle { vars }) => write!(f, "Mle<{b}, {}>", vars.node),
+            UTyp::Poly(b, PolyTyp::General { vars, degree }) => {
                 write!(f, "Poly<{b}, {}, {}>", vars.node, degree.node)
             }
-            Typ::Base(base) => write!(f, "{base}"),
-            Typ::Vec(t, n) => write!(f, "[{t}; {}]", n.node),
-            Typ::Fin(r) => write!(f, "Fin<{r}>"),
-            Typ::Unit => f.write_str("Unit"),
-            Typ::Bool => f.write_str("Bool"),
-            Typ::FieldLiteral => f.write_str("field literal"),
-            Typ::Record(fields) => {
+            UTyp::Base(base) => write!(f, "{base}"),
+            UTyp::Vec(t, n) => write!(f, "[{t}; {}]", n.node),
+            UTyp::Fin(r) => write!(f, "Fin<{r}>"),
+            UTyp::Unit => f.write_str("Unit"),
+            UTyp::Bool => f.write_str("Bool"),
+            UTyp::Record(fields) => {
                 f.write_str("{")?;
                 for (i, (name, typ)) in fields.iter().enumerate() {
                     if i > 0 {
@@ -434,11 +148,5 @@ impl<T: fmt::Display, N: fmt::Display> fmt::Display for Typ<T, N> {
                 f.write_str("}")
             }
         }
-    }
-}
-
-impl<T: fmt::Display, N: fmt::Display> fmt::Display for Typs<T, N> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        crate::display::sep(f, &self.0, ", ")
     }
 }

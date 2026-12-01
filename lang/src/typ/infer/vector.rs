@@ -8,7 +8,7 @@ impl CRef<'_> {
         let Cx { kctx, .. } = env.cx;
         let ts: CTyps = v
             .iter()
-            .map(|e| Spanned::dummy(env.typ(self.at(e))))
+            .map(|e| Spanned::new(env.typ(self.at(e)), self.at(e).span().clone()))
             .collect();
 
         // Vectors cannot be empty for type inference to work
@@ -42,7 +42,7 @@ impl CRef<'_> {
     pub(super) fn map_elem(self, r: CRef<'_>, env: &Env<'_>) -> Result<CTyp, TypeError> {
         let Cx { kctx, .. } = env.cx;
         match env.typ(r) {
-            CTyp::Vec(inner, n) if n.node > 0 => Ok(inner.node),
+            CTyp::Vec(inner, n) if n > 0 => Ok(*inner),
             tr => Err(TypeError::Map(kctx.clone(), tr.clone())),
         }
     }
@@ -52,7 +52,7 @@ impl CRef<'_> {
         let CTyp::Vec(_, n) = env.typ(r) else {
             unreachable!("checked by `map_elem`")
         };
-        CTyp::vec(&env.typ(x), n.node)
+        CTyp::vec(&env.typ(x), n)
     }
 
     pub(super) fn infer_reduce(
@@ -65,18 +65,18 @@ impl CRef<'_> {
         let tv = env.typ(v);
 
         match tv {
-            CTyp::Vec(elem, n) if n.node > 0 => {
+            CTyp::Vec(elem, n) if n > 0 => {
                 // Multiplying a vector of polynomials multiplies all factors, so
                 // the resulting degree is the element degree times vector length.
                 if op == BinOp::Mul
-                    && let CTyp::Poly(_, shape) = &elem.node
+                    && let CTyp::Poly(_, shape) = &elem
                 {
                     let d = shape.degree();
                     // Validate the pairwise multiplication under the kind context first.
                     let res_t = CTyp::lub_op(op, &elem, &elem, kctx).map_err(TypeError::from)?;
                     let degree = d
-                        .checked_mul(n.node)
-                        .ok_or_else(|| TypeError::from(LubError::DegreeOverflow(d, n.node)))?;
+                        .checked_mul(n)
+                        .ok_or_else(|| TypeError::from(LubError::DegreeOverflow(d, n)))?;
                     // A product of univariate polynomials is univariate; of any others, a
                     // general polynomial.
                     match res_t {
@@ -84,20 +84,20 @@ impl CRef<'_> {
                             return Ok(CTyp::uni(&res_a, degree));
                         }
                         CTyp::Poly(res_a, PolyTyp::General { vars, .. }) => {
-                            return Ok(CTyp::poly(&res_a, vars.node, degree));
+                            return Ok(CTyp::poly(&res_a, vars, degree));
                         }
                         _ => {}
                     }
                 }
 
                 let result = CTyp::lub_op(op, &elem, &elem, kctx).map_err(TypeError::from)?;
-                if result == elem.node {
-                    Ok(elem.node.clone())
+                if result == *elem {
+                    Ok((*elem).clone())
                 } else {
                     Err(TypeError::ReduceAcc(
                         kctx.clone(),
                         op,
-                        elem.node.clone(),
+                        (*elem).clone(),
                         result,
                     ))
                 }
@@ -132,8 +132,8 @@ impl CRef<'_> {
                 Err(TypeError::located(b.span(), TypeError::FiniteIndexOverflow))
             }
             (CTyp::Vec(typ, n), CTyp::Fin(r)) => {
-                if in_bounds(r, n.node) {
-                    Ok(typ.node.clone())
+                if in_bounds(r, *n) {
+                    Ok((**typ).clone())
                 } else {
                     Err(TypeError::Ram(
                         kctx.clone(),
@@ -143,8 +143,8 @@ impl CRef<'_> {
                 }
             }
             (CTyp::Vec(typ, n), CTyp::Vec(CTyp::Fin(r), m)) => {
-                if in_bounds(r, n.node) {
-                    Ok(CTyp::vec(&typ.node, m.node))
+                if in_bounds(r, *n) {
+                    Ok(CTyp::vec(typ, *m))
                 } else {
                     Err(TypeError::Ram(
                         kctx.clone(),

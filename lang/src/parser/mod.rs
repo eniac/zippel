@@ -11,6 +11,7 @@ mod lexer;
 pub use label::{Context, Terminal};
 pub use lexer::{Token, lex_iter};
 
+use crate::ast::phase::Parsed;
 use std::borrow::Cow;
 use std::collections::HashMap;
 
@@ -22,15 +23,16 @@ use chumsky::span::SimpleSpan;
 
 use num::{BigUint, ToPrimitive};
 
+use crate::ast::Size;
 use crate::ast::arg::Args;
 use crate::ast::decl::{Decl, UDecl};
 use crate::ast::exp::Precedence;
+use crate::ast::item::{Item, TypeAlias};
 use crate::ast::spanned::Spanned;
-use crate::ast::{BinOp, Block, Exclusion, ExpId, Exprs, Exps, GArg, Stmt, UExp};
-use crate::ast::{ExpLiteral, Size};
+use crate::ast::{Arg, BinOp, Block, Exclusion, ExpId, Exprs, Exps, Stmt, UExp};
 use crate::diagnostic::Diagnostic;
 use crate::id::{Tid, Vid};
-use crate::typ::{Distribution, GTyp, Kind, PolyTyp, Qualifier, Range, Typ, TypeVar, TypeVars};
+use crate::typ::{Kind, PolyTyp, Qualifier, Range, TypeVar, TypeVars, UTyp};
 
 use error::rich_to_diagnostic;
 
@@ -43,7 +45,7 @@ type Extra<'src> = extra::Full<RichError<'src>, extra::SimpleState<State>, ()>;
 /// What a parse accumulates besides its output.
 struct State {
     /// The arena the expressions go into.
-    exprs: Exprs<Size>,
+    exprs: Exprs<Parsed>,
 }
 
 /// Pushes `node` into the parse's arena, spanning the input `e` was parsed from. Abandoned
@@ -196,7 +198,7 @@ where
             .then_ignore(just(Token::DotDot).ignored())
             .then(size_ty_parser().labelled(Context::RangeBound).as_context())
             .map(|((start, step), end)| Range {
-                start,
+                start: Some(start),
                 step: Some(step),
                 end: Some(end),
             }),
@@ -205,7 +207,7 @@ where
             .then_ignore(just(Token::DotDot).ignored())
             .then(size_ty_parser().labelled(Context::RangeBound).as_context())
             .map(|(start, end)| Range {
-                start: start.clone(),
+                start: Some(start.clone()),
                 step: None,
                 end: Some(end),
             }),
@@ -224,7 +226,7 @@ where
             let Some(rest) = rest else { return Ok(start) };
             let exprs = &e.state().exprs;
             let UExp::Range(Range {
-                start: step,
+                start: Some(step),
                 step: None,
                 end,
             }) = &exprs[rest]
@@ -236,7 +238,7 @@ where
                 ));
             };
             let range = Range {
-                start: size_of(exprs, start)?,
+                start: Some(size_of(exprs, start)?),
                 step: Some(step.clone()),
                 end: end.clone(),
             };
@@ -246,7 +248,7 @@ where
 
 /// The size an expression spells: names, literals, `+ - * / ^` and parentheses, which leave
 /// no node. Built children first, without recursion.
-fn size_of<'src>(exprs: &Exprs<Size>, root: ExpId) -> Result<Spanned<Size>, RichError<'src>> {
+fn size_of<'src>(exprs: &Exprs<Parsed>, root: ExpId) -> Result<Spanned<Size>, RichError<'src>> {
     let mut built: HashMap<ExpId, Spanned<Size>> = HashMap::new();
     let nodes: Vec<_> = exprs.at(root).subexps().collect();
     // Reversed pre-order puts every node after its descendants.
@@ -309,7 +311,7 @@ where
         match (size_of(exprs, start), size_of(exprs, end)) {
             (Ok(start), Ok(end)) => {
                 let range = Range {
-                    start,
+                    start: Some(start),
                     step: None,
                     end: Some(end),
                 };
@@ -323,7 +325,7 @@ where
 }
 
 /// A range bound at `id` that is not a size.
-fn not_a_size<'src>(exprs: &Exprs<Size>, id: ExpId) -> RichError<'src> {
+fn not_a_size<'src>(exprs: &Exprs<Parsed>, id: ExpId) -> RichError<'src> {
     Rich::custom(
         exprs.span(id).clone().into(),
         "a range bound is a size: names, literals, `+ - * / ^` and parentheses",
@@ -351,7 +353,7 @@ where
         size_ty_parser().map_with(|s, e| {
             let sp: SimpleSpan = e.span();
             Kind::Range(Range {
-                start: Spanned::new(s.node, sp.into_range()),
+                start: Some(Spanned::new(s.node, sp.into_range())),
                 step: None,
                 end: None,
             })
@@ -418,7 +420,7 @@ where
 /// Parse a type.
 /// Mirrors `typ` in the pest grammar:
 ///   typ = _{ poly_ty | uni_ty | mle_ty | vec_ty | fin_ty | unit_ty | bool_ty | base_ty | record_ty }
-fn typ_parser<'src, I>() -> impl Parser<'src, I, Spanned<GTyp<Size>>, Extra<'src>> + Clone
+fn typ_parser<'src, I>() -> impl Parser<'src, I, Spanned<UTyp>, Extra<'src>> + Clone
 where
     I: ValueInput<'src, Token = Token<'src>, Span = SimpleSpan>,
 {
@@ -438,7 +440,7 @@ where
                 .map_with(|((b, m), n), e| {
                     let sp: SimpleSpan = e.span();
                     let shape = PolyTyp::General { vars: m, degree: n };
-                    Spanned::new(Typ::Poly(b.node, shape), sp.into_range())
+                    Spanned::new(UTyp::Poly(b.node, shape), sp.into_range())
                 }),
             // Uni<F, N>
             just(Token::KwUni)
@@ -452,7 +454,7 @@ where
                 .map_with(|(b, n), e| {
                     let sp: SimpleSpan = e.span();
                     Spanned::new(
-                        Typ::Poly(b.node, PolyTyp::Uni { degree: n }),
+                        UTyp::Poly(b.node, PolyTyp::Uni { degree: n }),
                         sp.into_range(),
                     )
                 }),
@@ -466,27 +468,27 @@ where
                 .then_ignore(just(Token::Comma).ignored().or_not())
                 .then_ignore(just(Token::RAngle).ignored())
                 .map_with(|(b, n), e| {
-                    Spanned::new(Typ::Poly(b.node, PolyTyp::Mle { vars: n }), {
+                    Spanned::new(UTyp::Poly(b.node, PolyTyp::Mle { vars: n }), {
                         let sp: SimpleSpan = e.span();
                         sp.into_range()
                     })
                 }),
             // Fin<range> or Fin<size_ty>
-            // A bare size_ty N becomes Range { start: 0, step: 1, end: N }
+            // A bare size_ty N is the shorthand `Fin<N>`: no start (it starts at 0), end N
             just(Token::KwFin)
                 .ignored()
                 .ignore_then(just(Token::LAngle).ignored())
                 .ignore_then(choice((
                     range_parser().map_with(|r, e| {
-                        Spanned::new(Typ::Fin(r), {
+                        Spanned::new(UTyp::Fin(r), {
                             let sp: SimpleSpan = e.span();
                             sp.into_range()
                         })
                     }),
                     size_ty_parser().map_with(|s, e| {
                         Spanned::new(
-                            Typ::Fin(Range {
-                                start: Spanned::dummy(Size::lit(0)),
+                            UTyp::Fin(Range {
+                                start: None,
                                 step: None,
                                 end: Some(s),
                             }),
@@ -501,14 +503,14 @@ where
                 .then_ignore(just(Token::RAngle).ignored()),
             // Unit
             just(Token::KwUnit).ignored().map_with(|_, e| {
-                Spanned::new(Typ::Unit, {
+                Spanned::new(UTyp::Unit, {
                     let sp: SimpleSpan = e.span();
                     sp.into_range()
                 })
             }),
             // Bool
             just(Token::KwBool).ignored().map_with(|_, e| {
-                Spanned::new(Typ::Bool, {
+                Spanned::new(UTyp::Bool, {
                     let sp: SimpleSpan = e.span();
                     sp.into_range()
                 })
@@ -522,7 +524,7 @@ where
                 .then_ignore(just(Token::Semi).ignored().or_not())
                 .then_ignore(just(Token::RBrack).ignored())
                 .map_with(|(t, n), e| {
-                    Spanned::new(Typ::Vec(Box::new(t), n), {
+                    Spanned::new(UTyp::Vec(Box::new(t), n), {
                         let sp: SimpleSpan = e.span();
                         sp.into_range()
                     })
@@ -539,20 +541,20 @@ where
                         .collect::<Vec<_>>(),
                 )
                 .then_ignore(just(Token::RBrace).ignored())
-                .map_with(|fields: Vec<(Spanned<Tid>, Spanned<GTyp<Size>>)>, e| {
+                .map_with(|fields: Vec<(Spanned<Tid>, Spanned<UTyp>)>, e| {
                     let mut ctx = share::Ctx::new();
                     for (name, typ) in fields {
                         let field_name = Spanned::new(name.node.0.clone(), name.span.clone());
                         ctx.insert(&field_name, &typ);
                     }
-                    Spanned::new(Typ::Record(ctx), {
+                    Spanned::new(UTyp::Record(ctx), {
                         let sp: SimpleSpan = e.span();
                         sp.into_range()
                     })
                 }),
             // Base type variable
             tid_tok().map_with(|t, e| {
-                Spanned::new(Typ::Base(t.node), {
+                Spanned::new(UTyp::Base(t.node), {
                     let sp: SimpleSpan = e.span();
                     sp.into_range()
                 })
@@ -567,7 +569,7 @@ where
 
 /// Parse a type variable declaration.
 /// Mirrors `tvar = { id ~ ":" ~ kind_ty }`
-fn tvar_parser<'src, I>() -> impl Parser<'src, I, Spanned<TypeVar<Size>>, Extra<'src>> + Clone
+fn tvar_parser<'src, I>() -> impl Parser<'src, I, Spanned<TypeVar<Parsed>>, Extra<'src>> + Clone
 where
     I: ValueInput<'src, Token = Token<'src>, Span = SimpleSpan>,
 {
@@ -582,7 +584,7 @@ where
 
 /// Parse a list of type variables.
 /// Mirrors `tvars = { tvar ~ ("," ~ tvar)* }`
-fn tvars_parser<'src, I>() -> impl Parser<'src, I, Spanned<TypeVars<Size>>, Extra<'src>> + Clone
+fn tvars_parser<'src, I>() -> impl Parser<'src, I, Spanned<TypeVars<Parsed>>, Extra<'src>> + Clone
 where
     I: ValueInput<'src, Token = Token<'src>, Span = SimpleSpan>,
 {
@@ -619,7 +621,7 @@ where
 
 /// Parse an argument.
 /// Mirrors `arg = { qualifier? ~ id ~ ":" ~ typ }`
-fn arg_parser<'src, I>() -> impl Parser<'src, I, Spanned<GArg<Size>>, Extra<'src>> + Clone
+fn arg_parser<'src, I>() -> impl Parser<'src, I, Spanned<Arg<Parsed>>, Extra<'src>> + Clone
 where
     I: ValueInput<'src, Token = Token<'src>, Span = SimpleSpan>,
 {
@@ -631,9 +633,8 @@ where
         .map_with(|((qual, id), typ), e| {
             let sp: SimpleSpan = e.span();
             Spanned::new(
-                GArg {
-                    qualifier: qual.unwrap_or(Spanned::dummy(Qualifier::Local)),
-                    distribution: Spanned::dummy(Distribution::Nonuniform),
+                Arg {
+                    qualifier: qual,
                     id,
                     typ,
                 },
@@ -987,7 +988,7 @@ where
             size_ty_parser().map_with(|s, e| {
                 let sp: SimpleSpan = e.span();
                 Range {
-                    start: Spanned::new(s.node, sp.into_range()),
+                    start: Some(Spanned::new(s.node, sp.into_range())),
                     step: None,
                     end: None,
                 }
@@ -1103,7 +1104,7 @@ where
 }
 
 /// One item of a block, before the `;` that may follow it.
-enum Item {
+enum BlockItem {
     Stmt(Stmt),
     Exp(ExpId),
 }
@@ -1140,15 +1141,15 @@ where
             .then_ignore(just(Token::Eq).ignored())
             .then(exp_no_seq.clone())
             .then_ignore(semi_ahead.clone())
-            .map(|((var, _typ), val)| Item::Stmt(Stmt::Let(var, val))),
+            .map(|((var, _typ), val)| BlockItem::Stmt(Stmt::Let(var, val))),
         // id <- exp_no_seq, before its `;`  (transcript log)
         id_tok()
             .then_ignore(just(Token::LArrow).ignored())
             .then(exp_no_seq.clone())
             .then_ignore(semi_ahead)
-            .map(|(id, val)| Item::Stmt(Stmt::Log(id, val))),
+            .map(|(id, val)| BlockItem::Stmt(Stmt::Log(id, val))),
         // exp_no_seq: sequencing before a `;`, else the block's value
-        exp_no_seq.map(Item::Exp),
+        exp_no_seq.map(BlockItem::Exp),
     ))
     .map_with(|item, e| (item, e.span()));
     let semi = just(Token::Semi).map_with(|_, e| e.span());
@@ -1166,15 +1167,15 @@ where
                 let Some(semi) = semi else {
                     // The last item has no `;`, so it is an expression (a binding parses only
                     // before a `;`): the block's value.
-                    let Item::Exp(value) = item else {
+                    let BlockItem::Exp(value) = item else {
                         return Err(Rich::custom(item_span, "expected ';'"));
                     };
                     tail = Some(value);
                     break;
                 };
                 let stmt = match item {
-                    Item::Stmt(stmt) => stmt,
-                    Item::Exp(val) => Stmt::Discard(val),
+                    BlockItem::Stmt(stmt) => stmt,
+                    BlockItem::Exp(val) => Stmt::Discard(val),
                 };
                 stmts.push(Spanned::new(stmt, item_span.start..semi.end));
             }
@@ -1212,7 +1213,7 @@ where
 /// Parse a comma-separated argument list inside `(...)`.
 /// Labelled with `Context::ArgumentList` so error reporting can distinguish
 /// errors inside the argument list from errors in generic params or body.
-fn arg_list_parser<'src, I>() -> impl Parser<'src, I, Vec<Spanned<GArg<Size>>>, Extra<'src>> + Clone
+fn arg_list_parser<'src, I>() -> impl Parser<'src, I, Vec<Spanned<Arg<Parsed>>>, Extra<'src>> + Clone
 where
     I: ValueInput<'src, Token = Token<'src>, Span = SimpleSpan>,
 {
@@ -1226,7 +1227,7 @@ where
 
 /// Parse a declaration.
 /// Mirrors `decl = { proto_decl | func_decl | type_decl }`
-fn decl_parser<'src, I>() -> impl Parser<'src, I, Spanned<UDecl>, Extra<'src>> + Clone
+fn item_parser<'src, I>() -> impl Parser<'src, I, Spanned<Item>, Extra<'src>> + Clone
 where
     I: ValueInput<'src, Token = Token<'src>, Span = SimpleSpan>,
 {
@@ -1252,13 +1253,13 @@ where
                 let relation = e.state().exprs.extract(relation);
                 let body = body.map(|b| e.state().exprs.extract(b));
                 Spanned::new(
-                    Decl::proto(
+                    Item::Decl(Decl::proto(
                         name,
                         tvars,
                         Spanned::new(Args(args), range.clone()),
                         relation,
                         body,
-                    ),
+                    )),
                     range,
                 )
             }),
@@ -1286,13 +1287,13 @@ where
                 let range = span.into_range();
                 let body = body.map(|b| e.state().exprs.extract(b));
                 Spanned::new(
-                    Decl::func(
+                    Item::Decl(Decl::func(
                         name,
                         tvars,
                         Spanned::new(Args(args), range.clone()),
                         ret,
                         body,
-                    ),
+                    )),
                     range,
                 )
             }),
@@ -1306,13 +1307,7 @@ where
             .map_with(|(name, typ), e| {
                 let span: SimpleSpan = e.span();
                 let range = span.into_range();
-                Spanned::new(
-                    Decl::type_alias(
-                        Spanned::new(Vid(name.node.0.clone()), name.span.clone()),
-                        typ,
-                    ),
-                    range,
-                )
+                Spanned::new(Item::TypeAlias(TypeAlias { name, typ }), range)
             })
             .labelled(Context::TypeAlias)
             .as_context(),
@@ -1328,15 +1323,16 @@ fn is_decl_start(tok: &Token<'_>) -> bool {
     matches!(tok, Token::KwFn | Token::KwProto | Token::KwType)
 }
 
-/// Parse source text into a list of declarations.
+/// Parse source text into its top-level items (declarations and type aliases), in source
+/// order.
 ///
-/// This is the chumsky equivalent of `UModule::parse` (parse phase only).
+/// This is the chumsky equivalent of `ParsedModule::parse` (parse phase only).
 ///
 /// **Error recovery**: If parsing a declaration fails, the error is
 /// recorded and one token is skipped before retrying. This allows collecting
 /// multiple errors in a single pass. Malformed declarations are absent from
 /// the output.
-pub fn parse_decls(src: &str) -> (Vec<Spanned<UDecl>>, Vec<Diagnostic>) {
+pub fn parse_items(src: &str) -> (Vec<Spanned<Item>>, Vec<Diagnostic>) {
     let eoi = SimpleSpan::new((), src.len()..src.len());
     let stream = Stream::from_iter(lex_iter(src).filter(|(t, _)| !t.is_trivia()));
     let input = stream.map(eoi, |(t, s)| (t, s));
@@ -1358,13 +1354,13 @@ pub fn parse_decls(src: &str) -> (Vec<Spanned<UDecl>>, Vec<Diagnostic>) {
                 .ignored()
                 .repeated(),
         )
-        .to(None::<Spanned<UDecl>>);
+        .to(None::<Spanned<Item>>);
 
-    let recovery_parser = decl_parser()
+    let recovery_parser = item_parser()
         .map(Some)
         .recover_with(via_parser(skip_to_decl))
         .repeated()
-        .collect::<Vec<Option<Spanned<UDecl>>>>();
+        .collect::<Vec<Option<Spanned<Item>>>>();
 
     let mut state = extra::SimpleState(State {
         exprs: Exprs::new(),
@@ -1373,9 +1369,15 @@ pub fn parse_decls(src: &str) -> (Vec<Spanned<UDecl>>, Vec<Diagnostic>) {
     let (output, errs) = result.into_output_errors();
     let errors: Vec<Diagnostic> = errs.iter().map(rich_to_diagnostic).collect();
 
-    let decls: Vec<Spanned<UDecl>> = output.unwrap_or_default().into_iter().flatten().collect();
+    let items: Vec<Spanned<Item>> = output.unwrap_or_default().into_iter().flatten().collect();
 
-    (decls, errors)
+    (items, errors)
+}
+
+/// The declarations [`parse_items`] finds in `src`, without its type aliases, and its errors.
+pub fn parse_decls(src: &str) -> (Vec<Spanned<UDecl>>, Vec<Diagnostic>) {
+    let (items, errors) = parse_items(src);
+    (crate::ast::item::split(items).0, errors)
 }
 
 #[cfg(test)]

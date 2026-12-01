@@ -1,5 +1,5 @@
 use crate::ast::BinOp;
-use crate::ast::range::{Range, RangeError};
+use crate::ast::range::{CRange, RangeError};
 use crate::id::Tid;
 use crate::typ::PolyShapeError;
 use std::fmt;
@@ -9,7 +9,7 @@ use thiserror::Error;
 ///
 /// Produced by the [`Lub`](super::Lub) implementations while `lang`-level type inference joins the
 /// operand types of a binary operation. Payloads are pre-rendered strings because the trait is
-/// implemented for several different carriers (`CTyp`, `Tid`, `Range<usize>`, `CTypeVar`).
+/// implemented for several different carriers (`CTyp`, `Tid`, `CRange`, `CTypeVar`).
 #[derive(Error, PartialEq, Debug)]
 pub enum LubError {
     /// Chains a high-level failure with the more specific failure that caused it; displays the
@@ -28,9 +28,9 @@ pub enum LubError {
     /// Bilinear pairing applied to operands that are not a `G1`/`G2` pair.
     #[error("Cannot pair {0} and {1}")]
     Pair(String, String),
-    /// A [`Range`] operand failed its own well-formedness check during the join.
+    /// A [`CRange`] operand failed its own well-formedness check during the join.
     #[error("Malformed range {0}: {1}")]
-    BadRange(Range<usize>, RangeError),
+    BadRange(CRange, RangeError),
     /// A [`Tid`] has no entry in the kind context, so its kind cannot be consulted.
     #[error("Unknown type `{0}`")]
     KindNotFound(Tid),
@@ -58,7 +58,7 @@ impl LubError {
         LubError::KindNotFound(id.clone())
     }
     /// The range `r` is malformed, with `e` describing how.
-    pub fn bad_range(r: &Range<usize>, e: RangeError) -> Self {
+    pub fn bad_range(r: &CRange, e: RangeError) -> Self {
         LubError::BadRange(r.clone(), e)
     }
     /// Equality (`lub_equ`) failed between `a` and `b`.

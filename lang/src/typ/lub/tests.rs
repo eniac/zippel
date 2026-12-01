@@ -1,27 +1,26 @@
 use super::*;
 use crate::ast::range::CRange;
-use crate::ast::spanned::Spanned;
 #[test]
 fn lub_range() {
     let a = CRange::from_raw(0, 1, 10);
     let b = CRange::from_raw(5, 1, 15);
 
     assert_eq!(
-        Range::lub_equ(&a, &b, &Nothing),
+        CRange::lub_equ(&a, &b, &Nothing),
         Ok(CRange::from_raw(0, 1, 15))
     );
     assert_eq!(
-        Range::lub_add(&a, &b, &Nothing),
+        CRange::lub_add(&a, &b, &Nothing),
         Ok(CRange::from_raw(5, 1, 24))
     );
     // lub_sub(&b, &a): b.start (5) < a_max (9), so checked_sub underflows
-    assert!(Range::lub_sub(&b, &a, &Nothing).is_err());
+    assert!(CRange::lub_sub(&b, &a, &Nothing).is_err());
     assert_eq!(
-        Range::lub_mul(&a, &b, &Nothing),
+        CRange::lub_mul(&a, &b, &Nothing),
         Ok(CRange::from_raw(0, 1, 127))
     );
     assert_eq!(
-        Range::lub_div(&b, &CRange::from_raw(1, 1, 15), &Nothing),
+        CRange::lub_div(&b, &CRange::from_raw(1, 1, 15), &Nothing),
         Ok(CRange::from_raw(0, 1, 15))
     );
 }
@@ -30,14 +29,14 @@ fn lub_range() {
 fn lub_add_overflow() {
     let a = CRange::from_raw(usize::MAX - 5, 1, usize::MAX);
     let b = CRange::from_raw(1, 1, 10);
-    assert!(Range::lub_add(&a, &b, &Nothing).is_err());
+    assert!(CRange::lub_add(&a, &b, &Nothing).is_err());
 }
 
 #[test]
 fn lub_sub_underflow() {
     let a = CRange::from_raw(1, 1, 10);
     let b = CRange::from_raw(5, 1, 20);
-    assert!(Range::lub_sub(&a, &b, &Nothing).is_err());
+    assert!(CRange::lub_sub(&a, &b, &Nothing).is_err());
 }
 
 #[test]
@@ -46,7 +45,7 @@ fn lub_mul_overflow() {
     let a = CRange::from_raw(big, 1, big + 1);
     let b = CRange::from_raw(big, 1, big + 1);
     // big * big overflows usize
-    assert!(Range::lub_mul(&a, &b, &Nothing).is_err());
+    assert!(CRange::lub_mul(&a, &b, &Nothing).is_err());
 }
 
 #[test]
@@ -54,14 +53,14 @@ fn lub_div_by_zero() {
     let a = CRange::from_raw(0, 1, 10);
     let b = CRange::from_raw(0, 1, 3);
     // b.start == 0 is caught by the explicit zero check
-    assert!(Range::lub_div(&a, &b, &Nothing).is_err());
+    assert!(CRange::lub_div(&a, &b, &Nothing).is_err());
 }
 
 #[test]
 fn lub_rem_by_zero() {
     let a = CRange::from_raw(0, 1, 10);
     let b = CRange::from_raw(0, 1, 3);
-    assert!(Range::lub_rem(&a, &b, &Nothing).is_err());
+    assert!(CRange::lub_rem(&a, &b, &Nothing).is_err());
 }
 
 #[test]
@@ -69,7 +68,7 @@ fn lub_pow_overflow() {
     let a = CRange::from_raw(2, 1, 3);
     let b = CRange::from_raw(64, 1, 65);
     // 2^64 overflows usize on 64-bit
-    assert!(Range::lub_pow(&a, &b, &Nothing).is_err());
+    assert!(CRange::lub_pow(&a, &b, &Nothing).is_err());
 }
 
 #[test]
@@ -78,7 +77,7 @@ fn lub_dot_overflow() {
     let a = CRange::from_raw(big, 1, big + 1);
     let b = CRange::from_raw(big, 1, big + 1);
     // dot delegates to mul, which overflows
-    assert!(Range::lub_dot(&a, &b, &Nothing).is_err());
+    assert!(CRange::lub_dot(&a, &b, &Nothing).is_err());
 }
 
 use share::Set;
@@ -91,21 +90,12 @@ fn lub_tid() {
     let s1 = Tid::from("S1");
     let s2 = Tid::from("S2");
     let ctx = Ctx::from([
-        (f.clone(), Kind::Field),
-        (g1.clone(), Kind::Group),
-        (g2.clone(), Kind::Group),
-        (
-            p.clone(),
-            Kind::Pairing(Spanned::dummy(g1.clone()), Spanned::dummy(g2.clone())),
-        ),
-        (
-            s1.clone(),
-            Kind::Scalar(Set::from([Spanned::dummy(g1.clone())])),
-        ),
-        (
-            s2.clone(),
-            Kind::Scalar(Set::from([Spanned::dummy(g2.clone())])),
-        ),
+        (f.clone(), CKind::Field),
+        (g1.clone(), CKind::Group),
+        (g2.clone(), CKind::Group),
+        (p.clone(), CKind::Pairing(g1.clone(), g2.clone())),
+        (s1.clone(), CKind::Scalar(Set::from([g1.clone()]))),
+        (s2.clone(), CKind::Scalar(Set::from([g2.clone()]))),
     ]);
 
     assert_eq!(Tid::lub_equ(&f, &f, &ctx), Ok(f.clone()));
@@ -156,21 +146,12 @@ fn lub_typ() {
     let s2 = Tid::from("S2");
     let p = Tid::from("P");
     let ctx = Ctx::from([
-        (f.clone(), Kind::Field),
-        (g1.clone(), Kind::Group),
-        (g2.clone(), Kind::Group),
-        (
-            p.clone(),
-            Kind::Pairing(Spanned::dummy(g1.clone()), Spanned::dummy(g2.clone())),
-        ),
-        (
-            s1.clone(),
-            Kind::Scalar(Set::from([Spanned::dummy(g1.clone())])),
-        ),
-        (
-            s2.clone(),
-            Kind::Scalar(Set::from([Spanned::dummy(g2.clone())])),
-        ),
+        (f.clone(), CKind::Field),
+        (g1.clone(), CKind::Group),
+        (g2.clone(), CKind::Group),
+        (p.clone(), CKind::Pairing(g1.clone(), g2.clone())),
+        (s1.clone(), CKind::Scalar(Set::from([g1.clone()]))),
+        (s2.clone(), CKind::Scalar(Set::from([g2.clone()]))),
     ]);
 
     let tf = CTyp::base(&f);
@@ -179,7 +160,7 @@ fn lub_typ() {
     let tp = CTyp::base(&p);
     let ts1 = CTyp::base(&s1);
     let ts2 = CTyp::base(&s2);
-    let tr = CTyp::Fin(Range::singleton(10));
+    let tr = CTyp::Fin(CRange::singleton(10));
 
     assert_eq!(CTyp::lub_equ(&tf, &tf, &ctx), Ok(tf.clone()));
     assert_eq!(CTyp::lub_equ(&tg1, &tg1, &ctx), Ok(tg1.clone()));
@@ -348,9 +329,9 @@ fn test_ctyp_poly_degree_offbyone() {
     let g1 = Tid::from("G1");
     let g2 = Tid::from("G2");
     let ctx = Ctx::from([
-        (f.clone(), Kind::Field),
-        (g1.clone(), Kind::Group),
-        (g2.clone(), Kind::Group),
+        (f.clone(), CKind::Field),
+        (g1.clone(), CKind::Group),
+        (g2.clone(), CKind::Group),
     ]);
     let tf = CTyp::base(&f);
     let tg1 = CTyp::base(&g1);
@@ -519,38 +500,36 @@ mod error_tests {
 
     #[test]
     fn test_lub_op_dispatch() {
-        use crate::ast::range::Range;
         let a = CRange::from_raw(1, 1, 10);
         let b = CRange::from_raw(2, 1, 20);
         let ctx = Nothing;
 
-        assert!(Range::lub_op(BinOp::Add, &a, &b, &ctx).is_ok());
+        assert!(CRange::lub_op(BinOp::Add, &a, &b, &ctx).is_ok());
         // Sub underflows: a.start (1) < b_max (19), so checked_sub returns None
-        assert!(Range::lub_op(BinOp::Sub, &a, &b, &ctx).is_err());
-        assert!(Range::lub_op(BinOp::Mul, &a, &b, &ctx).is_ok());
-        assert!(Range::lub_op(BinOp::Div, &a, &b, &ctx).is_ok());
+        assert!(CRange::lub_op(BinOp::Sub, &a, &b, &ctx).is_err());
+        assert!(CRange::lub_op(BinOp::Mul, &a, &b, &ctx).is_ok());
+        assert!(CRange::lub_op(BinOp::Div, &a, &b, &ctx).is_ok());
         // 9^19 fits in u64, so checked_pow succeeds
-        assert!(Range::lub_op(BinOp::Pow, &a, &b, &ctx).is_ok());
-        assert!(Range::lub_op(BinOp::Rem, &a, &b, &ctx).is_ok());
-        assert!(Range::lub_op(BinOp::Dot, &a, &b, &ctx).is_ok());
+        assert!(CRange::lub_op(BinOp::Pow, &a, &b, &ctx).is_ok());
+        assert!(CRange::lub_op(BinOp::Rem, &a, &b, &ctx).is_ok());
+        assert!(CRange::lub_op(BinOp::Dot, &a, &b, &ctx).is_ok());
 
         // Concat may succeed or fail depending on ranges - test with contiguous ranges
         let c = CRange::from_raw(1, 1, 5);
         let d = CRange::from_raw(5, 1, 10);
         // These ranges are contiguous, so concat might succeed
-        let _ = Range::lub_op(BinOp::Concat, &c, &d, &ctx);
+        let _ = CRange::lub_op(BinOp::Concat, &c, &d, &ctx);
     }
 }
 
 mod range_lub_tests {
     use super::*;
-    use crate::ast::range::Range;
 
     #[test]
     fn test_range_lub_equ_basic() {
         let a = CRange::from_raw(1, 1, 10);
         let b = CRange::from_raw(5, 2, 15);
-        let result = Range::lub_equ(&a, &b, &Nothing).unwrap();
+        let result = CRange::lub_equ(&a, &b, &Nothing).unwrap();
         assert_eq!(result.start(), 1);
         assert_eq!(result.end(), 15);
     }
@@ -559,7 +538,7 @@ mod range_lub_tests {
     fn test_range_lub_add_basic() {
         let a = CRange::from_raw(1, 1, 5);
         let b = CRange::from_raw(2, 1, 3);
-        let result = Range::lub_add(&a, &b, &Nothing).unwrap();
+        let result = CRange::lub_add(&a, &b, &Nothing).unwrap();
         assert!(result.start() >= a.start() + b.start());
     }
 
@@ -567,14 +546,14 @@ mod range_lub_tests {
     fn test_range_lub_sub_basic() {
         let a = CRange::from_raw(10, 1, 20);
         let b = CRange::from_raw(1, 1, 5);
-        let _result = Range::lub_sub(&a, &b, &Nothing).unwrap();
+        let _result = CRange::lub_sub(&a, &b, &Nothing).unwrap();
     }
 
     #[test]
     fn test_range_lub_mul_basic() {
         let a = CRange::from_raw(2, 1, 5);
         let b = CRange::from_raw(3, 1, 4);
-        let result = Range::lub_mul(&a, &b, &Nothing).unwrap();
+        let result = CRange::lub_mul(&a, &b, &Nothing).unwrap();
         assert!(result.start() >= a.start() * b.start());
     }
 
@@ -582,7 +561,7 @@ mod range_lub_tests {
     fn test_range_lub_pow_basic() {
         let a = CRange::from_raw(2, 1, 3);
         let b = CRange::from_raw(2, 1, 3);
-        let result = Range::lub_pow(&a, &b, &Nothing).unwrap();
+        let result = CRange::lub_pow(&a, &b, &Nothing).unwrap();
         assert!(result.start() >= 4); // 2^2
     }
 
@@ -590,7 +569,7 @@ mod range_lub_tests {
     fn test_range_lub_rem_basic() {
         let a = CRange::from_raw(10, 1, 20);
         let b = CRange::from_raw(3, 1, 5);
-        let result = Range::lub_rem(&a, &b, &Nothing).unwrap();
+        let result = CRange::lub_rem(&a, &b, &Nothing).unwrap();
         assert!(result.end() < b.end());
     }
 
@@ -598,7 +577,7 @@ mod range_lub_tests {
     fn test_range_lub_rem_zero_divisor() {
         let a = CRange::from_raw(10, 1, 20);
         let b = CRange::from_raw(0, 1, 5);
-        let result = Range::lub_rem(&a, &b, &Nothing);
+        let result = CRange::lub_rem(&a, &b, &Nothing);
         assert!(result.is_err());
     }
 
@@ -606,7 +585,7 @@ mod range_lub_tests {
     fn test_range_lub_div_zero_divisor() {
         let a = CRange::from_raw(10, 1, 20);
         let b = CRange::from_raw(0, 1, 5);
-        let result = Range::lub_div(&a, &b, &Nothing);
+        let result = CRange::lub_div(&a, &b, &Nothing);
         assert!(result.is_err());
     }
 
@@ -614,9 +593,9 @@ mod range_lub_tests {
     fn test_range_lub_dot() {
         let a = CRange::from_raw(1, 1, 5);
         let b = CRange::from_raw(2, 1, 4);
-        let result = Range::lub_dot(&a, &b, &Nothing).unwrap();
+        let result = CRange::lub_dot(&a, &b, &Nothing).unwrap();
         // Dot should behave like mul
-        let mul_result = Range::lub_mul(&a, &b, &Nothing).unwrap();
+        let mul_result = CRange::lub_mul(&a, &b, &Nothing).unwrap();
         assert_eq!(result, mul_result);
     }
 
@@ -624,7 +603,7 @@ mod range_lub_tests {
     fn test_range_lub_pair_error() {
         let a = CRange::from_raw(1, 1, 5);
         let b = CRange::from_raw(2, 1, 4);
-        let result = Range::lub_pair(&a, &b, &Nothing);
+        let result = CRange::lub_pair(&a, &b, &Nothing);
         assert!(result.is_err());
     }
 
@@ -632,7 +611,7 @@ mod range_lub_tests {
     fn test_range_lub_concat_valid() {
         let a = CRange::from_raw(1, 1, 5);
         let b = CRange::from_raw(5, 1, 10);
-        let result = Range::lub_concat(&a, &b, &Nothing);
+        let result = CRange::lub_concat(&a, &b, &Nothing);
         if let Ok(concatenated) = result {
             assert_eq!(concatenated.start(), 1);
             assert_eq!(concatenated.end(), 10);
@@ -643,7 +622,7 @@ mod range_lub_tests {
     fn test_range_lub_concat_invalid() {
         let a = CRange::from_raw(1, 1, 5);
         let b = CRange::from_raw(7, 1, 10); // Gap between ranges
-        let result = Range::lub_concat(&a, &b, &Nothing);
+        let result = CRange::lub_concat(&a, &b, &Nothing);
         assert!(result.is_err());
     }
 }
@@ -654,7 +633,7 @@ mod tid_lub_tests {
     #[test]
     fn test_tid_lub_rem_error() {
         let f = Tid::from("F");
-        let ctx = Ctx::from([(f.clone(), Kind::Field)]);
+        let ctx = Ctx::from([(f.clone(), CKind::Field)]);
         let result = Tid::lub_rem(&f, &f, &ctx);
         assert!(result.is_err());
     }
@@ -662,7 +641,7 @@ mod tid_lub_tests {
     #[test]
     fn test_tid_lub_pow_error() {
         let f = Tid::from("F");
-        let ctx = Ctx::from([(f.clone(), Kind::Field)]);
+        let ctx = Ctx::from([(f.clone(), CKind::Field)]);
         let result = Tid::lub_pow(&f, &f, &ctx);
         assert!(result.is_err());
     }
@@ -670,7 +649,7 @@ mod tid_lub_tests {
     #[test]
     fn test_tid_lub_concat_error() {
         let f = Tid::from("F");
-        let ctx = Ctx::from([(f.clone(), Kind::Field)]);
+        let ctx = Ctx::from([(f.clone(), CKind::Field)]);
         let result = Tid::lub_concat(&f, &f, &ctx);
         assert!(result.is_err());
     }
@@ -679,7 +658,7 @@ mod tid_lub_tests {
     fn test_tid_lub_equ_not_found() {
         let f = Tid::from("F");
         let g = Tid::from("G");
-        let ctx = Ctx::from([(f.clone(), Kind::Field)]);
+        let ctx = Ctx::from([(f.clone(), CKind::Field)]);
         let result = Tid::lub_equ(&f, &g, &ctx);
         assert!(result.is_err());
     }
@@ -688,7 +667,7 @@ mod tid_lub_tests {
     fn test_tid_lub_add_not_found() {
         let f = Tid::from("F");
         let g = Tid::from("G");
-        let ctx = Ctx::from([(f.clone(), Kind::Field)]);
+        let ctx = Ctx::from([(f.clone(), CKind::Field)]);
         let result = Tid::lub_add(&f, &g, &ctx);
         assert!(result.is_err());
     }
@@ -697,7 +676,7 @@ mod tid_lub_tests {
     fn test_tid_lub_mul_not_found() {
         let f = Tid::from("F");
         let g = Tid::from("G");
-        let ctx = Ctx::from([(f.clone(), Kind::Field)]);
+        let ctx = Ctx::from([(f.clone(), CKind::Field)]);
         let result = Tid::lub_mul(&f, &g, &ctx);
         assert!(result.is_err());
     }
@@ -706,7 +685,7 @@ mod tid_lub_tests {
     fn test_tid_lub_div_not_found() {
         let f = Tid::from("F");
         let g = Tid::from("G");
-        let ctx = Ctx::from([(f.clone(), Kind::Field)]);
+        let ctx = Ctx::from([(f.clone(), CKind::Field)]);
         let result = Tid::lub_div(&f, &g, &ctx);
         assert!(result.is_err());
     }
@@ -715,7 +694,7 @@ mod tid_lub_tests {
     fn test_tid_lub_pair_not_pairing_kind() {
         let g1 = Tid::from("G1");
         let g2 = Tid::from("G2");
-        let ctx = Ctx::from([(g1.clone(), Kind::Group), (g2.clone(), Kind::Group)]);
+        let ctx = Ctx::from([(g1.clone(), CKind::Group), (g2.clone(), CKind::Group)]);
         let result = Tid::lub_pair(&g1, &g2, &ctx);
         // Should fail because no pairing kind exists
         assert!(result.is_err());
@@ -725,7 +704,7 @@ mod tid_lub_tests {
     fn test_tid_lub_pair_non_group() {
         let f = Tid::from("F");
         let g = Tid::from("G");
-        let ctx = Ctx::from([(f.clone(), Kind::Field), (g.clone(), Kind::Group)]);
+        let ctx = Ctx::from([(f.clone(), CKind::Field), (g.clone(), CKind::Group)]);
         let result = Tid::lub_pair(&f, &g, &ctx);
         assert!(result.is_err());
     }
@@ -733,7 +712,7 @@ mod tid_lub_tests {
     #[test]
     fn test_tid_lub_dot() {
         let f = Tid::from("F");
-        let ctx = Ctx::from([(f.clone(), Kind::Field)]);
+        let ctx = Ctx::from([(f.clone(), CKind::Field)]);
         let result = Tid::lub_dot(&f, &f, &ctx);
         assert_eq!(result.unwrap(), f);
     }
@@ -763,12 +742,9 @@ mod ctyp_lub_poly_tests {
     /// so the polynomial Tid `F` is `Field`, `G` is `Group`, and `S` is `Scalar(G)`.
     fn kind_ctx() -> Ctx<Tid, CKind> {
         let mut kctx = Ctx::new();
-        kctx.insert(&Tid::from("F"), &Kind::Field);
-        kctx.insert(&Tid::from("G"), &Kind::Group);
-        kctx.insert(
-            &Tid::from("S"),
-            &Kind::Scalar(Set::from([Spanned::dummy(Tid::from("G"))])),
-        );
+        kctx.insert(&Tid::from("F"), &CKind::Field);
+        kctx.insert(&Tid::from("G"), &CKind::Group);
+        kctx.insert(&Tid::from("S"), &CKind::Scalar(Set::from([Tid::from("G")])));
         kctx
     }
 
@@ -1255,10 +1231,7 @@ mod ctyp_lub_poly_tests {
         let mut fields = share::Ctx::new();
         let names = ["x", "y", "z", "w"];
         for name in names.iter().take(num_fields) {
-            fields.insert(
-                &Spanned::dummy(name.to_string()),
-                &Spanned::dummy(arb_ctyp(u)?),
-            );
+            fields.insert(&name.to_string(), &arb_ctyp(u)?);
         }
         Ok(CTyp::Record(fields))
     }
@@ -1267,21 +1240,18 @@ mod ctyp_lub_poly_tests {
     fn test_record_lub_width_intersection() {
         let ctx = kind_ctx();
         let mut fields_a = share::Ctx::new();
-        fields_a.insert(&Spanned::dummy("x".to_string()), &Spanned::dummy(tf()));
+        fields_a.insert(&"x".to_string(), &tf());
 
         let mut fields_b = share::Ctx::new();
-        fields_b.insert(&Spanned::dummy("x".to_string()), &Spanned::dummy(tf()));
-        fields_b.insert(
-            &Spanned::dummy("y".to_string()),
-            &Spanned::dummy(CTyp::uni(&f(), 3)),
-        );
+        fields_b.insert(&"x".to_string(), &tf());
+        fields_b.insert(&"y".to_string(), &CTyp::uni(&f(), 3));
 
         let a = CTyp::Record(fields_a);
         let b = CTyp::Record(fields_b);
 
         // Width-subtyping: LUB drops the non-common field `y`, keeping `{x}`.
         let mut expected_fields = share::Ctx::new();
-        expected_fields.insert(&Spanned::dummy("x".to_string()), &Spanned::dummy(tf()));
+        expected_fields.insert(&"x".to_string(), &tf());
         let expected = CTyp::Record(expected_fields);
 
         assert_eq!(CTyp::lub_equ(&a, &b, &ctx), Ok(expected.clone()));
@@ -1292,16 +1262,10 @@ mod ctyp_lub_poly_tests {
     fn test_record_lub_depth_subtyping() {
         let ctx = kind_ctx();
         let mut fields_a = share::Ctx::new();
-        fields_a.insert(
-            &Spanned::dummy("x".to_string()),
-            &Spanned::dummy(CTyp::Fin(Range::singleton(1))),
-        );
+        fields_a.insert(&"x".to_string(), &CTyp::Fin(CRange::singleton(1)));
 
         let mut fields_b = share::Ctx::new();
-        fields_b.insert(
-            &Spanned::dummy("x".to_string()),
-            &Spanned::dummy(CTyp::Fin(Range::singleton(2))),
-        );
+        fields_b.insert(&"x".to_string(), &CTyp::Fin(CRange::singleton(2)));
 
         let a = CTyp::Record(fields_a);
         let b = CTyp::Record(fields_b);
@@ -1314,18 +1278,12 @@ mod ctyp_lub_poly_tests {
     fn test_record_lub_permutations() {
         let ctx = kind_ctx();
         let mut fields_a = share::Ctx::new();
-        fields_a.insert(&Spanned::dummy("x".to_string()), &Spanned::dummy(tf()));
-        fields_a.insert(
-            &Spanned::dummy("y".to_string()),
-            &Spanned::dummy(CTyp::uni(&f(), 3)),
-        );
+        fields_a.insert(&"x".to_string(), &tf());
+        fields_a.insert(&"y".to_string(), &CTyp::uni(&f(), 3));
 
         let mut fields_b = share::Ctx::new();
-        fields_b.insert(
-            &Spanned::dummy("y".to_string()),
-            &Spanned::dummy(CTyp::uni(&f(), 3)),
-        );
-        fields_b.insert(&Spanned::dummy("x".to_string()), &Spanned::dummy(tf()));
+        fields_b.insert(&"y".to_string(), &CTyp::uni(&f(), 3));
+        fields_b.insert(&"x".to_string(), &tf());
 
         let a = CTyp::Record(fields_a);
         let b = CTyp::Record(fields_b);
@@ -1382,12 +1340,9 @@ mod ctyp_lub_overflow_tests {
 
     fn kind_ctx() -> Ctx<Tid, CKind> {
         let mut kctx = Ctx::new();
-        kctx.insert(&Tid::from("F"), &Kind::Field);
-        kctx.insert(&Tid::from("G"), &Kind::Group);
-        kctx.insert(
-            &Tid::from("S"),
-            &Kind::Scalar(Set::from([Spanned::dummy(Tid::from("G"))])),
-        );
+        kctx.insert(&Tid::from("F"), &CKind::Field);
+        kctx.insert(&Tid::from("G"), &CKind::Group);
+        kctx.insert(&Tid::from("S"), &CKind::Scalar(Set::from([Tid::from("G")])));
         kctx
     }
 
@@ -1463,12 +1418,9 @@ mod ctyp_lub_fin_scalar_coercion_tests {
 
     fn kind_ctx() -> Ctx<Tid, CKind> {
         let mut kctx = Ctx::new();
-        kctx.insert(&Tid::from("F"), &Kind::Field);
-        kctx.insert(&Tid::from("G"), &Kind::Group);
-        kctx.insert(
-            &Tid::from("S"),
-            &Kind::Scalar(Set::from([Spanned::dummy(Tid::from("G"))])),
-        );
+        kctx.insert(&Tid::from("F"), &CKind::Field);
+        kctx.insert(&Tid::from("G"), &CKind::Group);
+        kctx.insert(&Tid::from("S"), &CKind::Scalar(Set::from([Tid::from("G")])));
         kctx
     }
 
@@ -1477,7 +1429,7 @@ mod ctyp_lub_fin_scalar_coercion_tests {
     }
 
     fn fin0() -> CTyp {
-        CTyp::fin(Range::singleton(0))
+        CTyp::fin(CRange::singleton(0))
     }
 
     #[test]
@@ -1530,7 +1482,7 @@ mod ctyp_lub_fin_scalar_coercion_tests {
 fn fits_is_one_way() {
     let f = Tid::from("F");
     let g = Tid::from("G");
-    let ctx = Ctx::from([(f.clone(), Kind::Field), (g.clone(), Kind::Group)]);
+    let ctx = Ctx::from([(f.clone(), CKind::Field), (g.clone(), CKind::Group)]);
     let fin = CTyp::fin(CRange::from_raw(0, 1, 3));
 
     // A polynomial fits one of its own encoding over the same variables, a coefficient form
@@ -1562,8 +1514,7 @@ fn fits_is_one_way() {
     assert!(CTyp::vec(&fin, 2).fits(&CTyp::vec(&CTyp::base(&f), 2), &ctx));
     assert!(!CTyp::vec(&CTyp::base(&f), 2).fits(&CTyp::vec(&CTyp::base(&f), 3), &ctx));
     // A record needs every expected field; extra fields are fine.
-    let field =
-        |name: &str, t: &CTyp| (Spanned::dummy(name.to_string()), Spanned::dummy(t.clone()));
+    let field = |name: &str, t: &CTyp| (name.to_string(), t.clone());
     let wide = CTyp::Record(Ctx::from([
         field("a", &CTyp::base(&f)),
         field("b", &CTyp::base(&g)),

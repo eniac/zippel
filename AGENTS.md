@@ -31,7 +31,7 @@ cryptography paper's pseudocode would. The compiler:
 The pipeline is: `.zippel` source → `lang` (parse/typecheck/concretize) →
 `graph` (Graph IR + projection) → `runtime`/`backend` (execution) and,
 independently, `graph` → `analyses` (completeness/soundness). `src/lib.rs`
-(`ParsedModule`, `CompiledProtocol`, `CompiledProver`, `CompiledVerifier`,
+(`ParsedSource`, `CompiledProtocol`, `CompiledProver`, `CompiledVerifier`,
 `PreparedAnalysis`) wires all of this together and is the top-level interface
 that examples and external users call into.
 
@@ -39,7 +39,7 @@ that examples and external users call into.
 
 | Crate / directory | Role |
 |---|---|
-| [`src/`](src/lib.rs) | Top-level `zippel` crate. `ParsedModule` loads/parses source; `compile::<C>` returns a joint `CompiledProtocol<C>`; explicit `project_prover`/`project_verifier` return owned `CompiledProver<C>`/`CompiledVerifier<C>` that prove/verify independently. Explicit `prepare_analysis` returns `PreparedAnalysis<C>` with relations lowered and qualifiers propagated; its `run` performs a pass with an explicit backend. `compiler.rs`, `execution.rs`, and `analysis.rs` own these stages. Re-exports the member crates so downstream users only depend on `zippel`. |
+| [`src/`](src/lib.rs) | Top-level `zippel` crate. `ParsedSource` loads/parses source; `compile::<C>` returns a joint `CompiledProtocol<C>`; explicit `project_prover`/`project_verifier` return owned `CompiledProver<C>`/`CompiledVerifier<C>` that prove/verify independently. Explicit `prepare_analysis` returns `PreparedAnalysis<C>` with relations lowered and qualifiers propagated; its `run` performs a pass with an explicit backend. `compiler.rs`, `execution.rs`, and `analysis.rs` own these stages. Re-exports the member crates so downstream users only depend on `zippel`. |
 | [`lang/`](lang) | The Zippel language: lexer/parser (`parser/`), AST (`ast/`), type system incl. sized/visibility types (`typ/`), semantic checks like dead-variable and purity analysis (`semantic/`), diagnostics (`diagnostic/`). Has its own proc-macro helper crate, `lang/lang-derive`. |
 | [`graph/`](graph) | Graph IR: node definitions (`node.rs`), dependency/sequencing edges (`dep.rs`), the domain separator / Fiat–Shamir transcript machinery (`domain_separator.rs`), and prover/verifier projection. |
 | [`backend/`](backend) | Concrete algebraic types and operations backed by `arkworks` (`ark-ff`, `ark-ec`, `ark-poly`, ...): field/group/pairing config (`config.rs`, `types.rs`), runtime values (`values.rs`), the operator implementations (`op.rs`), polynomial representations (`poly_variant/`: the encodings, with MLE table algorithms in `mle.rs`, multivariate fixing in `multivariate.rs`, arithmetic in `arith.rs`; `virtual_polynomial.rs`). `nothing/` is a no-op backend used where no concrete curve is needed (e.g., some analysis paths). |
@@ -47,7 +47,7 @@ that examples and external users call into.
 | [`analyses/`](analyses) | Completeness (`completeness.rs`) and (generalized) special-soundness (`soundness.rs`) analyses, plus zero-knowledge/qualifier propagation (`knowledge.rs`, `qualifier.rs`). Encodes Graph IR as polynomial ideals (`ideal/`, `frontend/`) and checks ideal membership via a Gröbner-basis backend (`backend/`, including an optional Singular integration in `backend/singular.rs`). `extractor.rs` builds candidate knowledge extractors for the soundness check. |
 | [`share/`](share) | Small utilities shared across the workspace: a generic `Ctx` map keyed by identifiers and `ScopedCtx`, a `Ctx` with an undo log for lexical environments (`context.rs`), stack growth for recursive passes (`stack.rs`), tree traversal helpers (`traversal.rs`), pretty-printing (`pretty.rs`), macros (`macros.rs`). |
 | [`fmt/`](fmt) | `zippel-fmt`, the source formatter for `.zippel` files (binary in `fmt/src/bin/zippel-fmt.rs`). |
-| [`check/`](check) | `zippel-check`: every compile-time check, no harness or inputs. A thin driver (`check/src/main.rs`) over the same stages and diagnostics as compilation plus explicit projection: `UModule::parse`, `UModule::concretize`, `CModule::typecheck`, and Graph IR construction/projection, with every error turned into a `Diagnostic` via `From` (`TypeError`, `ModuleError`, `GraphError`); it only adds default sizes (`lang::ast::minimal_sizes`). `check/tests/examples.rs` runs it over every example using automatic defaults. |
+| [`check/`](check) | `zippel-check`: every compile-time check, no harness or inputs. A thin driver (`check/src/main.rs`) over the same stages and diagnostics as compilation plus explicit projection: `ParsedModule::parse`, `ParsedModule::concretize`, `ConcreteModule::typecheck`, and Graph IR construction/projection, with every error turned into a `Diagnostic` via `From` (`TypeError`, `ModuleError`, `GraphError`); it only adds default sizes (`lang::ast::minimal_sizes`). `check/tests/examples.rs` runs it over every example using automatic defaults. |
 | [`experiments/`](experiments) | The `experiments` crate: Zippel against existing (native/upstream) implementations of the same protocols. Vendored baselines (`*_upstream/` subdirs), Zippel harnesses, the `bench_all` time/memory driver behind the paper's Figure 7 (the artifact's Experiment 1), and cross-verification tests. Not a default workspace member (see below). Distinct from `benches/`, the benchmarks of Zippel alone. |
 | [`tools/`](tools) | Internal developer tools, not shipped. `stack-probe` measures the compile stages' stack use: `min-stack` binary-searches the smallest thread stack that compiles generated deep inputs (a child process per attempt, since an overflow aborts), and `frames` lists the largest prologue frames of a debug binary via objdump (x86-64). A minimum that grows with input size means some pass recurses per statement or nesting level. |
 | [`examples/`](examples) | 30+ protocol implementations. Each `examples/<name>/` has a `<name>.zippel` source file and a `main.rs` harness that compiles it against a concrete curve and runs prover/verifier/analyses. `examples/main.rs` is the single dispatch binary (`cargo zrun run <name> --size NAME=VALUE ...`; `cargo zrun analyze <name> [completeness|zk|soundness]`). Each module registers `spec()` with its source, curve, size defaults, input generator and analyses (soundness owns its round parameters). `examples/common/cli.rs` handles common size/backend arguments; `examples/common/mod.rs` owns size resolution, execution, analysis and uniform reporting. It prepares the analysis graph before timing passes. |
@@ -163,12 +163,25 @@ unused helpers are still typechecked. Use `--size` to check specific sizes.
   `src/` (e.g., `graph/src/tests/`, `analyses/src/tests/`) as well as
   top-level `<crate>/tests/` integration tests (snapshot tests for
   `lang`, `fmt`, `analyses` live under `tests/snapshots` /
-  `tests/gb_snapshots`).
+  `tests/gb_snapshots`). Unit tests and their helpers sit inside a
+  `#[cfg(test)]` module, never at a source file's top level
+  (`clippy::tests_outside_test_module`, set in each library's `lib.rs`).
+  Helpers other crates' tests need go in a module gated by
+  `#[cfg(any(test, feature = "testing"))]` (`lang::testing`, `graph::testing`).
+- Declarations are indexed by phase: `P: Phase` (`lang/src/ast/phase.rs`) is
+  `Parsed` (what the parser produces: symbolic sizes, a source position on every
+  part, unwritten parts absent) or `Concrete` (numeric sizes, no positions in
+  types); `U*`/`C*` aliases name the two (`UArg = Arg<Parsed>`). Concretization
+  is the one conversion and the one place defaults are filled in and type
+  aliases expanded.
 - Expressions live in an append-only arena (`lang::ast::Exprs`, children before
   parents, nodes never rewritten in place). `Exp::Block` owns a `Block` with
   `Vec<Spanned<Stmt>>` and an optional tail expression. `Stmt::{Let, Log,
   Discard}` hold expression IDs; statements themselves never go in the arena.
-  `lang` has no expression printer: diagnostics label spans. A pass that doesn't
+  `lang` has no expression printer: diagnostics label spans. Every `Diagnostic`
+  points at a real source location: an error with none (such as a requested
+  protocol that does not exist) is not a `Diagnostic`, and a type error is
+  located where it is raised. A pass that doesn't
   depend on what a node means uses `lang/src/ast/walk.rs` instead of matching
   every `Exp` variant: `Exp::for_each_child`/`for_each_child_mut`, or
   `ExpRef::walk` (iterative, evaluation order; `Bind`/`Unbind` events mark where

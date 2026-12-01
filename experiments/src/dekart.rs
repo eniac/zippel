@@ -142,7 +142,7 @@ pub mod zippel_side {
     use std::path::PathBuf;
     use std::time::Instant;
     use zippel::{
-        CompileOptions, CompiledProtocol, CompiledProver, CompiledVerifier, ParsedModule,
+        CompileOptions, CompiledProtocol, CompiledProver, CompiledVerifier, ParsedSource,
     };
 
     pub struct Setup {
@@ -174,12 +174,12 @@ pub mod zippel_side {
             let h_deg = (b - 1) * n;
 
             let ((prover, verifier), compile_time) = crate::sample_compile(|| {
-                let module = ParsedModule::load(&proto).expect("parse protocol");
+                let source = ParsedSource::load(&proto).expect("parse protocol");
                 let mut sizes = Ctx::new();
                 sizes.insert(&Tid::new("n"), &n);
                 sizes.insert(&Tid::new("b"), &b);
                 sizes.insert(&Tid::new("l_chunk"), &ell);
-                let protocol: CompiledProtocol<ArkBls12_381> = module
+                let protocol: CompiledProtocol<ArkBls12_381> = source
                     .compile(&sizes, CompileOptions::default())
                     .expect("compile protocol");
                 (

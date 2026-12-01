@@ -30,8 +30,12 @@ struct UndefinedOccurrence {
 /// E0009: Use of a variable before its definition (or undefined variable).
 /// Uses the builder API because `similar` and `extra_uses` produce a variable
 /// number of secondary labels.
-fn undefined_variable(name: &Vid, use_spans: &[Range<usize>], similar: &[Vid]) -> Diagnostic {
-    let primary_span = use_spans.first().cloned().unwrap_or(0..0);
+fn undefined_variable(
+    name: &Vid,
+    primary_span: &Range<usize>,
+    also: &[Range<usize>],
+    similar: &[Vid],
+) -> Diagnostic {
     let mut d = Diagnostic::error(
         Phase::Semantic,
         primary_span.clone(),
@@ -41,7 +45,7 @@ fn undefined_variable(name: &Vid, use_spans: &[Range<usize>], similar: &[Vid]) -
     .primary_label(&format!("`{name}` is not defined in this scope"));
 
     // Secondary labels for additional use sites of the same name
-    for s in use_spans.iter().skip(1) {
+    for s in also {
         d = d.secondary_label(s.clone(), &format!("`{name}` also used here"));
     }
 
@@ -53,7 +57,7 @@ fn undefined_variable(name: &Vid, use_spans: &[Range<usize>], similar: &[Vid]) -
         let names: Vec<String> = similar.iter().map(|n| format!("`{n}`")).collect();
         d = d.suggestion(
             &format!("did you mean {}?", names.join(", ")),
-            primary_span,
+            primary_span.clone(),
             &similar[0].0,
             Applicability::MaybeIncorrect,
         );
@@ -112,17 +116,16 @@ pub fn check_scope(decl: &UDecl) -> Vec<Diagnostic> {
                 check(body.root());
             }
         }
-        crate::ast::Body::TypeAlias => {}
     }
 
     // Group occurrences by name (preserving first-seen order) and emit one
     // diagnostic per name with "also used here" secondary labels.
     let mut seen: HashSet<Vid> = HashSet::new();
-    for occ in &undefined {
+    for (i, occ) in undefined.iter().enumerate() {
         if !seen.insert(occ.name.clone()) {
             continue;
         }
-        let use_spans: Vec<Range<usize>> = undefined
+        let also: Vec<Range<usize>> = undefined[i + 1..]
             .iter()
             .filter(|o| o.name == occ.name)
             .map(|o| o.use_span.clone())
@@ -137,7 +140,12 @@ pub fn check_scope(decl: &UDecl) -> Vec<Diagnostic> {
             })
             .map(|(n, _)| n.clone())
             .collect();
-        errors.push(undefined_variable(&occ.name, &use_spans, &similar));
+        errors.push(undefined_variable(
+            &occ.name,
+            &occ.use_span,
+            &also,
+            &similar,
+        ));
     }
 
     errors

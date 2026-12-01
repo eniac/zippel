@@ -11,12 +11,11 @@
 
 use std::cell::Cell;
 
-use crate::ast::range::Range;
+use crate::ast::range::CRange;
 use crate::ast::sig::{CSig, SigError, Uninferable};
-use crate::ast::spanned::Spanned;
 use crate::id::{Tid, TidSubst};
 use crate::typ::unify::UnifyError;
-use crate::typ::{CKind, CTyp, CTyps, Kind};
+use crate::typ::{CKind, CTyp, CTyps};
 use share::{Ctx, Set};
 
 /// Why a call resolves to no single declaration.
@@ -177,7 +176,7 @@ impl Instantiation {
         let (params, kinds): (Vec<Tid>, Vec<CKind>) = sig
             .typevars
             .iter()
-            .filter(|tv| !matches!(tv.kind, Kind::Range(_) | Kind::SizeVar))
+            .filter(|tv| !matches!(tv.kind, CKind::Range(_) | CKind::SizeVar))
             .map(|tv| (tv.id.node.clone(), tv.kind.clone()))
             .unzip();
         let n = params.len();
@@ -222,12 +221,12 @@ impl Instantiation {
                 if pn != an {
                     return Err(mismatch());
                 }
-                self.match_typ(&p.node, &a.node, caller).map_err(within)
+                self.match_typ(p, a, caller).map_err(within)
             }
             (CTyp::Record(pf), CTyp::Record(af)) => {
                 for (name, p) in pf.iter() {
                     let a = af.get(name).ok_or_else(mismatch)?;
-                    self.match_typ(&p.node, &a.node, caller).map_err(within)?;
+                    self.match_typ(p, a, caller).map_err(within)?;
                 }
                 Ok(())
             }
@@ -300,16 +299,16 @@ impl Instantiation {
         let mut progress = false;
         for i in 0..self.params.len() {
             match (&self.solution[i], self.kinds[i].clone()) {
-                (None, Kind::Scalar(groups)) => {
-                    if let Some(groups) = self.solved_all(groups.iter().map(|g| &g.node))
+                (None, CKind::Scalar(groups)) => {
+                    if let Some(groups) = self.solved_all(groups.iter())
                         && let [c] = &scalars_over(caller, &groups)[..]
                     {
                         self.solution[i] = Some(c.clone());
                         progress = true;
                     }
                 }
-                (None, Kind::Pairing(a, b)) => {
-                    if let Some(groups) = self.solved_all([&a.node, &b.node])
+                (None, CKind::Pairing(a, b)) => {
+                    if let Some(groups) = self.solved_all([&a, &b])
                         && let [c] = &pairings_over(caller, &groups)[..]
                     {
                         self.solution[i] = Some(c.clone());
@@ -317,52 +316,47 @@ impl Instantiation {
                     }
                 }
                 (None, _) if self.met_literal[i] => {
-                    if let Some(f) = CTyp::Fin(Range::singleton(0)).to_scalar(caller)
+                    if let Some(f) = CTyp::Fin(CRange::singleton(0)).to_scalar(caller)
                         && caller.get(&f).is_some_and(|k| fits(&self.kinds[i], k))
                     {
                         self.solution[i] = Some(f);
                         progress = true;
                     }
                 }
-                (Some(c), Kind::Scalar(groups)) => {
-                    let Some(Kind::Scalar(caller_groups)) = caller.get(c) else {
+                (Some(c), CKind::Scalar(groups)) => {
+                    let Some(CKind::Scalar(caller_groups)) = caller.get(c) else {
                         continue;
                     };
                     let open: Vec<&Tid> = groups
                         .iter()
-                        .map(|g| &g.node)
                         .filter(|g| self.solution_of(g).is_none())
                         .collect();
                     let left: Vec<&Tid> = caller_groups
                         .iter()
-                        .map(|g| &g.node)
-                        .filter(|g| !groups.iter().any(|h| self.solution_of(&h.node) == Some(*g)))
+                        .filter(|g| !groups.iter().any(|h| self.solution_of(h) == Some(*g)))
                         .collect();
                     if let ([g], [h]) = (&open[..], &left[..]) {
                         let (g, h) = ((*g).clone(), (*h).clone());
                         progress |= self.set(&g, h);
                     }
                 }
-                (Some(c), Kind::Pairing(a, b)) => {
-                    let Some(Kind::Pairing(ca, cb)) = caller.get(c) else {
+                (Some(c), CKind::Pairing(a, b)) => {
+                    let Some(CKind::Pairing(ca, cb)) = caller.get(c) else {
                         continue;
                     };
-                    let (ca, cb) = (ca.node.clone(), cb.node.clone());
-                    match (
-                        self.solution_of(&a.node).cloned(),
-                        self.solution_of(&b.node).cloned(),
-                    ) {
+                    let (ca, cb) = (ca.clone(), cb.clone());
+                    match (self.solution_of(&a).cloned(), self.solution_of(&b).cloned()) {
                         (None, None) => {
-                            progress |= self.set(&a.node, ca);
-                            progress |= self.set(&b.node, cb);
+                            progress |= self.set(&a, ca);
+                            progress |= self.set(&b, cb);
                         }
                         (Some(x), None) => {
                             let other = if x == ca { cb } else { ca };
-                            progress |= self.set(&b.node, other);
+                            progress |= self.set(&b, other);
                         }
                         (None, Some(y)) => {
                             let other = if y == cb { ca } else { cb };
-                            progress |= self.set(&a.node, other);
+                            progress |= self.set(&a, other);
                         }
                         (Some(_), Some(_)) => {}
                     }
@@ -376,8 +370,8 @@ impl Instantiation {
     /// Why unsolved parameter `i` could not be resolved.
     fn reason(&self, i: usize, caller: &Ctx<Tid, CKind>) -> Uninferable {
         let groups: Vec<&Tid> = match &self.kinds[i] {
-            Kind::Scalar(groups) => groups.iter().map(|g| &g.node).collect(),
-            Kind::Pairing(a, b) => vec![&a.node, &b.node],
+            CKind::Scalar(groups) => groups.iter().collect(),
+            CKind::Pairing(a, b) => vec![a, b],
             _ => return Uninferable::Undetermined,
         };
         if let Some(g) = groups.iter().find(|g| self.solution_of(g).is_none()) {
@@ -385,16 +379,13 @@ impl Instantiation {
         }
         let solved = self.solved_all(groups).expect("every group is solved");
         let (candidates, required) = match &self.kinds[i] {
-            Kind::Scalar(_) => (
+            CKind::Scalar(_) => (
                 scalars_over(caller, &solved),
-                Kind::Scalar(solved.iter().map(|g| Spanned::dummy(g.clone())).collect()),
+                CKind::Scalar(solved.iter().cloned().collect()),
             ),
-            Kind::Pairing(a, b) => {
-                let at = |g: &Tid| Spanned::dummy(self.solution_of(g).cloned().expect("solved"));
-                (
-                    pairings_over(caller, &solved),
-                    Kind::Pairing(at(&a.node), at(&b.node)),
-                )
+            CKind::Pairing(a, b) => {
+                let at = |g: &Tid| self.solution_of(g).cloned().expect("solved");
+                (pairings_over(caller, &solved), CKind::Pairing(at(a), at(b)))
             }
             _ => unreachable!("only scalars and pairings reach here"),
         };
@@ -410,13 +401,13 @@ impl Instantiation {
         for (i, solved) in self.solution.iter().enumerate() {
             let Some(c) = solved else { continue };
             let ok = match (&self.kinds[i], caller.get(c)) {
-                (Kind::Scalar(groups), Some(Kind::Scalar(caller_groups))) => groups
+                (CKind::Scalar(groups), Some(CKind::Scalar(caller_groups))) => groups
                     .iter()
-                    .filter_map(|g| self.solution_of(&g.node))
-                    .all(|g| caller_groups.iter().any(|h| &h.node == g)),
-                (Kind::Pairing(a, b), Some(Kind::Pairing(ca, cb))) => {
-                    let sources = [&ca.node, &cb.node];
-                    match (self.solution_of(&a.node), self.solution_of(&b.node)) {
+                    .filter_map(|g| self.solution_of(g))
+                    .all(|g| caller_groups.iter().any(|h| h == g)),
+                (CKind::Pairing(a, b), Some(CKind::Pairing(ca, cb))) => {
+                    let sources = [ca, cb];
+                    match (self.solution_of(a), self.solution_of(b)) {
                         (Some(x), Some(y)) => {
                             x != y && sources.contains(&x) && sources.contains(&y)
                         }
@@ -470,7 +461,7 @@ fn scalars_over(caller: &Ctx<Tid, CKind>, groups: &Set<Tid>) -> Vec<Tid> {
     caller
         .iter()
         .filter(|(_, k)| match k {
-            Kind::Scalar(over) => groups.iter().all(|g| over.iter().any(|h| &h.node == g)),
+            CKind::Scalar(over) => groups.iter().all(|g| over.iter().any(|h| h == g)),
             _ => false,
         })
         .map(|(t, _)| t.clone())
@@ -482,9 +473,7 @@ fn pairings_over(caller: &Ctx<Tid, CKind>, groups: &Set<Tid>) -> Vec<Tid> {
     caller
         .iter()
         .filter(|(_, k)| match k {
-            Kind::Pairing(a, b) => {
-                groups.len() == 2 && groups.contains(&a.node) && groups.contains(&b.node)
-            }
+            CKind::Pairing(a, b) => groups.len() == 2 && groups.contains(a) && groups.contains(b),
             _ => false,
         })
         .map(|(t, _)| t.clone())
@@ -496,10 +485,10 @@ fn pairings_over(caller: &Ctx<Tid, CKind>, groups: &Set<Tid>) -> Vec<Tid> {
 fn fits(param: &CKind, arg: &CKind) -> bool {
     matches!(
         (param, arg),
-        (Kind::Field, Kind::Field | Kind::Scalar(_))
-            | (Kind::Group, Kind::Group)
-            | (Kind::Scalar(_), Kind::Scalar(_))
-            | (Kind::Pairing(..), Kind::Pairing(..))
+        (CKind::Field, CKind::Field | CKind::Scalar(_))
+            | (CKind::Group, CKind::Group)
+            | (CKind::Scalar(_), CKind::Scalar(_))
+            | (CKind::Pairing(..), CKind::Pairing(..))
     )
 }
 
@@ -507,22 +496,26 @@ fn fits(param: &CKind, arg: &CKind) -> bool {
 mod tests {
     use super::*;
     use crate::parser::parse_decls;
-    use crate::typ::Typs;
+    use crate::testing::dummy;
+    use crate::typ::CTyps;
 
     fn csig(decl: &str) -> CSig {
         let (mut decls, errors) = parse_decls(decl);
         assert!(errors.is_empty(), "parse errors: {errors:?}");
         let udecl = decls.pop().unwrap().node;
         udecl
-            .concretize(&crate::typ::subst::SizeSubsts::new())
+            .concretize(
+                &crate::typ::subst::SizeSubsts::new(),
+                &crate::ast::item::TypeAliases::default(),
+            )
             .unwrap()
             .sig
     }
 
     fn args(ts: &[&str]) -> CTyps {
-        Typs(
+        CTyps(
             ts.iter()
-                .map(|t| Spanned::dummy(CTyp::base(&Tid::from(*t))))
+                .map(|t| dummy(CTyp::base(&Tid::from(*t))))
                 .collect(),
         )
     }
@@ -533,13 +526,13 @@ mod tests {
 
     /// `<G: Group, H: Group, GT: Pairing<G, H>, F: Scalar<G, H>>`.
     fn caller() -> Ctx<Tid, CKind> {
-        let g = || Spanned::dummy(Tid::from("G"));
-        let h = || Spanned::dummy(Tid::from("H"));
+        let g = || Tid::from("G");
+        let h = || Tid::from("H");
         Ctx::from([
-            (Tid::from("G"), Kind::Group),
-            (Tid::from("H"), Kind::Group),
-            (Tid::from("GT"), Kind::Pairing(g(), h())),
-            (Tid::from("F"), Kind::Scalar(Set::from_iter([g(), h()]))),
+            (Tid::from("G"), CKind::Group),
+            (Tid::from("H"), CKind::Group),
+            (Tid::from("GT"), CKind::Pairing(g(), h())),
+            (Tid::from("F"), CKind::Scalar(Set::from_iter([g(), h()]))),
         ])
     }
 
@@ -686,7 +679,7 @@ mod tests {
     }
 
     fn uni_arg(t: &str, degree: usize) -> CTyps {
-        Typs(vec![Spanned::dummy(CTyp::uni(&Tid::from(t), degree))])
+        CTyps(vec![dummy(CTyp::uni(&Tid::from(t), degree))])
     }
 
     #[test]
@@ -706,9 +699,9 @@ mod tests {
     fn an_integer_prefers_an_integer_parameter() {
         let int = csig("fn f<>(instance i: Fin<0..4>) -> Fin<0..4> { i }");
         let scalar = csig("fn f<T: Field>(instance x: T) -> T { x }");
-        let literal = Typs(vec![Spanned::dummy(CTyp::fin(
-            crate::ast::range::CRange::from_raw(0, 1, 2),
-        ))]);
+        let literal = CTyps(vec![dummy(CTyp::fin(crate::ast::range::CRange::from_raw(
+            0, 1, 2,
+        )))]);
         let (chosen, _, _) = CSig::resolve_call([&scalar, &int], &literal, &caller()).unwrap();
         assert_eq!(chosen, &int);
     }
@@ -717,9 +710,9 @@ mod tests {
     fn a_call_with_no_most_specific_declaration_is_ambiguous() {
         let a = csig("fn f<T: Field>(instance x: Uni<T, 3>, instance y: Uni<T, 5>) -> T { x(0) }");
         let b = csig("fn f<T: Field>(instance x: Uni<T, 5>, instance y: Uni<T, 3>) -> T { x(0) }");
-        let args = Typs(vec![
-            Spanned::dummy(CTyp::uni(&Tid::from("F"), 2)),
-            Spanned::dummy(CTyp::uni(&Tid::from("F"), 2)),
+        let args = CTyps(vec![
+            dummy(CTyp::uni(&Tid::from("F"), 2)),
+            dummy(CTyp::uni(&Tid::from("F"), 2)),
         ]);
         assert_eq!(
             CSig::resolve_call([&a, &b], &args, &caller()),
@@ -750,11 +743,11 @@ mod tests {
     #[test]
     fn a_kind_its_solution_violates_is_reported() {
         let caller = Ctx::from([
-            (Tid::from("G"), Kind::Group),
-            (Tid::from("H"), Kind::Group),
+            (Tid::from("G"), CKind::Group),
+            (Tid::from("H"), CKind::Group),
             (
                 Tid::from("F"),
-                Kind::Scalar(Set::from_iter([Spanned::dummy(Tid::from("G"))])),
+                CKind::Scalar(Set::from_iter([Tid::from("G")])),
             ),
         ]);
         let sig = csig("fn f<A: Group, S: Scalar<A>>(instance x: A, instance s: S) -> S { s }");

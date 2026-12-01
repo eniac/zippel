@@ -39,10 +39,10 @@ fn render_missing_rparen() {
 
 #[test]
 fn render_duplicate_decl() {
-    use crate::ast::module::UModule;
+    use crate::ast::module::ParsedModule;
     use crate::diagnostic::render_diagnostic;
     let src = "fn f<F: Field>(instance a: F) -> F { a }\nfn f<F: Field>(instance a: F) -> F { a }";
-    let (_, diags) = UModule::parse(src);
+    let (_, diags) = ParsedModule::parse(src);
     let diag = diags
         .iter()
         .find(|d| d.summary.contains("duplicate"))

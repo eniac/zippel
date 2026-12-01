@@ -114,7 +114,7 @@ impl<C: ArkConfig> MutexGraph<C> {
                 }
                 Node::Inp(_) => inputs.push(node),
                 Node::Rel(_) => {}
-                Node::Arg(name, _, _, _, _) => {
+                Node::Arg(name, _, _, _) => {
                     assert!(arg_names.insert(name), "two `Arg` nodes read input {name}");
                 }
             }
@@ -138,7 +138,7 @@ impl<C: ArkConfig> MutexGraph<C> {
     pub(crate) fn state(&self, node: NodeIndex) -> Option<&NodeState<C>> {
         match &self.dag[node] {
             Node::Op(_, state) | Node::Transcr(_, state) => Some(state),
-            Node::Inp(_) | Node::Rel(_) | Node::Arg(_, _, _, _, _) => None,
+            Node::Inp(_) | Node::Rel(_) | Node::Arg(_, _, _, _) => None,
         }
     }
 
@@ -218,7 +218,7 @@ impl<C: ArkConfig> MutexGraph<C> {
         };
         let env = state.inbox.take_all();
         exclusion.clone().map(|x| {
-            x.map_order(|n| n.node).map_values(|v| {
+            x.map_values(|v| {
                 crate::eval::eval_op(&v, &env, &mut ThreadRng::default(), &mut Vec::new())
                     .expect("runtime invariant violation: an exclusion failed to evaluate")
             })

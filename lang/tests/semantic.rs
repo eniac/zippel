@@ -7,7 +7,7 @@
 mod common;
 
 use common::{assert_snap, render_errors, render_warnings};
-use lang::ast::module::UModule;
+use lang::ast::module::ParsedModule;
 use lang::diagnostic::{Phase, Severity};
 
 const SNAP_DIR: &str = "snapshots/semantic";
@@ -262,7 +262,7 @@ fn semantic_undefined_variable_did_you_mean_let() {
     // `x` is let-bound, `y` is undefined but similar to `x`.
     // The suggestion should find `x` even though it's not a function argument.
     let src = "proto p<F: Field>(instance a: F) where let x = a; y == a { }";
-    let (_, diags) = UModule::parse(src);
+    let (_, diags) = ParsedModule::parse(src);
     let has_suggestion = diags.iter().any(|d| {
         d.summary.contains("undefined variable `y`")
             && d.suggestions.iter().any(|s| s.message.contains("`x`"))
@@ -279,7 +279,7 @@ fn semantic_undefined_variable_did_you_mean_let() {
 #[test]
 fn semantic_defined_variable_ok() {
     let src = "proto p<F: Field>(instance a: F) where a == a { verify(a == a) }";
-    let (_, diags) = UModule::parse(src);
+    let (_, diags) = ParsedModule::parse(src);
     let sem_errors: Vec<_> = diags
         .iter()
         .filter(|d| d.phase == Phase::Semantic && d.severity == Severity::Error)
@@ -294,7 +294,7 @@ fn semantic_defined_variable_ok() {
 #[test]
 fn semantic_let_binding_in_scope() {
     let src = "proto p<F: Field>(instance a: F) where let x = a; x == a { verify(a == a) }";
-    let (_, diags) = UModule::parse(src);
+    let (_, diags) = ParsedModule::parse(src);
     let sem_errors: Vec<_> = diags
         .iter()
         .filter(|d| d.phase == Phase::Semantic && d.severity == Severity::Error)
@@ -309,7 +309,7 @@ fn semantic_let_binding_in_scope() {
 #[test]
 fn semantic_let_binding_undefined_after() {
     let src = "proto p<F: Field>(instance a: F) where let x = a; y == a { }";
-    let (_, diags) = UModule::parse(src);
+    let (_, diags) = ParsedModule::parse(src);
     let sem_diags: Vec<_> = diags
         .iter()
         .filter(|d| d.phase == Phase::Semantic)
@@ -324,7 +324,7 @@ fn semantic_let_binding_undefined_after() {
 #[test]
 fn semantic_no_proto_declaration() {
     let src = "fn f<F: Field>(instance a: F) -> F { a }";
-    let (_, diags) = UModule::parse(src);
+    let (_, diags) = ParsedModule::parse(src);
     let no_proto = diags
         .iter()
         .find(|d| d.summary.contains("no proto declaration"));
@@ -344,7 +344,7 @@ fn semantic_no_proto_declaration() {
 fn semantic_multiple_proto_declarations() {
     let src = "proto p1<F: Field>(instance a: F) where a == a { }\n\
                proto p2<F: Field>(instance a: F) where a == a { }";
-    let (_, diags) = UModule::parse(src);
+    let (_, diags) = ParsedModule::parse(src);
     let has_multi = diags.iter().any(|d| d.summary.contains("multiple proto"));
     assert!(
         has_multi,
@@ -359,7 +359,7 @@ fn semantic_impure_relation_challenge() {
     // `where` relation. Since the parser doesn't allow `<-` in `where`,
     // this test verifies that a normal proto with challenge in body is OK.
     let src = "proto p<F: Field>(instance a: F) where a == a { r <- challenge<F>() }";
-    let (_, diags) = UModule::parse(src);
+    let (_, diags) = ParsedModule::parse(src);
     let has_impure = diags.iter().any(|d| d.summary.contains("impure"));
     assert!(
         !has_impure,
@@ -371,7 +371,7 @@ fn semantic_impure_relation_challenge() {
 #[test]
 fn semantic_duplicate_typevar() {
     let src = "proto p<F: Field, F: Group>(instance a: F) where a == a { }";
-    let (_, diags) = UModule::parse(src);
+    let (_, diags) = ParsedModule::parse(src);
     let has_dup = diags
         .iter()
         .any(|d| d.summary.contains("duplicate type variable"));
@@ -386,7 +386,7 @@ fn semantic_duplicate_typevar() {
 
 /// The names W0002 reports in `src`.
 fn unused_functions(src: &str) -> Vec<String> {
-    let (_, diags) = UModule::parse(src);
+    let (_, diags) = ParsedModule::parse(src);
     diags
         .iter()
         .filter(|d| d.code.as_deref() == Some("W0002"))
@@ -399,7 +399,7 @@ const PROTO: &str = "proto p<F: Field>(instance a: F) where a == a { verify(a ==
 #[test]
 fn semantic_unused_function() {
     let src = format!("fn unused<F: Field>(instance a: F) -> F {{ a }}\n{PROTO}");
-    let rendered: String = UModule::parse(&src)
+    let rendered: String = ParsedModule::parse(&src)
         .1
         .iter()
         .filter(|d| d.code.as_deref() == Some("W0002"))
@@ -444,7 +444,7 @@ fn semantic_polynomial_application_is_not_a_call() {
 #[test]
 fn valid_program_no_errors() {
     let src = "proto p<F: Field>(instance a: F) where a == a { verify(a == a) }";
-    let (_, diags) = UModule::parse(src);
+    let (_, diags) = ParsedModule::parse(src);
     let errors: Vec<_> = diags
         .iter()
         .filter(|d| d.severity == Severity::Error)
@@ -463,7 +463,7 @@ fn valid_program_with_let() {
                let y = x;\n\
                y == a\n\
                { verify(a == a) }";
-    let (_, diags) = UModule::parse(src);
+    let (_, diags) = ParsedModule::parse(src);
     let errors: Vec<_> = diags
         .iter()
         .filter(|d| d.severity == Severity::Error)
@@ -479,7 +479,7 @@ fn valid_program_with_let() {
 
 /// Helper: collect warning summaries from parsing `src`.
 fn warnings(src: &str) -> Vec<String> {
-    let (_, diags) = UModule::parse(src);
+    let (_, diags) = ParsedModule::parse(src);
     diags
         .iter()
         .filter(|d| d.severity == Severity::Warning)
@@ -809,7 +809,7 @@ fn a_value_in_a_range_bound_is_reported_at_its_use() {
     );
     // At the use in the bound, not the declaration's name.
     let at = src.find("0..x").expect("the bound") + 3;
-    let (_, diags) = UModule::parse(src);
+    let (_, diags) = ParsedModule::parse(src);
     let d = diags
         .iter()
         .find(|d| d.code.as_deref() == Some("E0014"))

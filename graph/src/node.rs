@@ -1,6 +1,6 @@
 use lang::ast::BinOp;
 use lang::id::Vid;
-use lang::typ::{Distribution, Nothing, Qualifier};
+use lang::typ::{Nothing, Qualifier};
 use share::traversal::ToTraversal2;
 
 use backend::op::{GOp, HOp, HasOpFactory, Op, OpExclusion, Ref, mk};
@@ -30,7 +30,7 @@ pub enum Node<C: ArkConfig, A> {
     /// Specification relation marker. Same shape as `Inp`.
     Rel(Vid),
     /// A single typed argument to an Inp or Rel.
-    Arg(Vid, ATyp, Qualifier, Distribution, ArgKind),
+    Arg(Vid, ATyp, Qualifier, ArgKind),
     /// A transcript transaction
     Transcr(HOp<C>, A),
     /// Operation node
@@ -55,7 +55,7 @@ impl<C: ArkConfig, N> Node<C, N> {
 
     /// Returns `true` for any per-argument node, regardless of its `ArgKind`.
     pub fn is_arg(&self) -> bool {
-        matches!(self, Node::Arg(_, _, _, _, _))
+        matches!(self, Node::Arg(_, _, _, _))
     }
 
     /// Returns `true` for arguments belonging to the implementation side, which
@@ -63,19 +63,19 @@ impl<C: ArkConfig, N> Node<C, N> {
     pub fn is_input_arg(&self) -> bool {
         matches!(
             self,
-            Node::Arg(_, _, _, _, ArgKind::Input) | Node::Arg(_, _, _, _, ArgKind::TranscriptInput)
+            Node::Arg(_, _, _, ArgKind::Input) | Node::Arg(_, _, _, ArgKind::TranscriptInput)
         )
     }
 
     /// Returns `true` for arguments belonging to the specification relation.
     pub fn is_relation_arg(&self) -> bool {
-        matches!(self, Node::Arg(_, _, _, _, ArgKind::Relation))
+        matches!(self, Node::Arg(_, _, _, ArgKind::Relation))
     }
 
     /// Returns the argument flavour, or `None` when this is not an `Arg` node.
     pub fn arg_kind(&self) -> Option<ArgKind> {
         match self {
-            Node::Arg(_, _, _, _, k) => Some(*k),
+            Node::Arg(_, _, _, k) => Some(*k),
             _ => None,
         }
     }
@@ -107,7 +107,7 @@ impl<C: ArkConfig, N> Node<C, N> {
         match self {
             Node::Inp(name) => Some(name),
             Node::Rel(name) => Some(name),
-            Node::Arg(name, _, _, _, _) => Some(name),
+            Node::Arg(name, _, _, _) => Some(name),
             _ => None,
         }
     }
@@ -119,7 +119,7 @@ impl<C: ArkConfig, N> Node<C, N> {
         match self {
             Node::Op(op, _) => op.references().clone(),
             Node::Transcr(op, _) => op.references().clone(),
-            Node::Inp(_) | Node::Rel(_) | Node::Arg(_, _, _, _, _) => Vec::new(),
+            Node::Inp(_) | Node::Rel(_) | Node::Arg(_, _, _, _) => Vec::new(),
         }
     }
 
@@ -194,7 +194,7 @@ impl<C: ArkConfig, N> Node<C, N> {
             Node::Transcr(op, n) => Node::Transcr(op.clone(), (n.clone(), ann)),
             Node::Inp(fid) => Node::Inp(fid.clone()),
             Node::Rel(fid) => Node::Rel(fid.clone()),
-            Node::Arg(v, t, q, d, k) => Node::Arg(v.clone(), t.clone(), *q, *d, *k),
+            Node::Arg(v, t, q, k) => Node::Arg(v.clone(), t.clone(), *q, *k),
         }
     }
 
@@ -206,7 +206,7 @@ impl<C: ArkConfig, N> Node<C, N> {
             Node::Transcr(op, _) => Node::Transcr(op.clone(), Nothing),
             Node::Inp(fid) => Node::Inp(fid.clone()),
             Node::Rel(fid) => Node::Rel(fid.clone()),
-            Node::Arg(v, t, q, d, k) => Node::Arg(v.clone(), t.clone(), *q, *d, *k),
+            Node::Arg(v, t, q, k) => Node::Arg(v.clone(), t.clone(), *q, *k),
         }
     }
 
@@ -222,7 +222,7 @@ impl<C: ArkConfig, N> Node<C, N> {
         match self {
             Node::Op(op, _) => Some(op.typ()),
             Node::Transcr(op, _) => Some(op.typ()),
-            Node::Arg(_, t, _, _, _) => Some(t.clone()),
+            Node::Arg(_, t, _, _) => Some(t.clone()),
             _ => None,
         }
     }
@@ -242,7 +242,7 @@ impl<C: HasOpFactory, N> Node<C, N> {
             Node::Transcr(op, ann) => Node::Transcr(mk::<C>(op.map_node_indices(f)), ann.clone()),
             Node::Inp(fid) => Node::Inp(fid.clone()),
             Node::Rel(fid) => Node::Rel(fid.clone()),
-            Node::Arg(v, t, q, d, k) => Node::Arg(v.clone(), t.clone(), *q, *d, *k),
+            Node::Arg(v, t, q, k) => Node::Arg(v.clone(), t.clone(), *q, *k),
         }
     }
 
@@ -271,8 +271,8 @@ impl<C: ArkConfig> Node<C, Nothing> {
     }
     /// Builds a single typed argument node with its qualifier, distribution and
     /// argument flavour.
-    pub fn arg(name: Vid, typ: ATyp, qual: Qualifier, dist: Distribution, kind: ArgKind) -> Self {
-        Node::Arg(name, typ, qual, dist, kind)
+    pub fn arg(name: Vid, typ: ATyp, qual: Qualifier, kind: ArgKind) -> Self {
+        Node::Arg(name, typ, qual, kind)
     }
 
     /// Attaches `ann` to an unannotated node, the step that turns a `UDag` node
@@ -283,7 +283,7 @@ impl<C: ArkConfig> Node<C, Nothing> {
             Node::Transcr(op, _) => Node::Transcr(op.clone(), ann),
             Node::Inp(fid) => Node::Inp(fid.clone()),
             Node::Rel(fid) => Node::Rel(fid.clone()),
-            Node::Arg(v, t, q, d, k) => Node::Arg(v.clone(), t.clone(), *q, *d, *k),
+            Node::Arg(v, t, q, k) => Node::Arg(v.clone(), t.clone(), *q, *k),
         }
     }
 }
@@ -377,19 +377,13 @@ impl<C: ArkConfig, A: fmt::Display> fmt::Display for Node<C, A> {
         match self {
             Node::Inp(fid) => write!(f, "Impl {}", fid),
             Node::Rel(fid) => write!(f, "Spec {}", fid),
-            Node::Arg(name, typ, qual, dist, kind) => {
+            Node::Arg(name, typ, qual, kind) => {
                 let prefix = match kind {
                     ArgKind::Input => "arg",
                     ArgKind::Relation => "rel-arg",
                     ArgKind::TranscriptInput => "transcript-arg",
                 };
-                if dist.is_uniform() {
-                    write!(f, "{} {} uniform {}: {}", prefix, qual, name, typ)
-                } else if dist.is_uniform_nz() {
-                    write!(f, "{} {} uniform* {}: {}", prefix, qual, name, typ)
-                } else {
-                    write!(f, "{} {} {}: {}", prefix, qual, name, typ)
-                }
+                write!(f, "{} {} {}: {}", prefix, qual, name, typ)
             }
             Node::Op(op, ann) | Node::Transcr(op, ann) => {
                 let ann = ann.to_string();
@@ -409,7 +403,7 @@ impl<C: ArkConfig, N> ToTraversal2<N> for Node<C, N> {
         match self {
             Node::Inp(fid) => Ok(Node::Inp(fid)),
             Node::Rel(fid) => Ok(Node::Rel(fid)),
-            Node::Arg(v, t, q, d, k) => Ok(Node::Arg(v, t, q, d, k)),
+            Node::Arg(v, t, q, k) => Ok(Node::Arg(v, t, q, k)),
             Node::Transcr(op, ann) => Ok(Node::Transcr(op, f(ann)?)),
             Node::Op(op, ann) => Ok(Node::Op(op, f(ann)?)),
         }

@@ -63,8 +63,8 @@ impl<C: HasOpFactory> UDag<C> {
         let input_element_typ = ATyp::from_ctyp(&ie, scope.kctx)
             .ok_or_else(|| ark_error(scope.kctx, scope.exprs.at(id), &ie))?;
 
-        let mut res = Vec::with_capacity(n.node);
-        for i in 0..n.node {
+        let mut res = Vec::with_capacity(n);
+        for i in 0..n {
             // Add oe[i] to local variable contexts; the map binder
             // shadows any same-named let binding in the body.
             let ram_op = GOp::ram(oe.clone(), GOp::index(i));

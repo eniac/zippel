@@ -4,7 +4,7 @@ use share::traversal::ToTraversal1;
 use std::fmt;
 
 use crate::ast::Size;
-use crate::ast::range::{Range, RangeTraversal};
+use crate::ast::range::{CRange, Range};
 use crate::ast::spanned::Spanned;
 
 /// The kinds of type variables, parameterized by size type N
@@ -27,21 +27,31 @@ pub enum Kind<N> {
 /// Symbolically-sized kind (used during parsing)
 pub type UKind = Kind<Size>;
 
-/// Concretely-sized kind (used after size resolution)
-pub type CKind = Kind<usize>;
+/// The kind of a type variable after concretization: group references are names and a
+/// range is a [`CRange`]; computed, so it carries no source positions.
+#[derive(PartialEq, Eq, PartialOrd, Ord, Debug, Clone)]
+pub enum CKind {
+    /// Unconstrained finite field type variable
+    Field,
+    /// Unconstrained group type variable
+    Group,
+    /// Scalar field of the named groups
+    Scalar(Set<Tid>),
+    /// Pairing-friendly groups
+    Pairing(Tid, Tid),
+    /// Range of numbers
+    Range(CRange),
+    /// Externally-provided size parameter (value provided during concretize)
+    SizeVar,
+}
 
-impl<N> Kind<N> {
+impl CKind {
     /// Returns `true` if a type variable of this kind resolves to a scalar-field element.
     ///
     /// Both an unconstrained `Field` and the scalar field `Scalar(groups)` of a set of groups
     /// collapse to `ABase::Scalar` during `ATyp::from_ctyp`.
     pub fn is_scalar(&self) -> bool {
-        matches!(self, Kind::Field | Kind::Scalar(_))
-    }
-    /// Returns `true` if a type variable of this kind resolves to an elliptic-curve group
-    /// element, whether it is an unconstrained `Group` or one half of a `Pairing`.
-    pub fn is_group(&self) -> bool {
-        matches!(self, Kind::Group | Kind::Pairing(_, _))
+        matches!(self, CKind::Field | CKind::Scalar(_))
     }
     /// Returns `true` if this kind is a pairing over exactly the two given type identifiers,
     /// in either order.
@@ -50,7 +60,7 @@ impl<N> Kind<N> {
     /// `ATyp::from_ctyp` searches the `kctx` to route one `Tid` to `G1` and the other to `G2`.
     pub fn is_pairing(&self, a: &Tid, b: &Tid) -> bool {
         match self {
-            Kind::Pairing(x, y) => (&x.node == a && &y.node == b) || (&y.node == a && &x.node == b),
+            CKind::Pairing(x, y) => (x == a && y == b) || (y == a && x == b),
             _ => false,
         }
     }
@@ -61,15 +71,76 @@ impl<N> Kind<N> {
     /// Used to recover a group's pairing partner from the kind context.
     pub fn get_pairing_of(&self, a: &Tid) -> Option<(Tid, Tid)> {
         match self {
-            Kind::Pairing(x, y) => {
-                if &x.node == a || &y.node == a {
-                    Some((x.node.clone(), y.node.clone()))
-                } else {
-                    None
-                }
-            }
+            CKind::Pairing(x, y) if x == a || y == a => Some((x.clone(), y.clone())),
             _ => None,
         }
+    }
+
+    /// Checks the range of a range kind.
+    ///
+    /// # Errors
+    /// The range is malformed.
+    pub fn check_ranges(&self) -> Result<(), crate::ast::RangeError> {
+        match self {
+            CKind::Range(r) => r.check(),
+            _ => Ok(()),
+        }
+    }
+}
+
+impl fmt::Display for CKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CKind::Field => f.write_str("Field"),
+            CKind::Group => f.write_str("Group"),
+            CKind::Scalar(groups) => {
+                f.write_str("Scalar<")?;
+                crate::display::sep(f, groups.iter(), ", ")?;
+                f.write_str(">")
+            }
+            CKind::Pairing(g1, g2) => write!(f, "Pairing<{g1}, {g2}>"),
+            CKind::Range(r) => write!(f, "{r}"),
+            CKind::SizeVar => f.write_str("Size"),
+        }
+    }
+}
+
+impl<N> Kind<N> {
+    /// Returns `true` if a type variable of this written kind is an elliptic-curve group,
+    /// whether an unconstrained `Group` or one half of a `Pairing` (the declaration checks ask
+    /// this of the kinds that group references name).
+    pub fn is_group(&self) -> bool {
+        matches!(self, Kind::Group | Kind::Pairing(_, _))
+    }
+}
+
+impl UKind {
+    /// This kind with every size evaluated at `sizes`.
+    ///
+    /// # Errors
+    /// A size does not evaluate under `sizes`.
+    pub fn concretize(
+        &self,
+        sizes: &share::Ctx<Tid, usize>,
+    ) -> Result<CKind, crate::ast::EvalError> {
+        Ok(match self {
+            Kind::Field => CKind::Field,
+            Kind::Group => CKind::Group,
+            Kind::Scalar(groups) => CKind::Scalar(groups.iter().map(|g| g.node.clone()).collect()),
+            Kind::Pairing(a, b) => CKind::Pairing(a.node.clone(), b.node.clone()),
+            Kind::Range(r) => CKind::Range(r.concretize(sizes)?),
+            Kind::SizeVar => CKind::SizeVar,
+        })
+    }
+}
+
+impl UKind {
+    /// Calls `f` on every size written in this kind.
+    pub fn for_each_size(&self, f: &mut dyn FnMut(&Size)) {
+        let _ = self.clone().traverse1(&mut |size| {
+            f(&size);
+            Ok::<_, std::convert::Infallible>(size)
+        });
     }
 }
 
@@ -84,19 +155,6 @@ impl<N: Clone> ToTraversal1<N> for Kind<N> {
             Kind::Pairing(a, b) => Ok(Kind::Pairing(a, b)),
             Kind::Range(r) => Ok(Kind::Range(r.traverse1(f)?)),
             Kind::SizeVar => Ok(Kind::SizeVar),
-        }
-    }
-}
-
-/// Range traversal for Kind
-impl<N: Clone> RangeTraversal<N> for Kind<N> {
-    fn range_traverse<E>(
-        self,
-        f: &mut dyn FnMut(Range<N>) -> Result<Range<N>, E>,
-    ) -> Result<Self, E> {
-        match self {
-            Kind::Range(r) => Ok(Kind::Range(f(r)?)),
-            _ => Ok(self),
         }
     }
 }
@@ -122,49 +180,47 @@ impl<N: fmt::Display> fmt::Display for Kind<N> {
 mod tests {
     use super::*;
 
-    fn scalar2(a: &str, b: &str) -> Kind<usize> {
-        Kind::Scalar(Set::from([
-            Spanned::dummy(Tid::new(a)),
-            Spanned::dummy(Tid::new(b)),
-        ]))
+    fn scalar2(a: &str, b: &str) -> CKind {
+        CKind::Scalar(Set::from([Tid::new(a), Tid::new(b)]))
     }
-    fn pairing(a: &str, b: &str) -> Kind<usize> {
-        Kind::Pairing(Spanned::dummy(Tid::new(a)), Spanned::dummy(Tid::new(b)))
+    fn pairing(a: &str, b: &str) -> CKind {
+        CKind::Pairing(Tid::new(a), Tid::new(b))
     }
-    fn range(start: usize, step: usize, end: usize) -> Kind<usize> {
-        Kind::Range(Range {
-            start: Spanned::dummy(start),
-            step: Some(Spanned::dummy(step)),
-            end: Some(Spanned::dummy(end)),
-        })
+    fn range(start: usize, step: usize, end: usize) -> CKind {
+        CKind::Range(CRange::from_raw(start, step, end))
+    }
+
+    #[test]
+    fn group_and_pairing_kinds_are_groups() {
+        use crate::testing::dummy;
+        let pairing = UKind::Pairing(dummy(Tid::new("G1")), dummy(Tid::new("G2")));
+        assert!(UKind::Group.is_group());
+        assert!(pairing.is_group());
+        assert!(!UKind::Field.is_group());
+        assert!(!UKind::Scalar(Set::from([dummy(Tid::new("G"))])).is_group());
+        assert!(!UKind::SizeVar.is_group());
     }
 
     #[test]
     fn test_kind_relations() {
-        let f = Kind::<usize>::Field;
-        let g = Kind::<usize>::Group;
+        let f = CKind::Field;
+        let g = CKind::Group;
         let s = scalar2("A", "B");
         let p = pairing("G1", "G2");
-        let sv = Kind::<usize>::SizeVar;
+        let sv = CKind::SizeVar;
         let r = range(1, 1, 5);
 
         assert!(f.is_scalar());
-        assert!(!f.is_group());
 
         assert!(!g.is_scalar());
-        assert!(g.is_group());
 
         assert!(s.is_scalar());
-        assert!(!s.is_group());
 
         assert!(!p.is_scalar());
-        assert!(p.is_group());
 
         assert!(!sv.is_scalar());
-        assert!(!sv.is_group());
 
         assert!(!r.is_scalar());
-        assert!(!r.is_group());
 
         // pairing relations
         let t_g1 = Tid::new("G1");

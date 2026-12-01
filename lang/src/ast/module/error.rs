@@ -25,9 +25,6 @@ pub enum ModuleError {
     /// instantiation, concretization); carries the span of its name.
     #[error("Declaration error: {1}")]
     DeclarationError(std::ops::Range<usize>, #[source] DeclError),
-    /// No declaration with the requested name exists in the module.
-    #[error("Declaration not found: {0}")]
-    DeclarationNotFound(String),
     /// A size was given for a range-kinded type variable, which takes every
     /// value of its range.
     #[error("A size was given for range-kinded `{}: {range}`", var.node)]
@@ -149,9 +146,6 @@ impl From<&ModuleError> for Diagnostic {
             ),
             ModuleError::DeclarationError(span, DeclError::SubstError(e)) => {
                 concretizing(span.clone(), e.to_string())
-            }
-            ModuleError::DeclarationNotFound(name) => {
-                concretizing(0..0, format!("Declaration `{name}` not found"))
             }
         }
     }

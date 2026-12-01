@@ -12,9 +12,9 @@ use crate::{
 use backend::PolyTyp;
 use backend::{ATyp, ArkBls12_381};
 use lang::ast::BinOp;
-use lang::ast::spanned::Spanned;
 use lang::id::Vid;
-use lang::typ::{Distribution, Qualifier};
+use lang::testing::dummy;
+use lang::typ::Qualifier;
 use petgraph::Direction;
 use petgraph::graph::NodeIndex;
 use petgraph::visit::EdgeRef;
@@ -37,17 +37,14 @@ fn try_parse_and_build(src: &str) -> Result<UDags<B>, GraphError> {
 /// `expected_inp` mirrors what `add_decl` produces for the protocol/function
 /// implementation (so `ArgKind::Input`); `expected_rel` mirrors the relation
 /// half of a `proto` (so `ArgKind::Relation`).
-type ArgSpec = (Vid, ATyp, Qualifier, Distribution);
+type ArgSpec = (Vid, ATyp, Qualifier);
 
 fn expected_inp(g: &mut UDag<B>, name: &str, args: &[ArgSpec]) -> (NodeIndex, Vec<NodeIndex>) {
     let inp = g.add_node(Node::inp(Vid::new(name)), 0..0);
     let mut idxs = Vec::with_capacity(args.len());
-    for (n, t, q, d) in args {
-        let a = g.add_node(
-            Node::arg(n.clone(), t.clone(), *q, *d, ArgKind::Input),
-            0..0,
-        );
-        g.bind(a, &Spanned::dummy(n.clone()));
+    for (n, t, q) in args {
+        let a = g.add_node(Node::arg(n.clone(), t.clone(), *q, ArgKind::Input), 0..0);
+        g.bind(a, &dummy(n.clone()));
         g.add_edge(inp, a, Dep::data());
         idxs.push(a);
     }
@@ -57,12 +54,9 @@ fn expected_inp(g: &mut UDag<B>, name: &str, args: &[ArgSpec]) -> (NodeIndex, Ve
 fn expected_rel(g: &mut UDag<B>, name: &str, args: &[ArgSpec]) -> (NodeIndex, Vec<NodeIndex>) {
     let rel = g.add_node(Node::rel(Vid::new(name)), 0..0);
     let mut idxs = Vec::with_capacity(args.len());
-    for (n, t, q, d) in args {
-        let a = g.add_node(
-            Node::arg(n.clone(), t.clone(), *q, *d, ArgKind::Relation),
-            0..0,
-        );
-        g.bind(a, &Spanned::dummy(n.clone()));
+    for (n, t, q) in args {
+        let a = g.add_node(Node::arg(n.clone(), t.clone(), *q, ArgKind::Relation), 0..0);
+        g.bind(a, &dummy(n.clone()));
         g.add_edge(rel, a, Dep::data());
         idxs.push(a);
     }
@@ -71,28 +65,13 @@ fn expected_rel(g: &mut UDag<B>, name: &str, args: &[ArgSpec]) -> (NodeIndex, Ve
 
 /// Per-test arg-spec helpers used by the transformed test bodies.
 fn instance_s(name: &str) -> ArgSpec {
-    (
-        Vid::new(name),
-        ATyp::scalar(),
-        Qualifier::Instance,
-        Distribution::Nonuniform,
-    )
+    (Vid::new(name), ATyp::scalar(), Qualifier::Instance)
 }
 fn witness_s(name: &str) -> ArgSpec {
-    (
-        Vid::new(name),
-        ATyp::scalar(),
-        Qualifier::Witness,
-        Distribution::Nonuniform,
-    )
+    (Vid::new(name), ATyp::scalar(), Qualifier::Witness)
 }
 fn instance_t(name: &str, typ: ATyp) -> ArgSpec {
-    (
-        Vid::new(name),
-        typ,
-        Qualifier::Instance,
-        Distribution::Nonuniform,
-    )
+    (Vid::new(name), typ, Qualifier::Instance)
 }
 
 // ============================================================================
@@ -315,7 +294,7 @@ fn pin_let_named() {
     // `c` resolves to Ref(bin); since the body is a Ref, add_top_exp does
     // not add a Ret node.
     // let-binding registers the name in vctx and marks it as non-transcript.
-    expected.bind(bin, &Spanned::dummy(c.clone()));
+    expected.bind(bin, &dummy(c.clone()));
     expected.transcript_vars.insert(&bin, &false);
 
     assert!(gs[0] == expected);
@@ -348,7 +327,7 @@ fn pin_let_anon() {
     expected.add_edges(DepType::Data, add, var_a.clone());
     expected.add_edges(DepType::Data, add, var_b.clone());
     // let-binding registers the name in vctx and marks it as non-transcript.
-    expected.bind(add, &Spanned::dummy(Vid::new("_").clone()));
+    expected.bind(add, &dummy(Vid::new("_").clone()));
     expected.transcript_vars.insert(&add, &false);
 
     // a * b → Bin(Mul) node (this is the return value; add_exp returns Ref(mul) so add_top_exp skips Ret)
@@ -429,7 +408,7 @@ fn pin_log_node_ref() {
     let transcr = expected.add_node(Node::transcr(&transcr_op), 0..0);
     expected.add_edges(DepType::Data, transcr, bin_add_ref.clone());
     expected.add_edge(inp, transcr, Dep::transcript());
-    expected.bind(transcr, &Spanned::dummy(a_vid.clone()));
+    expected.bind(transcr, &dummy(a_vid.clone()));
     expected.transcript_vars.insert(&transcr, &true);
     // a == s → Equ(var_a, var_s) node, then Verify(equ_ref) node
     let var_a = GOp::<B>::var(&a_vid, transcr, ATyp::scalar());
@@ -488,7 +467,7 @@ fn pin_log_new_transcr() {
     expected[transcr].set_transcript();
     // transcript edge from inp to transcr
     expected.add_edge(inp, transcr, Dep::transcript());
-    expected.bind(transcr, &Spanned::dummy(a_vid.clone()));
+    expected.bind(transcr, &dummy(a_vid.clone()));
     expected.transcript_vars.insert(&transcr, &true);
     let var_s = GOp::<B>::var(&s_vid, arg_s, ATyp::scalar());
     let equ = expected.add_node(Node::bin(BinOp::Equ, &var_s, &var_s, &ATyp::bool()), 0..0);
@@ -1399,14 +1378,14 @@ fn pin_log_var_ref() {
     expected.add_edges(DepType::Data, bin_add, var_s.clone());
     expected.add_edges(DepType::Data, bin_add, var_s.clone());
     // let-binding registers the name in vctx and marks it as non-transcript.
-    expected.bind(bin_add, &Spanned::dummy(Vid::new("x").clone()));
+    expected.bind(bin_add, &dummy(Vid::new("x").clone()));
     expected.transcript_vars.insert(&bin_add, &false);
     let transcr_op = GOp::<B>::Ref(Ref(bin_add), ATyp::scalar());
     let transcr = expected.add_node(Node::transcr(&transcr_op), 0..0);
     expected[transcr].set_transcript();
     expected.add_edges(DepType::Data, transcr, transcr_op.clone());
     expected.add_edge(inp, transcr, Dep::transcript());
-    expected.bind(transcr, &Spanned::dummy(a_vid.clone()));
+    expected.bind(transcr, &dummy(a_vid.clone()));
     expected.transcript_vars.insert(&transcr, &true);
     // because Log's first arm uses `ol.clone()` which is op_from_var(x) = GOp::Ref(Ref(bin_add), scalar)
     let var_a = GOp::<B>::var(&a_vid, transcr, ATyp::scalar());
@@ -1473,7 +1452,7 @@ fn pin_proj_var_record() {
     expected.add_edges(DepType::Data, rec_node, ref_a);
     expected.add_edges(DepType::Data, rec_node, ref_b);
     // let-binding registers the name in vctx and marks it as non-transcript.
-    expected.bind(rec_node, &Spanned::dummy(Vid::new("r").clone()));
+    expected.bind(rec_node, &dummy(Vid::new("r").clone()));
     expected.transcript_vars.insert(&rec_node, &false);
 
     // r.x — Proj derefs Ref(Record) to extract field x, returns Ref(arg_a) directly.
@@ -1613,7 +1592,7 @@ fn pin_project_verifier_basic() {
         .input_args()
         .into_iter()
         .filter_map(|n| match &verifier[n] {
-            Node::Arg(_, _, qual, _, _) => Some(qual.is_instance()),
+            Node::Arg(_, _, qual, _) => Some(qual.is_instance()),
             _ => None,
         })
         .collect();
@@ -1829,7 +1808,7 @@ fn pin_nodes_carry_their_source_spans() {
     let mut read: Vec<&str> = Vec::new();
     for n in verifier.node_indices() {
         match &verifier[n] {
-            Node::Arg(_, _, _, _, ArgKind::TranscriptInput) => read.push(vtext(n)),
+            Node::Arg(_, _, _, ArgKind::TranscriptInput) => read.push(vtext(n)),
             Node::Op(op, _) if matches!(&**op, GOp::Verify(_)) => {
                 assert_eq!(vtext(n), "verify(g * z == u + h * c)")
             }
@@ -2139,7 +2118,7 @@ fn pin_project_verifier_multiple_checks() {
         .input_args()
         .into_iter()
         .filter_map(|n| match &verifier[n] {
-            Node::Arg(_, _, qual, _, _) => Some(qual.is_instance()),
+            Node::Arg(_, _, qual, _) => Some(qual.is_instance()),
             _ => None,
         })
         .collect();
@@ -2247,7 +2226,7 @@ fn pin_project_verifier_scattered_checks() {
         .input_args()
         .into_iter()
         .filter_map(|n| match &verifier[n] {
-            Node::Arg(_, _, qual, _, _) => Some(qual.is_instance()),
+            Node::Arg(_, _, qual, _) => Some(qual.is_instance()),
             _ => None,
         })
         .collect();
@@ -2575,7 +2554,7 @@ fn pin_nested_let_chain() {
     let add_a = expected.add_node(Node::bin(BinOp::Add, &var_x, &var_y, &s), 0..0);
     expected.add_edges(DepType::Data, add_a, var_x.clone());
     expected.add_edges(DepType::Data, add_a, var_y.clone());
-    expected.bind(add_a, &Spanned::dummy(Vid::new("a").clone()));
+    expected.bind(add_a, &dummy(Vid::new("a").clone()));
     expected.transcript_vars.insert(&add_a, &false);
 
     // b = a + x
@@ -2583,7 +2562,7 @@ fn pin_nested_let_chain() {
     let add_b = expected.add_node(Node::bin(BinOp::Add, &ref_a, &var_x, &s), 0..0);
     expected.add_edges(DepType::Data, add_b, ref_a);
     expected.add_edges(DepType::Data, add_b, var_x);
-    expected.bind(add_b, &Spanned::dummy(Vid::new("b").clone()));
+    expected.bind(add_b, &dummy(Vid::new("b").clone()));
     expected.transcript_vars.insert(&add_b, &false);
 
     // c = b + y
@@ -2591,7 +2570,7 @@ fn pin_nested_let_chain() {
     let add_c = expected.add_node(Node::bin(BinOp::Add, &ref_b, &var_y, &s), 0..0);
     expected.add_edges(DepType::Data, add_c, ref_b);
     expected.add_edges(DepType::Data, add_c, var_y);
-    expected.bind(add_c, &Spanned::dummy(Vid::new("c").clone()));
+    expected.bind(add_c, &dummy(Vid::new("c").clone()));
     expected.transcript_vars.insert(&add_c, &false);
 
     // `c` resolves to Ref(add_c); since the body is a Ref, add_top_exp
@@ -2725,7 +2704,7 @@ fn pin_diamond_dag() {
     let add = expected.add_node(Node::bin(BinOp::Add, &var_a, &var_b, &s), 0..0);
     expected.add_edges(DepType::Data, add, var_a);
     expected.add_edges(DepType::Data, add, var_b);
-    expected.bind(add, &Spanned::dummy(Vid::new("c").clone()));
+    expected.bind(add, &dummy(Vid::new("c").clone()));
     expected.transcript_vars.insert(&add, &false);
 
     // c * c  — both operands ref the same node
@@ -2893,7 +2872,7 @@ fn transcript_inputs(verifier: &UDag<B>) -> Vec<String> {
         .input_args()
         .into_iter()
         .filter_map(|n| match &verifier[n] {
-            Node::Arg(name, _, _, _, ArgKind::TranscriptInput) => Some(name.0.clone()),
+            Node::Arg(name, _, _, ArgKind::TranscriptInput) => Some(name.0.clone()),
             _ => None,
         })
         .collect()

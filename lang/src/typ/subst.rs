@@ -3,7 +3,6 @@ use crate::ast::size::EvalError;
 use crate::ast::{Range, Size};
 use crate::id::Tid;
 use crate::typ::{Kind, UTypeVars};
-use share::traversal::ToTraversal1;
 use share::{Ctx, Set};
 use thiserror::Error;
 
@@ -135,8 +134,7 @@ impl SizeSubstsIter {
             ctx.insert(name, value);
         }
         let range = range
-            .clone()
-            .traverse1(&mut |size| size.eval(&ctx))
+            .concretize(&ctx)
             .map_err(|error| SubstError::Eval(id.clone(), error))?;
         let end = range
             .checked_end()
@@ -208,62 +206,64 @@ impl<T: Clone> From<Vec<(Tid, T)>> for Substs<T> {
 }
 
 #[cfg(test)]
-use crate::parser::parse_decls;
+mod tests {
+    use super::*;
+    use crate::parser::parse_decls;
 
-#[cfg(test)]
-fn parse_decl(src: &str) -> crate::ast::decl::UDecl {
-    let (mut decls, errors) = parse_decls(src);
-    assert!(errors.is_empty(), "parse errors: {:?}", errors);
-    decls.pop().map(|s| s.node).unwrap()
-}
+    fn parse_decl(src: &str) -> crate::ast::decl::UDecl {
+        let (mut decls, errors) = parse_decls(src);
+        assert!(errors.is_empty(), "parse errors: {:?}", errors);
+        decls.pop().map(|s| s.node).unwrap()
+    }
 
-#[test]
-fn size_substs_from_typevars() {
-    let decl = parse_decl("fn test<N: 0..4, M: 1..3>(instance a: N) -> N { 1 }");
-    assert_eq!(
-        SizeSubsts::from_typevars(&decl.sig.typevars, &Ctx::new()).unwrap(),
-        Set::from(vec![
-            SizeSubsts::from(vec![(Tid::from("N"), 0), (Tid::from("M"), 1)]),
-            SizeSubsts::from(vec![(Tid::from("N"), 1), (Tid::from("M"), 1)]),
-            SizeSubsts::from(vec![(Tid::from("N"), 2), (Tid::from("M"), 1)]),
-            SizeSubsts::from(vec![(Tid::from("N"), 3), (Tid::from("M"), 1)]),
-            SizeSubsts::from(vec![(Tid::from("N"), 0), (Tid::from("M"), 2)]),
-            SizeSubsts::from(vec![(Tid::from("N"), 1), (Tid::from("M"), 2)]),
-            SizeSubsts::from(vec![(Tid::from("N"), 2), (Tid::from("M"), 2)]),
-            SizeSubsts::from(vec![(Tid::from("N"), 3), (Tid::from("M"), 2)])
-        ])
-    );
-}
+    #[test]
+    fn size_substs_from_typevars() {
+        let decl = parse_decl("fn test<N: 0..4, M: 1..3>(instance a: N) -> N { 1 }");
+        assert_eq!(
+            SizeSubsts::from_typevars(&decl.sig.typevars, &Ctx::new()).unwrap(),
+            Set::from(vec![
+                SizeSubsts::from(vec![(Tid::from("N"), 0), (Tid::from("M"), 1)]),
+                SizeSubsts::from(vec![(Tid::from("N"), 1), (Tid::from("M"), 1)]),
+                SizeSubsts::from(vec![(Tid::from("N"), 2), (Tid::from("M"), 1)]),
+                SizeSubsts::from(vec![(Tid::from("N"), 3), (Tid::from("M"), 1)]),
+                SizeSubsts::from(vec![(Tid::from("N"), 0), (Tid::from("M"), 2)]),
+                SizeSubsts::from(vec![(Tid::from("N"), 1), (Tid::from("M"), 2)]),
+                SizeSubsts::from(vec![(Tid::from("N"), 2), (Tid::from("M"), 2)]),
+                SizeSubsts::from(vec![(Tid::from("N"), 3), (Tid::from("M"), 2)])
+            ])
+        );
+    }
 
-#[test]
-fn size_substs_never_pin_a_range_from_sizes() {
-    // A size named like a range variable does not pin it: `N` still takes every
-    // value of `0..4`.
-    let decl = parse_decl("fn test<N: 0..4, M: 1..3>(instance a: N) -> N { 1 }");
-    let mut sizes = Ctx::new();
-    sizes.insert(&Tid::from("N"), &2);
-    assert_eq!(
-        SizeSubsts::from_typevars(&decl.sig.typevars, &sizes).unwrap(),
-        SizeSubsts::from_typevars(&decl.sig.typevars, &Ctx::new()).unwrap(),
-    );
-}
+    #[test]
+    fn size_substs_never_pin_a_range_from_sizes() {
+        // A size named like a range variable does not pin it: `N` still takes every
+        // value of `0..4`.
+        let decl = parse_decl("fn test<N: 0..4, M: 1..3>(instance a: N) -> N { 1 }");
+        let mut sizes = Ctx::new();
+        sizes.insert(&Tid::from("N"), &2);
+        assert_eq!(
+            SizeSubsts::from_typevars(&decl.sig.typevars, &sizes).unwrap(),
+            SizeSubsts::from_typevars(&decl.sig.typevars, &Ctx::new()).unwrap(),
+        );
+    }
 
-#[test]
-fn size_substs_dependent_range_from_singleton_typevar() {
-    let decl = parse_decl(
-        "fn test<F: Field, NUM_VARS_CONST: 10, V: 2..NUM_VARS_CONST>(instance a: [F; V]) -> F { a[0] }",
-    );
+    #[test]
+    fn size_substs_dependent_range_from_singleton_typevar() {
+        let decl = parse_decl(
+            "fn test<F: Field, NUM_VARS_CONST: 10, V: 2..NUM_VARS_CONST>(instance a: [F; V]) -> F { a[0] }",
+        );
 
-    let substs = SizeSubsts::from_typevars(&decl.sig.typevars, &Ctx::new()).unwrap();
-    let v_values: Set<usize> = substs
-        .iter()
-        .map(|subst| *subst.get(&Tid::from("V")).unwrap())
-        .collect();
-
-    assert_eq!(v_values, Set::from(vec![2, 3, 4, 5, 6, 7, 8, 9]));
-    assert!(
-        substs
+        let substs = SizeSubsts::from_typevars(&decl.sig.typevars, &Ctx::new()).unwrap();
+        let v_values: Set<usize> = substs
             .iter()
-            .all(|subst| subst.get(&Tid::from("NUM_VARS_CONST")) == Some(&10))
-    );
+            .map(|subst| *subst.get(&Tid::from("V")).unwrap())
+            .collect();
+
+        assert_eq!(v_values, Set::from(vec![2, 3, 4, 5, 6, 7, 8, 9]));
+        assert!(
+            substs
+                .iter()
+                .all(|subst| subst.get(&Tid::from("NUM_VARS_CONST")) == Some(&10))
+        );
+    }
 }

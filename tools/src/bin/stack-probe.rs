@@ -22,7 +22,7 @@ use std::time::Instant;
 
 use backend::ArkBls12_381;
 use graph::{Relations, UDags};
-use lang::ast::UModule;
+use lang::ast::ParsedModule;
 use share::Ctx;
 
 /// Generated inputs: each nests or repeats `r` `n` times inside a Schnorr-shaped protocol.
@@ -111,7 +111,7 @@ fn child(shape: &str, n: &str, kib: &str) -> ExitCode {
                 times.push(format!("{stage} {:.1?}", clock.elapsed()));
                 clock = Instant::now();
             };
-            let (module, _) = UModule::parse(&src);
+            let (module, _) = ParsedModule::parse(&src);
             lap("parse");
             let module = module?.concretize(&Ctx::new()).ok()?;
             lap("concretize");

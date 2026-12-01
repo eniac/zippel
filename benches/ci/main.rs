@@ -10,7 +10,7 @@ use std::{collections::BTreeMap, time::Instant};
 use analyses::GbBackendKind;
 use backend::{ArkConfig, HasOpFactory};
 use clap::Parser;
-use zippel::{Analysis, CompileOptions, ParsedModule};
+use zippel::{Analysis, CompileOptions, ParsedSource};
 
 #[allow(dead_code)]
 #[path = "../../examples/common/mod.rs"]
@@ -98,7 +98,7 @@ fn benchmark<C: ArkConfig + HasOpFactory>(
     args: &Case,
 ) -> Result<serde_json::Value, String> {
     let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(spec.source);
-    let module = ParsedModule::load(source).map_err(|e| e.to_string())?;
+    let source = ParsedSource::load(source).map_err(|e| e.to_string())?;
     let given = if args.sizes.is_empty() {
         spec.defaults(matches!(mode, Mode::Analyze))
             .iter()
@@ -107,20 +107,20 @@ fn benchmark<C: ArkConfig + HasOpFactory>(
     } else {
         args.sizes.clone()
     };
-    let sizes = common::resolve(&module, &given)?;
+    let sizes = common::resolve(&source, &given)?;
     if let Some(validate) = spec.validate {
         validate(&sizes, matches!(mode, Mode::Analyze))?;
     }
     // An unmeasured first compile pays one-time process costs (lazy statics,
     // allocator growth), which would otherwise make sample 1 an outlier.
-    module
+    source
         .compile::<C>(&sizes, CompileOptions::default())
         .map_err(|e| e.to_string())?;
     let mut times = Times::new();
     let mut compiled = None;
     for _ in 0..args.samples {
         compiled = Some(measure(&mut times, "compile", || {
-            module
+            source
                 .compile::<C>(&sizes, CompileOptions::default())
                 .map_err(|e| e.to_string())
         })?);

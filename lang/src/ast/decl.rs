@@ -1,26 +1,22 @@
-use num::BigUint;
+use crate::ast::phase::{Concrete, Parsed, Phase};
 use thiserror::Error;
 
-use crate::ast::Size;
-use crate::ast::exp::{ExpLiteral, ExpTraversal};
+use crate::ast::exp::ExpTraversal;
+use crate::ast::item::TypeAliases;
 use crate::ast::size::EvalError;
 use crate::ast::spanned::Spanned;
-use crate::ast::{CSig, Expr, GArgs, Sig};
+use crate::ast::{Args, CSig, Expr, Sig};
 use crate::id::{Tid, TidSubst, Vid};
 use crate::typ::infer::{Cx, TypeError, TypeTable, VarTypes};
 use crate::typ::subst::SubstError;
-use crate::typ::{
-    CKind, CTyp, GTyp, Range, RangeError, RangeTraversal, SizeSubsts, TypeInline, TypeVars,
-};
-use share::traversal::ToTraversal1;
+use crate::typ::{CKind, CTyp, RangeError, SizeSubsts, TypeVars};
 use share::{Ctx, Set};
 
-/// Body of Zippel declarations (protocols, functions, and type aliases).
+/// Body of a Zippel declaration (a protocol or a function), in phase `P`.
 /// Specs are given either by an explicit relation on inputs (precondition)
 /// or by the return type of the function.
-/// Parametrized by the literal carrier `N` of its expressions.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Body<N: ExpLiteral> {
+pub enum Body<P: Phase> {
     /// A protocol body declaration
     ///
     /// # fields
@@ -32,10 +28,10 @@ pub enum Body<N: ExpLiteral> {
     Proto {
         /// Executable part of the protocol, lowered into the DAG; `None`
         /// for an empty body `{}`.
-        body: Option<Expr<N>>,
+        body: Option<Expr<P>>,
         /// The `Bool` relation this protocol must satisfy; the graph
         /// builder turns it into the protocol's assertion.
-        relation: Expr<N>,
+        relation: Expr<P>,
     },
 
     /// A function body declaration
@@ -46,21 +42,17 @@ pub enum Body<N: ExpLiteral> {
     Func {
         /// The body of the function. `None` for an empty body `{}`,
         /// which is semantically equivalent to `Unit`.
-        body: Option<Expr<N>>,
+        body: Option<Expr<P>>,
     },
-
-    /// A type alias declaration (e.g., `type Point = { x: F, y: F };`)
-    /// The aliased type is stored in the Sig's return type.
-    TypeAlias,
 }
 
 /// A zippel declaration is either a protocol or a function.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Decl<N: ExpLiteral> {
+pub struct Decl<P: Phase> {
     /// Name, size-type variables, arguments, and (for functions) return type.
-    pub sig: Sig<N::Size>,
+    pub sig: Sig<P>,
     /// What the declaration computes: protocol, function, or type alias.
-    pub body: Body<N>,
+    pub body: Body<P>,
 }
 
 /// Failures raised while concretizing a symbolically sized declaration.
@@ -78,7 +70,7 @@ pub enum DeclError {
     SubstError(#[from] SubstError),
 }
 
-impl<N: ExpLiteral> Body<N> {
+impl<P: Phase> Body<P> {
     /// Whether this body is a protocol body (has a relation).
     pub fn is_proto(&self) -> bool {
         matches!(self, Body::Proto { .. })
@@ -89,26 +81,16 @@ impl<N: ExpLiteral> Body<N> {
         matches!(self, Body::Func { .. })
     }
 
-    /// Whether this body is a type alias, which carries no expression at all.
-    pub fn is_type_alias(&self) -> bool {
-        matches!(self, Body::TypeAlias)
-    }
-
     /// Consumes the body and returns its expression, `None` for an empty body.
-    ///
-    /// # Panics
-    /// Panics on `Body::TypeAlias`, which has no expression; callers must
-    /// guard with [`Body::is_type_alias`].
-    pub fn body(self) -> Option<Expr<N>> {
+    pub fn body(self) -> Option<Expr<P>> {
         match self {
             Body::Proto { body, .. } => body,
             Body::Func { body } => body,
-            Body::TypeAlias => panic!("TypeAlias has no body"),
         }
     }
     /// Consumes the body and returns the protocol relation, or `None` for
     /// function bodies and type aliases.
-    pub fn relation(self) -> Option<Expr<N>> {
+    pub fn relation(self) -> Option<Expr<P>> {
         match self {
             Body::Proto { relation, .. } => Some(relation),
             _ => None,
@@ -117,15 +99,15 @@ impl<N: ExpLiteral> Body<N> {
 }
 
 /// Useful constructors
-impl<N: ExpLiteral> Decl<N> {
+impl<P: Phase> Decl<P> {
     /// Builds a protocol declaration: a signature with no return type plus a
     /// [`Body::Proto`] holding the `where`-clause relation and optional body.
     pub fn proto(
         name: Spanned<Vid>,
-        typevars: Spanned<TypeVars<N::Size>>,
-        args: Spanned<GArgs<N::Size>>,
-        relation: Expr<N>,
-        body: Option<Expr<N>>,
+        typevars: Spanned<TypeVars<P>>,
+        args: Spanned<Args<P>>,
+        relation: Expr<P>,
+        body: Option<Expr<P>>,
     ) -> Self {
         let sig = Sig {
             name,
@@ -140,10 +122,10 @@ impl<N: ExpLiteral> Decl<N> {
     /// Builds a function declaration from its signature parts and optional body.
     pub fn func(
         name: Spanned<Vid>,
-        typevars: Spanned<TypeVars<N::Size>>,
-        args: Spanned<GArgs<N::Size>>,
-        ret: Option<Spanned<GTyp<N::Size>>>,
-        body: Option<Expr<N>>,
+        typevars: Spanned<TypeVars<P>>,
+        args: Spanned<Args<P>>,
+        ret: Option<Spanned<P::Typ>>,
+        body: Option<Expr<P>>,
     ) -> Self {
         let sig = Sig {
             name,
@@ -154,45 +136,29 @@ impl<N: ExpLiteral> Decl<N> {
         let body = Body::Func { body };
         Decl { sig, body }
     }
-
-    /// Builds a type-alias declaration; the aliased type is stored as the
-    /// signature's return type, with no type variables and no arguments.
-    pub fn type_alias(name: Spanned<Vid>, typ: Spanned<GTyp<N::Size>>) -> Self {
-        use crate::ast::arg::Args;
-        let sig = Sig {
-            name,
-            typevars: Spanned::dummy(TypeVars(vec![])),
-            args: Spanned::dummy(Args(vec![])),
-            ret: Some(typ),
-        };
-        Decl {
-            sig,
-            body: Body::TypeAlias,
-        }
-    }
 }
 
 /// A collection of declarations
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Decls<N: ExpLiteral>(pub Vec<Decl<N>>);
+pub struct Decls<P: Phase>(pub Vec<Decl<P>>);
 
 /// Untyped body with symbolic sizes
-pub type UBody = Body<Size>;
+pub type UBody = Body<Parsed>;
 
 /// Concrete body: full-magnitude literals, machine-sized ranges
-pub type CBody = Body<BigUint>;
+pub type CBody = Body<Concrete>;
 
 /// Untyped decl with symbolic sizes
-pub type UDecl = Decl<Size>;
+pub type UDecl = Decl<Parsed>;
 
 /// Concrete declaration: `usize` signature, full-magnitude body literals
-pub type CDecl = Decl<BigUint>;
+pub type CDecl = Decl<Concrete>;
 
 /// Untyped declarations with symbolic sizes
-pub type UDecls = Decls<Size>;
+pub type UDecls = Decls<Parsed>;
 
 /// Concrete declarations
-pub type CDecls = Decls<BigUint>;
+pub type CDecls = Decls<Concrete>;
 
 impl UDecl {
     /// Returns every range-variable substitution, evaluating dependent bounds in
@@ -214,11 +180,16 @@ impl UDecl {
     /// Returns `DeclError::EvalError` if a size expression in the signature or
     /// body cannot be evaluated under `substs`, and `DeclError::InvalidRange`
     /// if a resulting `Range` fails its well-formedness check.
-    pub fn concretize(&self, substs: &SizeSubsts) -> Result<CDecl, DeclError> {
-        let mut csig = self.sig.clone().traverse1(&mut |x| x.eval(&substs.0))?;
+    pub fn concretize(
+        &self,
+        substs: &SizeSubsts,
+        aliases: &TypeAliases,
+    ) -> Result<CDecl, DeclError> {
+        let mut csig = self.sig.concretize(&substs.0, aliases)?;
         let cbody = self.body.clone().traverse_exp(
             &mut |literal| literal.eval_literal(&substs.0),
-            &mut |size| size.eval(&substs.0),
+            &mut |size| size.node.eval(&substs.0),
+            &mut |range| range.concretize(&substs.0),
         )?;
 
         // Remove typevars substituted
@@ -230,36 +201,31 @@ impl UDecl {
             .collect();
 
         // Check the ranges
+        csig.check_ranges()
+            .map_err(|e| DeclError::InvalidRange(csig.clone(), e))?;
         Ok(CDecl {
-            sig: csig
-                .clone()
-                .range_traverse(&mut |r| {
-                    r.check()?;
-                    Ok(r)
-                })
-                .map_err(|e| DeclError::InvalidRange(csig.clone(), e))?,
-            body: cbody
-                .clone()
-                .range_traverse(&mut |r| {
-                    r.check()?;
-                    Ok(r)
-                })
-                .map_err(|e| DeclError::InvalidRange(csig.clone(), e))?,
+            sig: csig.clone(),
+            body: {
+                cbody
+                    .check_ranges()
+                    .map_err(|e| DeclError::InvalidRange(csig.clone(), e))?;
+                cbody
+            },
         })
     }
 }
 
-impl<N: ExpLiteral> IntoIterator for Decls<N> {
-    type Item = Decl<N>;
-    type IntoIter = std::vec::IntoIter<Decl<N>>;
+impl<P: Phase> IntoIterator for Decls<P> {
+    type Item = Decl<P>;
+    type IntoIter = std::vec::IntoIter<Decl<P>>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
     }
 }
 
-impl<N: ExpLiteral> FromIterator<Decl<N>> for Decls<N> {
-    fn from_iter<I: IntoIterator<Item = Decl<N>>>(iter: I) -> Self {
+impl<P: Phase> FromIterator<Decl<P>> for Decls<P> {
+    fn from_iter<I: IntoIterator<Item = Decl<P>>>(iter: I) -> Self {
         Decls(iter.into_iter().collect())
     }
 }
@@ -336,11 +302,8 @@ impl CBody {
                 Ok(types)
             }
             Body::Func { body } => {
-                // The declared return type, at its annotation (`Unit`, unlocated, if omitted).
-                let ret = sig
-                    .ret
-                    .clone()
-                    .unwrap_or_else(|| Spanned::dummy(CTyp::Unit));
+                // The return type: its annotation, or `Unit` when it has none.
+                let ret = sig.ret.as_ref().map_or(CTyp::Unit, |r| r.node.clone());
                 match body {
                     Some(body) => {
                         let br = body.root().infer(
@@ -348,7 +311,7 @@ impl CBody {
                             &mut vctx,
                             &mut types.body,
                         )?;
-                        if br.fits(&ret.node, &kctx) {
+                        if br.fits(&ret, &kctx) {
                             Ok(types)
                         } else {
                             Err(TypeError::decl(
@@ -358,35 +321,34 @@ impl CBody {
                                     TypeError::FuncRet(
                                         kctx.clone(),
                                         sig.name.node.clone(),
-                                        ret.clone(),
+                                        sig.ret.clone(),
                                         br.clone(),
                                     ),
                                 ),
                             ))
                         }
                     }
-                    None => {
-                        // Empty body `{}` is semantically Unit, checked like any other body.
-                        if CTyp::Unit.fits(&ret.node, &kctx) {
-                            Ok(types)
-                        } else {
+                    None => match &sig.ret {
+                        // Empty body `{}` is semantically Unit, checked like any other body; with
+                        // no annotation it returns `Unit`, which always fits.
+                        Some(annotation) if !CTyp::Unit.fits(&annotation.node, &kctx) => {
                             Err(TypeError::decl(
                                 &sig.name,
                                 TypeError::located(
-                                    &sig.ret.as_ref().map_or(0..0, |r| r.span.clone()),
+                                    &annotation.span,
                                     TypeError::FuncRet(
                                         kctx.clone(),
                                         sig.name.node.clone(),
-                                        ret.clone(),
+                                        sig.ret.clone(),
                                         CTyp::Unit,
                                     ),
                                 ),
                             ))
                         }
-                    }
+                        _ => Ok(types),
+                    },
                 }
             }
-            Body::TypeAlias => Ok(types),
         }
     }
 }
@@ -400,22 +362,26 @@ pub struct BodyTypes {
     pub body: TypeTable,
 }
 
-impl<N: ExpLiteral> ExpTraversal<N> for Body<N> {
-    type Output<M: ExpLiteral> = Body<M>;
-    fn traverse_exp<M: ExpLiteral, E>(
+impl<P: Phase> ExpTraversal<P> for Body<P> {
+    type Output<Q: Phase> = Body<Q>;
+    fn traverse_exp<Q: Phase, E>(
         self,
-        literal: &mut dyn FnMut(N) -> Result<M, E>,
-        size: &mut dyn FnMut(N::Size) -> Result<M::Size, E>,
-    ) -> Result<Body<M>, E> {
+        literal: &mut dyn FnMut(P::Literal) -> Result<Q::Literal, E>,
+        size: &mut dyn FnMut(P::Size) -> Result<Q::Size, E>,
+        range: &mut dyn FnMut(P::Range) -> Result<Q::Range, E>,
+    ) -> Result<Body<Q>, E> {
         match self {
             Body::Proto { relation, body } => Ok(Body::Proto {
-                relation: relation.traverse_exp(literal, size)?,
-                body: body.map(|b| b.traverse_exp(literal, size)).transpose()?,
+                relation: relation.traverse_exp(literal, size, range)?,
+                body: body
+                    .map(|b| b.traverse_exp(literal, size, range))
+                    .transpose()?,
             }),
             Body::Func { body } => Ok(Body::Func {
-                body: body.map(|b| b.traverse_exp(literal, size)).transpose()?,
+                body: body
+                    .map(|b| b.traverse_exp(literal, size, range))
+                    .transpose()?,
             }),
-            Body::TypeAlias => Ok(Body::TypeAlias),
         }
     }
 }
@@ -434,43 +400,25 @@ impl TidSubst for CBody {
                     body.map_tids(f);
                 }
             }
-            Body::TypeAlias => {}
         }
     }
 }
 
-impl<N: ExpLiteral> RangeTraversal<N::Size> for Body<N> {
-    fn range_traverse<E>(
-        self,
-        f: &mut dyn FnMut(Range<N::Size>) -> Result<Range<N::Size>, E>,
-    ) -> Result<Self, E> {
+impl CBody {
+    /// Checks every range and `eval` selector in the relation and body.
+    ///
+    /// # Errors
+    /// The first malformed range.
+    pub fn check_ranges(&self) -> Result<(), RangeError> {
         match self {
-            Body::Proto { relation, body } => Ok(Body::Proto {
-                relation: relation.range_traverse(f)?,
-                body: body.map(|b| b.range_traverse(f)).transpose()?,
-            }),
-            Body::Func { body } => Ok(Body::Func {
-                body: body.map(|b| b.range_traverse(f)).transpose()?,
-            }),
-            Body::TypeAlias => Ok(Body::TypeAlias),
-        }
-    }
-}
-
-impl<N: ExpLiteral> TypeInline<N::Size> for Body<N> {
-    fn type_inline(self, _ctx: &Ctx<Tid, GTyp<N::Size>>) -> Self {
-        self
-    }
-}
-
-impl<N: ExpLiteral> TypeInline<N::Size> for Decl<N>
-where
-    Sig<N::Size>: TypeInline<N::Size>,
-{
-    fn type_inline(self, ctx: &Ctx<Tid, GTyp<N::Size>>) -> Self {
-        Decl {
-            sig: self.sig.type_inline(ctx),
-            body: self.body.type_inline(ctx),
+            Body::Proto { relation, body } => {
+                relation.check_ranges()?;
+                body.as_ref()
+                    .map_or(Ok(()), crate::ast::CExpr::check_ranges)
+            }
+            Body::Func { body } => body
+                .as_ref()
+                .map_or(Ok(()), crate::ast::CExpr::check_ranges),
         }
     }
 }

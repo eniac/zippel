@@ -2575,3 +2575,16 @@ fn f<F: Field>(
 ",
     );
 }
+
+/// The shorthand `Fin<N>` stays as written: it is not the range `0..N` the parser stored.
+#[test]
+fn fin_shorthand_is_kept() {
+    assert_ok(
+        "fn f<N: Size>(instance a: Fin<N>, instance b: Fin<0..N>) -> Unit { () }",
+        "\
+fn f<N: Size>(instance a: Fin<N>, instance b: Fin<0..N>) -> Unit {
+    ()
+}
+",
+    );
+}

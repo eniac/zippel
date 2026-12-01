@@ -19,13 +19,13 @@ impl CRef<'_> {
                 CTyp::Vec(b, n) => {
                     let i = b.to_scalar(kctx).ok_or(TypeError::InterpolateUnary)?;
                     if !n.is_power_of_two() {
-                        return Err(TypeError::InterpolateUnaryNotPow2(n.node));
+                        return Err(TypeError::InterpolateUnaryNotPow2(n));
                     }
                     // n evaluations on the n-th roots of unity uniquely
                     // determine a polynomial of max degree n-1
                     // (n coefficients under the m+1 convention).
                     // Pow2 check above rules out n == 0, so n >= 1.
-                    let deg = n.node - 1;
+                    let deg = n - 1;
                     Ok(CTyp::uni(&i, deg))
                 }
                 _ => Err(TypeError::InterpolateUnary),
@@ -35,7 +35,7 @@ impl CRef<'_> {
 
                 match (points_typ, evals_typ) {
                     (CTyp::Vec(bp, np), CTyp::Vec(be, ne)) if np == ne => {
-                        if ne.node == 0 {
+                        if ne == 0 {
                             return Err(TypeError::Interpolate);
                         }
                         // A side typed by a scalar field pins the field; otherwise
@@ -46,12 +46,12 @@ impl CRef<'_> {
                             }
                             _ => None,
                         };
-                        let ie = named(&be.node)
-                            .or_else(|| named(&bp.node))
+                        let ie = named(&be)
+                            .or_else(|| named(&bp))
                             .or_else(|| be.to_scalar(kctx))
                             .ok_or(TypeError::Interpolate)?;
                         let field = CTyp::Base(ie.clone());
-                        if !bp.node.fits(&field, kctx) || !be.node.fits(&field, kctx) {
+                        if !bp.fits(&field, kctx) || !be.fits(&field, kctx) {
                             return Err(TypeError::Interpolate);
                         }
                         // Lagrange interpolation at ne distinct points
@@ -59,7 +59,7 @@ impl CRef<'_> {
                         // (ne coefficients under the m+1 convention).
                         // np == ne and ne >= 1 since vector typing
                         // rejects empty literals upstream.
-                        let deg = ne.node - 1;
+                        let deg = ne - 1;
                         Ok(CTyp::uni(&ie, deg))
                     }
                     _ => Err(TypeError::Interpolate),
@@ -74,11 +74,11 @@ impl CRef<'_> {
 
         match typ {
             CTyp::Vec(b, k) => {
-                if k.node == 0 {
+                if k == 0 {
                     return Err(TypeError::Poly);
                 }
                 let i = b.to_scalar(kctx).ok_or(TypeError::Poly)?;
-                let deg = k.node - 1;
+                let deg = k - 1;
                 Ok(CTyp::uni(&i, deg))
             }
             _ => Err(TypeError::Poly),
@@ -107,7 +107,7 @@ impl CRef<'_> {
                     .get(&tid)
                     .ok_or(TypeError::from(LubError::kind_not_found(&tid)))?;
                 if k.is_scalar() {
-                    if let Some(len) = 1_usize.checked_shl(n.node as u32) {
+                    if let Some(len) = 1_usize.checked_shl(n as u32) {
                         Ok(CTyp::vec(&CTyp::Base(tid), len))
                     } else {
                         Err(TypeError::Coef)
@@ -151,7 +151,7 @@ impl CRef<'_> {
                             .checked_add(1)
                             .ok_or_else(|| TypeError::EvaluateGrid(kctx.clone(), t.clone()))?;
                         if !coef_count.is_power_of_two() {
-                            return Err(TypeError::EvaluateGridNotPow2(n.node));
+                            return Err(TypeError::EvaluateGridNotPow2(n));
                         }
                         Ok(CTyp::vec(&CTyp::Base(tid), coef_count))
                     }
@@ -176,16 +176,16 @@ impl CRef<'_> {
                 };
                 let n = shape.vars();
                 let range_len = range.len();
-                if !fixed_elem.node.fits(&CTyp::Base(poly_tid.clone()), kctx)
+                if !fixed_elem.fits(&CTyp::Base(poly_tid.clone()), kctx)
                     || range.end() > n
-                    || fixed_len.node != n - range_len
+                    || *fixed_len != n - range_len
                 {
                     return Err(fail());
                 }
                 // The free variables keep the polynomial's encoding.
                 Ok(match shape {
                     PolyTyp::Mle { .. } => CTyp::mle(poly_tid, range_len),
-                    PolyTyp::General { degree, .. } => CTyp::poly(poly_tid, range_len, degree.node),
+                    PolyTyp::General { degree, .. } => CTyp::poly(poly_tid, range_len, *degree),
                     PolyTyp::Uni { .. } => p_typ.clone(),
                 })
             }
@@ -203,7 +203,7 @@ impl CRef<'_> {
 
         match typ {
             CTyp::Vec(b, n) => {
-                if n.node == 0 || !n.is_power_of_two() {
+                if n == 0 || !n.is_power_of_two() {
                     return Err(TypeError::Mle);
                 }
                 let n_pow = n.ilog2() as usize;
@@ -312,15 +312,15 @@ pub(super) fn evaluated_typ(
         ) => {
             let n = shape.vars();
             // Points must fit the polynomial's field (integers embed).
-            if !b.node.fits(&CTyp::Base(i_poly.clone()), kctx) {
+            if !b.fits(&CTyp::Base(i_poly.clone()), kctx) {
                 return Err(TypeError::Evaluate);
             }
-            match len_vec.node.cmp(&n) {
+            match len_vec.cmp(&n) {
                 std::cmp::Ordering::Equal => Ok(CTyp::Base(i_poly.clone())),
                 std::cmp::Ordering::Less => {
-                    let rem = n - len_vec.node;
+                    let rem = n - len_vec;
                     Ok(match &shape {
-                        PolyTyp::General { degree, .. } => CTyp::poly(&i_poly, rem, degree.node),
+                        PolyTyp::General { degree, .. } => CTyp::poly(&i_poly, rem, *degree),
                         PolyTyp::Mle { .. } => CTyp::mle(&i_poly, rem),
                         PolyTyp::Uni { .. } => unreachable!("the pattern above excludes Uni"),
                     })

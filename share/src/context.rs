@@ -642,24 +642,24 @@ impl<V: Ord + Clone> Set<&V> {
     }
 }
 
-#[test]
-fn set_modify() {
-    let mut s = Set::from([1, 2, 3]);
-    s.modify(|v| *v += 1);
-    assert_eq!(s.into_iter().collect::<Vec<_>>(), vec![2, 3, 4]);
-}
-
-#[test]
-fn set_extract_if() {
-    let mut s = Set::from([1, 2, 3, 4, 5]);
-    let s2 = s.extract_if(|v| *v % 2 == 0);
-    assert_eq!(s.into_iter().collect::<Vec<_>>(), vec![1, 3, 5]);
-    assert_eq!(s2.into_iter().collect::<Vec<_>>(), vec![2, 4]);
-}
-
 #[cfg(test)]
 mod additional_tests {
     use super::*;
+
+    #[test]
+    fn set_modify() {
+        let mut s = Set::from([1, 2, 3]);
+        s.modify(|v| *v += 1);
+        assert_eq!(s.into_iter().collect::<Vec<_>>(), vec![2, 3, 4]);
+    }
+
+    #[test]
+    fn set_extract_if() {
+        let mut s = Set::from([1, 2, 3, 4, 5]);
+        let s2 = s.extract_if(|v| *v % 2 == 0);
+        assert_eq!(s.into_iter().collect::<Vec<_>>(), vec![1, 3, 5]);
+        assert_eq!(s2.into_iter().collect::<Vec<_>>(), vec![2, 4]);
+    }
 
     #[test]
     fn scoped_ctx_rolls_back_to_marks() {

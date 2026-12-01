@@ -55,7 +55,6 @@ fn protos_without_verify<'a>(
     for (sig, body, types) in instances {
         let tree = match body {
             Body::Proto { body, .. } | Body::Func { body } => body.as_ref(),
-            Body::TypeAlias => None,
         };
         let verifies = tree.is_some_and(|t| has_verify(t.root()));
         let callees = types

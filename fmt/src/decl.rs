@@ -1,10 +1,11 @@
 //! Declaration formatting.
 
+use lang::ast::Parsed;
+use lang::ast::Spanned;
 use lang::ast::arg::Arg;
 use lang::ast::decl::{Body, Decl};
+use lang::ast::item::{Item, TypeAlias};
 use lang::ast::sig::Sig;
-use lang::ast::{Size, Spanned};
-use lang::id::Tid;
 use lang::parser::Token;
 use lang::typ::Qualifier;
 use pretty::DocAllocator;
@@ -16,7 +17,7 @@ use crate::trivia::{
     TokenCursor, TriviaElement, TriviaGap, format_gap, gap_hard, gap_none, gap_space,
 };
 
-pub fn format_decls(decls: &[Spanned<Decl<Size>>], src: &str, style: &Style) -> String {
+pub fn format_items(items: &[Spanned<Item>], src: &str, style: &Style) -> String {
     let arena = Arena::new();
     let alloc = &arena;
     let src_len = src.len();
@@ -27,8 +28,8 @@ pub fn format_decls(decls: &[Spanned<Decl<Size>>], src: &str, style: &Style) -> 
     };
     let mut parts = Vec::new();
 
-    for (index, decl) in decls.iter().enumerate() {
-        let gap = fmt.cursor.advance_to(decl.span.start);
+    for (index, item) in items.iter().enumerate() {
+        let gap = fmt.cursor.advance_to(item.span.start);
         if index > 0 {
             if gap.is_empty() {
                 parts.push(hardlines(alloc, 1 + style.max_blank_lines.min(1)));
@@ -50,10 +51,10 @@ pub fn format_decls(decls: &[Spanned<Decl<Size>>], src: &str, style: &Style) -> 
             // nothing precedes the comment, so no space/hardline needed.
             parts.push(format_gap(alloc, gap, Some(alloc.nil()), None, None, style));
         }
-        parts.push(fmt.format_decl(decl));
+        parts.push(fmt.format_item(item));
     }
 
-    if !decls.is_empty() {
+    if !items.is_empty() {
         // Trailing gap after last decl — `sep = hardline` provides the
         // structural break; auto open/end handle comments.
         let trailing = fmt.cursor.advance_to(src_len);
@@ -108,16 +109,56 @@ fn trim_lines(s: &mut String) {
 }
 
 impl<'doc> Formatter<'doc, '_> {
-    fn format_decl(&mut self, decl: &Spanned<Decl<Size>>) -> Doc<'doc> {
+    fn format_item(&mut self, item: &Spanned<Item>) -> Doc<'doc> {
+        match &item.node {
+            Item::Decl(decl) => self.format_decl(decl, item.span.end),
+            Item::TypeAlias(alias) => self.format_type_alias(alias, item.span.end),
+        }
+    }
+
+    fn format_type_alias(&mut self, alias: &TypeAlias, end: usize) -> Doc<'doc> {
         let alloc = self.alloc;
         let style = self.style;
-        let end = decl.span.end;
-        match &decl.node.body {
+        let keyword_gap = self
+            .cursor
+            .advance_to_token(end, |token| matches!(token, Token::KwType));
+        let name_gap = self
+            .cursor
+            .advance_to_token(end, |token| matches!(token, Token::Id(_)));
+        let eq_gap = self
+            .cursor
+            .advance_to_token(end, |token| matches!(token, Token::Eq));
+        let typ = &alias.typ;
+        let (typ_gap, typ_doc) = self.format_typ(&typ.node, typ.span.end);
+        let semi = gap_none(
+            alloc,
+            self.cursor
+                .advance_to_token(end, |token| matches!(token, Token::Semi)),
+            style,
+        );
+        alloc.concat([
+            gap_none(alloc, keyword_gap, style),
+            alloc.text("type"),
+            gap_space(alloc, name_gap, style),
+            alloc.as_string(&alias.name.node),
+            gap_space(alloc, eq_gap, style),
+            alloc.text("="),
+            gap_space(alloc, typ_gap, style),
+            typ_doc,
+            semi,
+            alloc.text(";"),
+        ])
+    }
+
+    fn format_decl(&mut self, decl: &Decl<Parsed>, end: usize) -> Doc<'doc> {
+        let alloc = self.alloc;
+        let style = self.style;
+        match &decl.body {
             Body::Proto { relation, body } => {
                 let keyword_gap = self
                     .cursor
                     .advance_to_token(end, |token| matches!(token, Token::KwProto));
-                let (sig_gap, name_typevars, args) = self.format_sig(&decl.node.sig, end);
+                let (sig_gap, name_typevars, args) = self.format_sig(&decl.sig, end);
                 let where_gap = self
                     .cursor
                     .advance_to_token(end, |token| matches!(token, Token::KwWhere))
@@ -184,8 +225,8 @@ impl<'doc> Formatter<'doc, '_> {
                 let keyword_gap = self
                     .cursor
                     .advance_to_token(end, |token| matches!(token, Token::KwFn));
-                let (sig_gap, name_typevars, args) = self.format_sig(&decl.node.sig, end);
-                let ret = if let Some(ret) = &decl.node.sig.ret {
+                let (sig_gap, name_typevars, args) = self.format_sig(&decl.sig, end);
+                let ret = if let Some(ret) = &decl.sig.ret {
                     // Gap after `)` — strip blank lines (structural position).
                     let arrow_gap = self
                         .cursor
@@ -231,46 +272,10 @@ impl<'doc> Formatter<'doc, '_> {
                     alloc.text("}"),
                 ])
             }
-            Body::TypeAlias => {
-                let keyword_gap = self
-                    .cursor
-                    .advance_to_token(end, |token| matches!(token, Token::KwType));
-                let name_gap = self
-                    .cursor
-                    .advance_to_token(end, |token| matches!(token, Token::Id(_)));
-                let eq_gap = self
-                    .cursor
-                    .advance_to_token(end, |token| matches!(token, Token::Eq));
-                let typ = decl
-                    .node
-                    .sig
-                    .ret
-                    .as_ref()
-                    .expect("type aliases have a type");
-                let (typ_gap, typ_doc) = self.format_typ(&typ.node, typ.span.end);
-                let semi = gap_none(
-                    alloc,
-                    self.cursor
-                        .advance_to_token(end, |token| matches!(token, Token::Semi)),
-                    style,
-                );
-                alloc.concat([
-                    gap_none(alloc, keyword_gap, style),
-                    alloc.text("type"),
-                    gap_space(alloc, name_gap, style),
-                    alloc.as_string(&decl.node.sig.name.node),
-                    gap_space(alloc, eq_gap, style),
-                    alloc.text("="),
-                    gap_space(alloc, typ_gap, style),
-                    typ_doc,
-                    semi,
-                    alloc.text(";"),
-                ])
-            }
         }
     }
 
-    fn format_sig(&mut self, sig: &Sig<Size>, end: usize) -> (TriviaGap, Doc<'doc>, Doc<'doc>) {
+    fn format_sig(&mut self, sig: &Sig<Parsed>, end: usize) -> (TriviaGap, Doc<'doc>, Doc<'doc>) {
         let alloc = self.alloc;
         let style = self.style;
         let name_gap = self
@@ -316,7 +321,7 @@ impl<'doc> Formatter<'doc, '_> {
         (name_gap, name_typevars, args)
     }
 
-    fn format_arg(&mut self, arg: &Spanned<Arg<Tid, Size>>) -> (TriviaGap, Doc<'doc>) {
+    fn format_arg(&mut self, arg: &Spanned<Arg<Parsed>>) -> (TriviaGap, Doc<'doc>) {
         let alloc = self.alloc;
         let style = self.style;
         let end = arg.span.end;
@@ -324,17 +329,17 @@ impl<'doc> Formatter<'doc, '_> {
         let mut has_prefix = false;
         let mut leading_gap = TriviaGap::default();
 
-        if !matches!(arg.node.qualifier.node, Qualifier::Local) {
-            let qualifier_gap =
-                self.cursor
-                    .advance_to_token(end, |token| match arg.node.qualifier.node {
-                        Qualifier::Witness => matches!(token, Token::KwWitness),
-                        Qualifier::Extra => matches!(token, Token::KwExtra),
-                        Qualifier::Instance => matches!(token, Token::KwInstance),
-                        Qualifier::Local => false,
-                    });
+        if let Some(qualifier) = &arg.node.qualifier {
+            let qualifier_gap = self
+                .cursor
+                .advance_to_token(end, |token| match qualifier.node {
+                    Qualifier::Witness => matches!(token, Token::KwWitness),
+                    Qualifier::Extra => matches!(token, Token::KwExtra),
+                    Qualifier::Instance => matches!(token, Token::KwInstance),
+                    Qualifier::Local => false,
+                });
             leading_gap = qualifier_gap;
-            parts.push(alloc.text(qualifier_text(arg.node.qualifier.node)));
+            parts.push(alloc.text(qualifier_text(qualifier.node)));
             has_prefix = true;
         }
 

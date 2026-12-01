@@ -10,12 +10,13 @@ mod vector;
 
 pub use error::{Sampler, TypeError};
 
-use num::{BigUint, ToPrimitive};
+use crate::ast::phase::Concrete;
+use num::ToPrimitive;
 use std::collections::HashMap;
 
 use crate::typ::instantiate::Instantiation;
 
-use crate::ast::range::Range;
+use crate::ast::range::CRange;
 use crate::ast::sig::CSig;
 use crate::ast::spanned::Spanned;
 use crate::ast::{BinOp, Bound, CExp, CExpr, CRef, Exclusion, ExpExclusion, ExpId, Exps, Visit};
@@ -237,7 +238,7 @@ impl CRef<'_> {
 
     /// The type of a variable bound as `bound`. What it is bound to is typed already: a
     /// statement's value or a comprehension's domain is left before its variable is bound.
-    fn bound_typ(bound: Bound<'_, BigUint>, env: &Env<'_>) -> Result<CTyp, TypeError> {
+    fn bound_typ(bound: Bound<'_, Concrete>, env: &Env<'_>) -> Result<CTyp, TypeError> {
         match bound {
             Bound::Value(value) => Ok(env.typ(value)),
             Bound::Element { map, domain } => map.map_elem(domain, env),
@@ -266,7 +267,7 @@ impl CRef<'_> {
             // A literal that is a valid finite index has the singleton type `Fin<n>`; a larger
             // one is only meaningful in a field, so its full value is kept for lowering.
             CExp::Lit(n) => Ok(match n.to_usize() {
-                Some(v) if v.checked_add(1).is_some() => CTyp::fin(Range::singleton(v)),
+                Some(v) if v.checked_add(1).is_some() => CTyp::fin(CRange::singleton(v)),
                 _ => CTyp::FieldLiteral,
             }),
 
@@ -307,7 +308,7 @@ impl CRef<'_> {
             // Range expression
             CExp::Range(r) => {
                 // Infer the type of the range expression as a vector of sizes
-                let rr = Range::from_num(r.start(), r.step(), r.end())
+                let rr = CRange::from_num(r.start(), r.step(), r.end())
                     .map_err(|e| TypeError::Range(r.clone(), e))?;
 
                 Ok(CTyp::vec(&CTyp::Fin(rr.clone()), rr.len()))
@@ -393,7 +394,7 @@ impl CRef<'_> {
     fn sample_typ(
         self,
         t: &Spanned<Tid>,
-        x: Option<&Spanned<ExpExclusion<BigUint>>>,
+        x: Option<&Spanned<ExpExclusion<Concrete>>>,
         env: &Env<'_>,
     ) -> Result<CTyp, TypeError> {
         let Cx { kctx, .. } = env.cx;
@@ -411,7 +412,7 @@ impl CRef<'_> {
         // `x^0 == 1` for every `x`: nothing would be left to sample.
         if let Some(x) = x
             && let Exclusion::RootsOfUnity(n) = &x.node
-            && n.node == 0
+            && *n == 0
         {
             return Err(TypeError::located(
                 &x.span,
@@ -424,7 +425,7 @@ impl CRef<'_> {
     fn infer_sample(
         self,
         t: &Spanned<Tid>,
-        x: Option<&Spanned<ExpExclusion<BigUint>>>,
+        x: Option<&Spanned<ExpExclusion<Concrete>>>,
         env: &Env<'_>,
     ) -> Result<CTyp, TypeError> {
         let Cx { kctx, .. } = env.cx;
@@ -435,7 +436,7 @@ impl CRef<'_> {
             let tv = env.typ(v);
             let of_typ =
                 |elem: &CTyp| CTyp::lub_equ(elem, &typ, kctx).is_ok_and(|elem| elem == typ);
-            if !matches!(&tv, CTyp::Vec(elem, _) if of_typ(&elem.node)) {
+            if !matches!(&tv, CTyp::Vec(elem, _) if of_typ(elem)) {
                 return Err(TypeError::located(
                     v.span(),
                     TypeError::ExclusionType(kctx.clone(), t.node.clone(), tv.clone()),

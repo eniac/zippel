@@ -20,12 +20,6 @@ impl<T> Spanned<T> {
         Self { node, span }
     }
 
-    /// Wrap a value with a dummy span (0..0). For tests and code that
-    /// doesn't care about span information.
-    pub fn dummy(node: T) -> Self {
-        Self { node, span: 0..0 }
-    }
-
     /// Rewrite the wrapped node while keeping the original span, so a
     /// desugaring step stays attributable to the syntax it came from.
     pub fn map<U>(self, f: impl FnOnce(T) -> U) -> Spanned<U> {
@@ -125,19 +119,6 @@ where
     }
 }
 
-impl<T: Clone, N: Clone> share::traversal::ToTraversal2<N> for Spanned<T>
-where
-    T: share::traversal::ToTraversal2<N>,
-{
-    type Output<Z> = Spanned<T::Output<Z>>;
-    fn traverse2<Z: Clone, E>(
-        self,
-        f: &mut dyn FnMut(N) -> Result<Z, E>,
-    ) -> Result<Self::Output<Z>, E> {
-        Ok(Spanned::new(self.node.traverse2(f)?, self.span))
-    }
-}
-
 impl<T: crate::id::TidSubst> crate::id::TidSubst for Spanned<T> {
     fn map_tids(&mut self, f: &dyn Fn(&crate::id::Tid) -> Option<crate::id::Tid>) {
         self.node.map_tids(f);
@@ -153,14 +134,5 @@ where
         f: &mut dyn FnMut(crate::typ::Range<N>) -> Result<crate::typ::Range<N>, E>,
     ) -> Result<Self, E> {
         Ok(Spanned::new(self.node.range_traverse(f)?, self.span))
-    }
-}
-
-impl<T: Clone, N: Clone> crate::typ::TypeInline<N> for Spanned<T>
-where
-    T: crate::typ::TypeInline<N>,
-{
-    fn type_inline(self, ctx: &share::Ctx<crate::id::Tid, crate::typ::GTyp<N>>) -> Self {
-        Spanned::new(self.node.type_inline(ctx), self.span)
     }
 }

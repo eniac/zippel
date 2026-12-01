@@ -2,7 +2,7 @@
 //! the test on any error.
 
 use crate::{GraphError, HasOpFactory, Relations, UDags};
-use lang::ast::{TypedModule, UModule};
+use lang::ast::{ParsedModule, TypedModule};
 use lang::diagnostic::Severity;
 use lang::id::Tid;
 use share::Ctx;
@@ -14,7 +14,7 @@ use share::Ctx;
 /// On any other error, listing them.
 #[track_caller]
 pub fn parse_and_check(src: &str, sizes: &Ctx<Tid, usize>) -> TypedModule {
-    let (module, diags) = UModule::parse(src);
+    let (module, diags) = ParsedModule::parse(src);
     let errors: Vec<_> = diags
         .iter()
         .filter(|d| d.severity == Severity::Error && d.code.as_deref() != Some("E0001"))

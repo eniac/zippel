@@ -80,39 +80,44 @@ impl Ord for Qualifier {
 impl fmt::Display for Qualifier {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Qualifier::Witness => "witness ",
-            Qualifier::Local => "local ",
-            Qualifier::Extra => "extra ",
-            Qualifier::Instance => "instance ",
+            Qualifier::Witness => "witness",
+            Qualifier::Local => "local",
+            Qualifier::Extra => "extra",
+            Qualifier::Instance => "instance",
         })
     }
 }
 
-#[test]
-fn qualifier_join_lattice_consistency() {
-    use Qualifier::*;
-    let all = [Witness, Local, Extra, Instance];
-    for &a in &all {
-        for &b in &all {
-            let j = a.join(&b);
-            // join(a,b) == min(a,b) in the ordering
-            assert_eq!(
-                j,
-                a.min(b),
-                "join({:?}, {:?}) = {:?}, expected {:?}",
-                a,
-                b,
-                j,
-                a.min(b)
-            );
-            // Commutativity
-            assert_eq!(
-                a.join(&b),
-                b.join(&a),
-                "join is not commutative for {:?}, {:?}",
-                a,
-                b
-            );
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn qualifier_join_lattice_consistency() {
+        use Qualifier::*;
+        let all = [Witness, Local, Extra, Instance];
+        for &a in &all {
+            for &b in &all {
+                let j = a.join(&b);
+                // join(a,b) == min(a,b) in the ordering
+                assert_eq!(
+                    j,
+                    a.min(b),
+                    "join({:?}, {:?}) = {:?}, expected {:?}",
+                    a,
+                    b,
+                    j,
+                    a.min(b)
+                );
+                // Commutativity
+                assert_eq!(
+                    a.join(&b),
+                    b.join(&a),
+                    "join is not commutative for {:?}, {:?}",
+                    a,
+                    b
+                );
+            }
         }
     }
 }

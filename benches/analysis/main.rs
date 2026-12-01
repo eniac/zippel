@@ -25,7 +25,7 @@ use analyses::{
 use backend::ArkBls12_381;
 use clap::{Parser, ValueEnum};
 use graph::{QDag, Relations, UDags};
-use lang::ast::{SizeSearchError, UModule, minimal_sizes};
+use lang::ast::{ParsedModule, SizeSearchError, minimal_sizes};
 use lang::diagnostic::Severity;
 use lang::id::Tid;
 use share::{Ctx, unwrap};
@@ -157,7 +157,7 @@ impl Target {
 fn load_dag(target: &Target) -> Result<QDag<ArkBls12_381>, String> {
     let source = std::fs::read_to_string(&target.path).map_err(|e| format!("read failed: {e}"))?;
 
-    let (module, diags) = UModule::parse(&source);
+    let (module, diags) = ParsedModule::parse(&source);
     if diags.iter().any(|d| d.severity == Severity::Error) {
         return Err("parse errors".to_string());
     }

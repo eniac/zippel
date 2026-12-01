@@ -1,5 +1,5 @@
 use crate::ast::BinOp;
-use crate::ast::range::{Range, RangeError};
+use crate::ast::range::{CRange, RangeError};
 use crate::ast::sig::{CSig, SigError};
 use crate::ast::spanned::Spanned;
 use crate::diagnostic::{Applicability, Diagnostic, Phase};
@@ -124,12 +124,12 @@ pub enum TypeError {
     #[error(
         "`eval<{0}>` needs a polynomial, a non-empty contiguous range of its variables, and one fixed scalar for each remaining variable"
     )]
-    SelectedEvaluate(Range<usize>),
+    SelectedEvaluate(CRange),
 
     /// Internal invariant breach: a selected-evaluation node survived parser conversion without
     /// the explicit point and fixed-value arguments that lowering requires.
     #[error("Internal compiler error: `eval<{0}>` lost its point arguments during parsing")]
-    EvaluateSelectorWithoutPoints(Range<usize>),
+    EvaluateSelectorWithoutPoints(CRange),
 
     /// A multilinear extension was applied to more points than it has variables.
     #[error("Too many evaluation points for this multilinear extension")]
@@ -186,7 +186,7 @@ pub enum TypeError {
 
     /// A range expression is ill-formed; the wrapped `RangeError` states why.
     #[error("Invalid range {0}: {1}")]
-    Range(Range<usize>, RangeError),
+    Range(CRange, RangeError),
 
     /// Unary `eval` (evaluation over the full FFT/boolean grid) was applied to a value that is
     /// neither a univariate polynomial nor a multilinear extension.
@@ -241,10 +241,10 @@ pub enum TypeError {
     #[error("A protocol body must end in a statement such as `verify(...)`, but this has type {}", kinded(.1, .0))]
     Unit(Ctx<Tid, CKind>, CTyp),
 
-    /// A function body's inferred type disagrees with its declared return type: the function,
-    /// the declared type and the inferred one.
-    #[error("Function `{1}` must return {}, but {}", kinded(.2, .0), body_result(.3, .0))]
-    FuncRet(Ctx<Tid, CKind>, Vid, Spanned<CTyp>, CTyp),
+    /// A function body's inferred type disagrees with its return type: the function, the
+    /// return annotation (`None` when omitted, which means `Unit`) and the inferred type.
+    #[error("Function `{1}` must return {}, but {}", kinded(&returns(.2), .0), body_result(.3, .0))]
+    FuncRet(Ctx<Tid, CKind>, Vid, Option<Spanned<CTyp>>, CTyp),
 
     /// `pair` was applied to operands that are not a `G1`/`G2` pair of a pairing-friendly curve
     /// declared in the kind context.
@@ -307,11 +307,14 @@ impl TypeError {
 // ── Conversion to diagnostics ─────────────────────────────────────────
 
 /// Anchored at the innermost located expression, headed by the error's message, with labels
-/// from [`primary_label`] and [`decorate`]. Attach a fallback location with
-/// [`TypeError::located`] first when inference may have recorded none.
+/// from [`primary_label`] and [`decorate`]. Every type error is located where it is raised
+/// (inference locates each at the node it fails on).
 impl From<&TypeError> for Diagnostic {
     fn from(e: &TypeError) -> Self {
-        let d = Diagnostic::error(Phase::Type, e.span().unwrap_or(0..0), &e.to_string())
+        let span = e
+            .span()
+            .expect("a type error is located where it is raised");
+        let d = Diagnostic::error(Phase::Type, span, &e.to_string())
             .primary_label(&primary_label(e.cause()));
         decorate(e.cause(), d)
     }
@@ -464,15 +467,16 @@ fn decorate(cause: &TypeError, mut d: Diagnostic) -> Diagnostic {
             d.secondary_label(ta.span.clone(), &vector)
         }
         TypeError::FuncRet(kctx, id, declared, _) => {
-            let must_return = format!("`{id}` must return {}", kinded(declared, kctx));
-            if declared.span.is_empty() {
-                d
-            } else if declared.span == d.span {
+            let must_return = format!("`{id}` must return {}", kinded(&returns(declared), kctx));
+            match declared {
+                // No annotation to point at: the function returns `Unit` implicitly.
+                None => d,
                 // An empty body has no span of its own; the error sits on the annotation.
-                d.primary_label = must_return;
-                d
-            } else {
-                d.secondary_label(declared.span.clone(), &must_return)
+                Some(annotation) if annotation.span == d.span => {
+                    d.primary_label = must_return;
+                    d
+                }
+                Some(annotation) => d.secondary_label(annotation.span.clone(), &must_return),
             }
         }
         TypeError::FuncNotFound(..) | TypeError::AppMultiple(..) => {
@@ -675,6 +679,11 @@ fn call_message(id: &Spanned<Vid>, e: &SigError) -> String {
         }
         _ => format!("Cannot call `{id}`: {e}"),
     }
+}
+
+/// The type a function returns: its annotation, or `Unit` when it has none.
+fn returns(annotation: &Option<Spanned<CTyp>>) -> CTyp {
+    annotation.as_ref().map_or(CTyp::Unit, |a| a.node.clone())
 }
 
 /// How a function body of type `r` fails to be a value of the declared return type.

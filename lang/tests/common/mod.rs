@@ -4,7 +4,7 @@
 //! so not every function is used in every target. `#[allow(dead_code)]`
 //! suppresses the resulting warnings.
 
-use lang::ast::module::UModule;
+use lang::ast::module::ParsedModule;
 use lang::diagnostic::{Severity, render_diagnostic};
 
 /// Render all diagnostics for a source string, sorted by span.
@@ -13,7 +13,7 @@ use lang::diagnostic::{Severity, render_diagnostic};
 /// snapshots stay clean without forcing color off here.
 #[allow(dead_code)]
 pub fn render_all(src: &str) -> String {
-    let (_, diags) = UModule::parse(src);
+    let (_, diags) = ParsedModule::parse(src);
     diags
         .iter()
         .map(|d| render_diagnostic(d, "test.zippel", src))
@@ -24,7 +24,7 @@ pub fn render_all(src: &str) -> String {
 /// Render only error diagnostics (filter out warnings).
 #[allow(dead_code)]
 pub fn render_errors(src: &str) -> String {
-    let (_, diags) = UModule::parse(src);
+    let (_, diags) = ParsedModule::parse(src);
     diags
         .iter()
         .filter(|d| d.severity == Severity::Error)
@@ -36,7 +36,7 @@ pub fn render_errors(src: &str) -> String {
 /// Render only warning diagnostics (filter out errors).
 #[allow(dead_code)]
 pub fn render_warnings(src: &str) -> String {
-    let (_, diags) = UModule::parse(src);
+    let (_, diags) = ParsedModule::parse(src);
     diags
         .iter()
         .filter(|d| d.severity == Severity::Warning)

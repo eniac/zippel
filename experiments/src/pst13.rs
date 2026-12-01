@@ -477,7 +477,7 @@ pub mod zippel_side {
     use std::collections::HashMap;
     use std::path::PathBuf;
     use zippel::{
-        CompileOptions, CompiledProtocol, CompiledProver, CompiledVerifier, ParsedModule,
+        CompileOptions, CompiledProtocol, CompiledProver, CompiledVerifier, ParsedSource,
     };
 
     /// Compiled PST13 protocol plus the instance/witness context derived from
@@ -518,7 +518,7 @@ pub mod zippel_side {
             ]);
 
             let ((prover, verifier), compile_time) = crate::sample_compile(|| {
-                let module = ParsedModule::load(
+                let source = ParsedSource::load(
                     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                         .join("..")
                         .join("examples/pst13/pst13.zippel"),
@@ -526,7 +526,7 @@ pub mod zippel_side {
                 .expect("parse protocol");
                 let mut sizes = Ctx::new();
                 sizes.insert(&Tid::new("N"), &shared.n);
-                let protocol: CompiledProtocol<ArkBls12_381> = module
+                let protocol: CompiledProtocol<ArkBls12_381> = source
                     .compile(&sizes, CompileOptions::default())
                     .expect("compile protocol");
                 (
@@ -594,7 +594,7 @@ mod cross_tests {
     use share::Ctx;
     use std::collections::HashMap;
     use std::path::PathBuf;
-    use zippel::{CompileOptions, CompiledProtocol, ParsedModule};
+    use zippel::{CompileOptions, CompiledProtocol, ParsedSource};
 
     const N_SWEEP: &[usize] = &[1, 2, 4, 6];
 
@@ -602,10 +602,10 @@ mod cross_tests {
         let zippel_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("..")
             .join("examples/pst13/pst13.zippel");
-        let module = ParsedModule::load(zippel_path).expect("parse protocol");
+        let source = ParsedSource::load(zippel_path).expect("parse protocol");
         let mut sizes = Ctx::new();
         sizes.insert(&Tid::new("N"), &shared.n);
-        let protocol: CompiledProtocol<ArkBls12_381> = module
+        let protocol: CompiledProtocol<ArkBls12_381> = source
             .compile(&sizes, CompileOptions::default())
             .expect("compile protocol");
         protocol

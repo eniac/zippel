@@ -1,54 +1,38 @@
-use crate::ast::Size;
-use crate::ast::range::{Range, RangeTraversal};
+use crate::ast::phase::{Concrete, Parsed, Phase};
+use crate::ast::range::RangeError;
+use crate::ast::size::EvalError;
 use crate::ast::spanned::Spanned;
 use crate::id::{Tid, TidSubst};
-use crate::typ::kind::Kind;
+use crate::typ::kind::CKind;
 use share::Ctx;
-use share::traversal::ToTraversal1;
 use std::fmt;
 
-/// A type variable with an associated kind, parameterized by size type N.
+/// A type variable with an associated kind, in the representation of phase `N`.
 /// The `id` carries its own source span so error reports can point at the
 /// typevar name without needing a separate span parameter.
 #[derive(PartialEq, Eq, PartialOrd, Ord, Debug, Clone)]
-pub struct TypeVar<N> {
+pub struct TypeVar<P: Phase> {
     /// The type variable's name, together with the source span it was declared at.
     pub id: Spanned<Tid>,
     /// The kind constraining what this variable may be instantiated with.
-    pub kind: Kind<N>,
+    pub kind: P::Kind,
 }
 
-/// Symbolically-sized type variable
-pub type UTypeVar = TypeVar<Size>;
-/// Concretely-sized type variable
-pub type CTypeVar = TypeVar<usize>;
+/// A type variable as written.
+pub type UTypeVar = TypeVar<Parsed>;
+/// A type variable after concretization.
+pub type CTypeVar = TypeVar<Concrete>;
 
-impl<N> TypeVar<N> {
-    /// Builds a type variable from a name and a kind, attaching a dummy span.
-    ///
-    /// Use this for typevars synthesized by the compiler; parsed typevars keep the real span
-    /// recorded by the parser.
-    pub fn new(id: &Tid, kind: &Kind<N>) -> Self
-    where
-        N: Clone,
-    {
-        TypeVar {
-            id: Spanned::dummy(id.clone()),
-            kind: kind.clone(),
-        }
-    }
-}
-
-/// A collection of type variables, parameterized by size type N
+/// A collection of type variables, in the representation of phase `N`.
 #[derive(PartialEq, Eq, PartialOrd, Ord, Debug, Clone)]
-pub struct TypeVars<N>(pub Vec<Spanned<TypeVar<N>>>);
+pub struct TypeVars<P: Phase>(pub Vec<Spanned<TypeVar<P>>>);
 
-/// Symbolically-sized type variables
-pub type UTypeVars = TypeVars<Size>;
-/// Concretely-sized type variables
-pub type CTypeVars = TypeVars<usize>;
+/// Type variables as written.
+pub type UTypeVars = TypeVars<Parsed>;
+/// Type variables after concretization.
+pub type CTypeVars = TypeVars<Concrete>;
 
-impl<N> TypeVars<N> {
+impl<P: Phase> TypeVars<P> {
     /// Drops the type variable named `id`, if present.
     ///
     /// Used when a size or base type variable becomes bound and must no longer be
@@ -58,7 +42,7 @@ impl<N> TypeVars<N> {
     }
 
     /// Iterates over the type variables, discarding their spans.
-    pub fn iter(&self) -> impl Iterator<Item = &TypeVar<N>> {
+    pub fn iter(&self) -> impl Iterator<Item = &TypeVar<P>> {
         self.0.iter().map(|s| &s.node)
     }
 
@@ -76,12 +60,9 @@ impl<N> TypeVars<N> {
     }
     /// Builds the kind context `kctx` for these type variables.
     ///
-    /// This is how a declaration's quantifier list becomes the `Ctx<Tid, Kind<N>>` threaded
+    /// This is how a declaration's quantifier list becomes the kind context threaded
     /// through inference and through `ATyp::from_ctyp`.
-    pub fn to_ctx(&self) -> Ctx<Tid, Kind<N>>
-    where
-        N: Clone,
-    {
+    pub fn to_ctx(&self) -> Ctx<Tid, P::Kind> {
         self.0
             .iter()
             .map(|tvar| (tvar.node.id.node.clone(), tvar.node.kind.clone()))
@@ -89,28 +70,60 @@ impl<N> TypeVars<N> {
     }
 }
 
-impl<N> IntoIterator for TypeVars<N> {
-    type Item = Spanned<TypeVar<N>>;
-    type IntoIter = std::vec::IntoIter<Spanned<TypeVar<N>>>;
+impl<P: Phase> IntoIterator for TypeVars<P> {
+    type Item = Spanned<TypeVar<P>>;
+    type IntoIter = std::vec::IntoIter<Spanned<TypeVar<P>>>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
     }
 }
 
-impl<N> FromIterator<Spanned<TypeVar<N>>> for TypeVars<N> {
-    fn from_iter<I: IntoIterator<Item = Spanned<TypeVar<N>>>>(iter: I) -> Self {
+impl<P: Phase> FromIterator<Spanned<TypeVar<P>>> for TypeVars<P> {
+    fn from_iter<I: IntoIterator<Item = Spanned<TypeVar<P>>>>(iter: I) -> Self {
         TypeVars(iter.into_iter().collect())
     }
 }
 
-impl<N, const L: usize> From<[Spanned<TypeVar<N>>; L]> for TypeVars<N> {
-    fn from(arr: [Spanned<TypeVar<N>>; L]) -> Self {
+impl<P: Phase, const L: usize> From<[Spanned<TypeVar<P>>; L]> for TypeVars<P> {
+    fn from(arr: [Spanned<TypeVar<P>>; L]) -> Self {
         TypeVars(arr.into_iter().collect())
     }
 }
 
-impl<N> TidSubst for TypeVar<N> {
+impl UTypeVars {
+    /// Every type variable with its kind concretized at `sizes`.
+    ///
+    /// # Errors
+    /// A size in a kind does not evaluate under `sizes`.
+    pub fn concretize(&self, sizes: &Ctx<Tid, usize>) -> Result<CTypeVars, EvalError> {
+        self.0
+            .iter()
+            .map(|tv| {
+                let kind = tv.node.kind.concretize(sizes)?;
+                Ok(Spanned::new(
+                    TypeVar {
+                        id: tv.node.id.clone(),
+                        kind,
+                    },
+                    tv.span.clone(),
+                ))
+            })
+            .collect()
+    }
+}
+
+impl CTypeVars {
+    /// Checks every range in the kinds.
+    ///
+    /// # Errors
+    /// The first malformed range.
+    pub fn check_ranges(&self) -> Result<(), RangeError> {
+        self.iter().try_for_each(|tv| CKind::check_ranges(&tv.kind))
+    }
+}
+
+impl<P: Phase> TidSubst for TypeVar<P> {
     fn map_tids(&mut self, f: &dyn Fn(&Tid) -> Option<Tid>) {
         if let Some(t) = f(&self.id.node) {
             self.id.node = t;
@@ -118,81 +131,20 @@ impl<N> TidSubst for TypeVar<N> {
     }
 }
 
-impl<N> TidSubst for TypeVars<N> {
+impl<P: Phase> TidSubst for TypeVars<P> {
     fn map_tids(&mut self, f: &dyn Fn(&Tid) -> Option<Tid>) {
         self.0.iter_mut().for_each(|tvar| tvar.node.map_tids(f));
     }
 }
 
-/// Traversal over the size parameter N
-impl<N: Clone> ToTraversal1<N> for TypeVar<N> {
-    type Output<Z> = TypeVar<Z>;
-    fn traverse1<Z: Clone, E>(self, f: &mut dyn FnMut(N) -> Result<Z, E>) -> Result<TypeVar<Z>, E> {
-        Ok(TypeVar {
-            id: self.id,
-            kind: self.kind.traverse1(f)?,
-        })
-    }
-}
-
-/// Traversal over the size parameter N
-impl<N: Clone> ToTraversal1<N> for TypeVars<N> {
-    type Output<Z> = TypeVars<Z>;
-    fn traverse1<Z: Clone, E>(
-        self,
-        f: &mut dyn FnMut(N) -> Result<Z, E>,
-    ) -> Result<TypeVars<Z>, E> {
-        let mapped: Result<Vec<_>, E> = self
-            .0
-            .into_iter()
-            .map(|s| {
-                let node = s.node.traverse1(f)?;
-                Ok(Spanned::new(node, s.span))
-            })
-            .collect();
-        Ok(TypeVars(mapped?))
-    }
-}
-
-/// Range traversal for TypeVar
-impl<N: Clone> RangeTraversal<N> for TypeVar<N> {
-    fn range_traverse<E>(
-        self,
-        f: &mut dyn FnMut(Range<N>) -> Result<Range<N>, E>,
-    ) -> Result<Self, E> {
-        Ok(TypeVar {
-            id: self.id,
-            kind: self.kind.range_traverse(f)?,
-        })
-    }
-}
-
-/// Range traversal for TypeVars
-impl<N: Clone> RangeTraversal<N> for TypeVars<N> {
-    fn range_traverse<E>(
-        self,
-        f: &mut dyn FnMut(Range<N>) -> Result<Range<N>, E>,
-    ) -> Result<Self, E> {
-        let mapped: Result<Vec<_>, E> = self
-            .0
-            .into_iter()
-            .map(|s| {
-                let node = s.node.range_traverse(f)?;
-                Ok(Spanned::new(node, s.span))
-            })
-            .collect();
-        Ok(TypeVars(mapped?))
-    }
-}
-
 /// `id: kind`
-impl<N: fmt::Display> fmt::Display for TypeVar<N> {
+impl<P: Phase> fmt::Display for TypeVar<P> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}: {}", self.id.node, self.kind)
     }
 }
 
-impl<N: fmt::Display> fmt::Display for TypeVars<N> {
+impl<P: Phase> fmt::Display for TypeVars<P> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         crate::display::sep(f, &self.0, ", ")
     }

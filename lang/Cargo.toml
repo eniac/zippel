@@ -6,7 +6,6 @@ authors = ["Lef Ioannidis <elefthei@seas.upenn.edu>", "Alireza Shirzad <alrshir@
 
 [dependencies]
 share = { path = "../share" }
-lazy_static = "1.4.0"
 thiserror = "1.0.58"
 num = "0.4.3"
 rand = { version = "0.8", features = ["std"] }
@@ -16,10 +15,16 @@ ariadne = "0.5"
 yansi = "1.0"
 lang-derive = { path = "./lang-derive" }
 
+[features]
+# Test helpers (dummy-span constructors) for this and other workspace crates' tests.
+testing = []
+
 [dev-dependencies]
 arbitrary = "1.4.1"
 arbtest = "0.3.1"
 insta = { version = "1.48", features = ["yaml"] }
+# Integration tests build the library without `cfg(test)`; this turns its test helpers on.
+lang = { path = ".", features = ["testing"] }
 
 [lib]
 doctest = false

@@ -1,8 +1,9 @@
 //! Direct syntactic effects, shared by purity queries and relation diagnostics.
 
+use crate::ast::phase::Phase;
 use std::ops::Range;
 
-use super::{Exp, ExpLiteral, ExpRef, Stmt, Visit};
+use super::{Exp, ExpRef, Stmt, Visit};
 
 /// A direct effect in the tree. Callee bodies are not inspected.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -13,7 +14,7 @@ pub(crate) enum Effect {
     Verify,
 }
 
-impl<'a, N: ExpLiteral> ExpRef<'a, N> {
+impl<'a, P: Phase> ExpRef<'a, P> {
     /// Direct effects and their source spans, in walk order. A log uses its statement's
     /// span; other effects use their expression's span. Calls only expose argument effects.
     pub(crate) fn effects(self) -> impl Iterator<Item = (Effect, &'a Range<usize>)> {

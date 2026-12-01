@@ -1,13 +1,13 @@
 //! Type error snapshot tests.
 //!
-//! Each test parses, concretizes, and type-checks a program via `CModule::typecheck`, renders
+//! Each test parses, concretizes, and type-checks a program via `ConcreteModule::typecheck`, renders
 //! the resulting diagnostics, and compares them against insta snapshots in
 //! `snapshots/typecheck/`.
 
 mod common;
 
 use common::assert_snap;
-use lang::ast::module::UModule;
+use lang::ast::module::ParsedModule;
 use lang::diagnostic::{Severity, render_diagnostic};
 use lang::id::Tid;
 use share::Ctx;
@@ -16,7 +16,7 @@ const SNAP_DIR: &str = "snapshots/typecheck";
 
 /// Type-check `src` under `sizes` and render every diagnostic.
 fn render_type_errors(src: &str, sizes: &[(&str, usize)]) -> String {
-    let (module, diags) = UModule::parse(src);
+    let (module, diags) = ParsedModule::parse(src);
     assert!(
         diags.iter().all(|d| d.severity == Severity::Warning),
         "expected no parse/semantic errors: {diags:?}"
@@ -46,7 +46,7 @@ proto schnorr<G: Group, F: Scalar<G>>(witness x: F, instance g: G, instance h: G
     verify(g * z == u + h * c)
 }
 ";
-    let (module, _) = UModule::parse(src);
+    let (module, _) = ParsedModule::parse(src);
     let cmodule = module.unwrap().concretize(&Ctx::new()).unwrap();
     assert!(cmodule.typecheck().is_ok());
 }
@@ -75,7 +75,7 @@ fn a_polynomial_hides_a_function_of_its_name() {
 proto t<F: Field>(instance p: Poly<F, 2, 2>, instance x: F) where x == x {
     verify(p([x, x]) == x)
 }";
-    let (module, _) = UModule::parse(src);
+    let (module, _) = ParsedModule::parse(src);
     let cmodule = module.unwrap().concretize(&Ctx::new()).unwrap();
     assert!(cmodule.typecheck().is_ok());
 }
@@ -96,7 +96,7 @@ fn a_value_cannot_be_applied() {
 
 /// Whether `src`, type-checked under `sizes`, reports E0013.
 fn reports_no_verify(src: &str, sizes: &[(&str, usize)]) -> bool {
-    let (module, _) = UModule::parse(src);
+    let (module, _) = ParsedModule::parse(src);
     let mut ctx = Ctx::new();
     for (name, value) in sizes {
         ctx.insert(&Tid::new(name), value);
@@ -168,7 +168,7 @@ proto t<G: Group, F: Scalar<G>>(witness x: F, instance g: G, instance h: G, inst
     verify(h == k)
 }
 ";
-    let (module, _) = UModule::parse(src);
+    let (module, _) = ParsedModule::parse(src);
     let cmodule = module.unwrap().concretize(&Ctx::new()).unwrap();
     assert!(cmodule.typecheck().is_ok());
 }
@@ -295,7 +295,7 @@ fn typecheck_strided_index_bounds_use_the_last_element() {
         let src = format!(
             "proto p<F: Field>(instance a: [F; 4]) where a[0] == a[0] {{\n    let b = a[{index}];\n    verify(b[0] == b[1])\n}}\n"
         );
-        let (module, _) = UModule::parse(&src);
+        let (module, _) = ParsedModule::parse(&src);
         module.unwrap().concretize(&Ctx::new()).unwrap().typecheck()
     };
     assert!(
@@ -358,7 +358,7 @@ proto p<F: Field>(instance a: F) where assert(a, a) {
     verify(assert(a, a))
 }
 ";
-    let (module, diags) = UModule::parse(declared);
+    let (module, diags) = ParsedModule::parse(declared);
     assert!(
         diags.iter().all(|d| d.severity == Severity::Warning),
         "{diags:?}"
@@ -511,7 +511,7 @@ proto p<G: Group, F: Scalar<G>>(witness x: F, instance g: G) where g == g {
 
 /// Type-check `src` (no size parameters) and return every diagnostic.
 fn type_diagnostics(src: &str) -> Vec<lang::diagnostic::Diagnostic> {
-    let (module, diags) = UModule::parse(src);
+    let (module, diags) = ParsedModule::parse(src);
     assert!(
         diags.iter().all(|d| d.severity == Severity::Warning),
         "expected no parse/semantic errors: {diags:?}"
@@ -590,7 +590,7 @@ fn typecheck_rejects_ill_typed_pair_and_sum() {
         "fn f<F: Field, G1: Group, G2: Group, GT: Pairing<G1, G2>>(instance a: F, instance b: G2) -> GT { pair(a, b) }",
         "fn f<F: Field, G: Group>(instance a: F, instance b: G) -> G { a + b }",
     ] {
-        let (module, _) = UModule::parse(src);
+        let (module, _) = ParsedModule::parse(src);
         let cmodule = module.unwrap().concretize(&Ctx::new()).unwrap();
         assert!(cmodule.typecheck().is_err(), "{src}");
     }

@@ -8,7 +8,7 @@ use share::Ctx;
 use std::{path::Path, time::Instant};
 pub use zippel::Analysis;
 use zippel::{
-    CompileOptions, CompiledProtocol, CompiledProver, CompiledVerifier, ParsedModule,
+    CompileOptions, CompiledProtocol, CompiledProver, CompiledVerifier, ParsedSource,
     proof_size_bytes,
 };
 
@@ -89,10 +89,10 @@ fn usage(message: impl std::fmt::Display) -> u8 {
 
 /// Resolve sizes once, validating names before compilation or allocation.
 pub fn resolve(
-    module: &ParsedModule,
+    source: &ParsedSource,
     given: &[(String, usize)],
 ) -> Result<Ctx<Tid, usize>, String> {
-    let params = module.size_params();
+    let params = source.size_params();
     let mut sizes = Ctx::new();
     for (name, value) in given {
         let id = Tid::new(name);
@@ -120,17 +120,17 @@ pub fn run<C: ArkConfig + HasOpFactory>(
     request: &Request,
 ) -> u8 {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(spec.source);
-    let module = match ParsedModule::load(&path) {
-        Ok(module) => module,
+    let source = match ParsedSource::load(&path) {
+        Ok(source) => source,
         Err(error) => {
             eprintln!("{error}");
             return 1;
         }
     };
-    for diagnostic in module.diagnostics() {
+    for diagnostic in source.diagnostics() {
         eprint!(
             "{}",
-            render_diagnostic(diagnostic, module.source_name(), module.source())
+            render_diagnostic(diagnostic, source.source_name(), source.text())
         );
     }
     let given = if request.sizes.is_empty() {
@@ -141,7 +141,7 @@ pub fn run<C: ArkConfig + HasOpFactory>(
     } else {
         request.sizes.clone()
     };
-    let sizes = match resolve(&module, &given) {
+    let sizes = match resolve(&source, &given) {
         Ok(sizes) => sizes,
         Err(e) => return usage(format!("{name}: {e}")),
     };
@@ -161,7 +161,7 @@ pub fn run<C: ArkConfig + HasOpFactory>(
     {
         return usage(format!("{name}: {e}"));
     }
-    let protocol = match module.compile::<C>(&sizes, CompileOptions::default()) {
+    let protocol = match source.compile::<C>(&sizes, CompileOptions::default()) {
         Ok(protocol) => protocol,
         Err(error) => {
             eprintln!("{error}");
@@ -171,11 +171,11 @@ pub fn run<C: ArkConfig + HasOpFactory>(
     for diagnostic in protocol
         .diagnostics()
         .iter()
-        .skip(module.diagnostics().len())
+        .skip(source.diagnostics().len())
     {
         eprint!(
             "{}",
-            render_diagnostic(diagnostic, module.source_name(), module.source())
+            render_diagnostic(diagnostic, source.source_name(), source.text())
         );
     }
     if let Operation::Analyze {

@@ -23,7 +23,7 @@ pub mod zippel_side {
     use share::Ctx;
     use std::path::PathBuf;
     use zippel::{
-        CompileOptions, CompiledProtocol, CompiledProver, CompiledVerifier, ParsedModule,
+        CompileOptions, CompiledProtocol, CompiledProver, CompiledVerifier, ParsedSource,
     };
 
     /// The compiled Schnorr protocol. It takes no size parameters, so the only
@@ -46,8 +46,8 @@ pub mod zippel_side {
                 .join("..")
                 .join("examples/schnorr/schnorr.zippel");
             let ((prover, verifier), compile_time) = crate::sample_compile(|| {
-                let module = ParsedModule::load(&zippel_file).expect("parse protocol");
-                let protocol: CompiledProtocol<ArkBls12_381> = module
+                let source = ParsedSource::load(&zippel_file).expect("parse protocol");
+                let protocol: CompiledProtocol<ArkBls12_381> = source
                     .compile(&Ctx::new(), CompileOptions::default())
                     .expect("compile protocol");
                 (

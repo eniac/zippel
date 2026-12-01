@@ -137,7 +137,7 @@ impl<C: ArkConfig, H: DuplexSpongeInterface<U = u8> + Send> Run<'_, C, H> {
                 self.transcript.lock().unwrap().message(node, &value);
                 value
             }
-            Node::Inp(_) | Node::Rel(_) | Node::Arg(_, _, _, _, _) => {
+            Node::Inp(_) | Node::Rel(_) | Node::Arg(_, _, _, _) => {
                 unreachable!("marker {node:?} scheduled as a job")
             }
         };
@@ -174,7 +174,7 @@ impl<C: ArkConfig, H: DuplexSpongeInterface<U = u8> + Send> Run<'_, C, H> {
         let mut transcript = self.transcript.lock().unwrap();
         // Successors are sorted, so arguments are in node-index order.
         for &arg in self.graph.successors(node) {
-            if let Node::Arg(name, _, qual, _, kind) = &self.graph.dag[arg]
+            if let Node::Arg(name, _, qual, kind) = &self.graph.dag[arg]
                 && qual.is_instance()
                 && !matches!(kind, ArgKind::TranscriptInput)
             {
@@ -209,7 +209,7 @@ impl<C: ArkConfig, H: DuplexSpongeInterface<U = u8> + Send> Run<'_, C, H> {
                 }
                 // Each input feeds one `Arg` node (checked in
                 // `MutexGraph::new`).
-                Node::Arg(vid, _, _, _, _) => {
+                Node::Arg(vid, _, _, _) => {
                     let input = {
                         let mut inputs = self.inputs.lock().unwrap();
                         let input = inputs.remove(vid);

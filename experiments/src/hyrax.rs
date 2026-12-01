@@ -30,7 +30,7 @@ pub mod zippel_side {
     use std::collections::HashMap;
     use std::path::PathBuf;
     use zippel::{
-        CompileOptions, CompiledProtocol, CompiledProver, CompiledVerifier, ParsedModule,
+        CompileOptions, CompiledProtocol, CompiledProver, CompiledVerifier, ParsedSource,
     };
 
     /// A compiled Hyrax instance together with the fixed, seeded inputs it is
@@ -116,11 +116,11 @@ pub mod zippel_side {
             // graph→TDag work the runtime does) and excludes the actual
             // prove/verify execution.
             let ((prover, verifier), compile_time) = crate::sample_compile(|| {
-                let module = ParsedModule::load(zippel_path.clone()).expect("parse protocol");
+                let source = ParsedSource::load(zippel_path.clone()).expect("parse protocol");
                 let mut sizes = Ctx::new();
                 sizes.insert(&Tid::new("L"), &l);
                 sizes.insert(&Tid::new("M"), &m);
-                let protocol: CompiledProtocol<ArkBls12_381> = module
+                let protocol: CompiledProtocol<ArkBls12_381> = source
                     .compile(&sizes, CompileOptions::default())
                     .expect("compile protocol");
                 (

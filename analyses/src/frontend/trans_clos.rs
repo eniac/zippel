@@ -255,7 +255,7 @@ impl<C: ArkConfig + HasOpFactory> TransClos<C> {
             .input_args()
             .into_iter()
             .filter_map(|n| match &dag[n] {
-                Node::Arg(name, typ, qual, _dist, _kind) => {
+                Node::Arg(name, typ, qual, _kind) => {
                     if qual.is_instance() {
                         let var = Var::new_named(Ref(n), name.0.clone(), typ.clone(), *qual);
                         Some(var)
@@ -339,7 +339,7 @@ impl<C: ArkConfig + HasOpFactory> TransClos<C> {
         args.sort();
         args.into_iter()
             .filter_map(|n| match &dag[n] {
-                Node::Arg(name, typ, qual, _dist, _kind) => {
+                Node::Arg(name, typ, qual, _kind) => {
                     let var = Var::new_named(Ref(n), name.0.clone(), typ.clone(), *qual);
                     Some(var)
                 }
@@ -478,7 +478,7 @@ impl<C: ArkConfig + HasOpFactory> TransClos<C> {
                 let obin = self.trans_clos_op(dag, op.get().clone(), seen);
                 self.insert(named_var(dag, r, obin.typ(), *qualifier), obin, seen)
             }
-            Node::Arg(_, t, _, _, _) => Op::Ref(r, t.clone()),
+            Node::Arg(_, t, _, _) => Op::Ref(r, t.clone()),
             Node::Inp(_) | Node::Rel(_) => {
                 unreachable!("Input/relation marker should not be referenced directly")
             }
@@ -717,7 +717,7 @@ mod tests {
             .input_args()
             .into_iter()
             .filter(|n| match &g[*n] {
-                Node::Arg(_, _, qual, _, _) => qual.is_witness(),
+                Node::Arg(_, _, qual, _) => qual.is_witness(),
                 _ => false,
             })
             .collect();

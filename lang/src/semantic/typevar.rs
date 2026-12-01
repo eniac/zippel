@@ -6,6 +6,7 @@
 //! - Range bounds are valid (start <= end)
 //! - No circular references among typevar kinds
 
+use crate::ast::phase::Parsed;
 use std::collections::{BTreeSet, HashSet};
 use std::ops::Range;
 
@@ -21,21 +22,20 @@ use share::Ctx;
 // ── Simple diagnostics (derive) ────────────────────────────────────────
 
 /// E0006: Two or more typevars share the same name in one declaration.
-/// Uses the builder API because `spans` produces a variable number of
+/// Uses the builder API because `also` produces a variable number of
 /// secondary labels when a name appears 3+ times.
-/// The first occurrence is the primary span so labels render left-to-right.
-fn duplicate_typevar(name: &Tid, spans: &[Range<usize>]) -> Diagnostic {
-    let primary_span = spans.first().cloned().unwrap_or(0..0);
+/// The first declaration is the primary span so labels render left-to-right.
+fn duplicate_typevar(name: &Tid, first: &Range<usize>, also: &[Range<usize>]) -> Diagnostic {
     let mut d = Diagnostic::error(
         Phase::Semantic,
-        primary_span,
+        first.clone(),
         &format!("duplicate type variable `{name}`"),
     )
     .code("E0006")
     .primary_label(&format!("`{name}` first declared here"));
 
     // Subsequent declarations
-    for s in spans.iter().skip(1) {
+    for s in also {
         d = d.secondary_label(s.clone(), &format!("`{name}` also declared here"));
     }
 
@@ -61,14 +61,14 @@ struct InvalidRangeBounds {
 /// secondary labels.
 fn invalid_group_ref(
     ref_name: &Tid,
-    ref_spans: &[Range<usize>],
+    first: &Range<usize>,
+    also: &[Range<usize>],
     tv_name: &Tid,
     actual_kind: &str,
 ) -> Diagnostic {
-    let primary_span = ref_spans.first().cloned().unwrap_or(0..0);
     let mut d = Diagnostic::error(
         Phase::Semantic,
-        primary_span,
+        first.clone(),
         &format!("`{ref_name}` is not a Group"),
     )
     .code("E0004")
@@ -76,7 +76,7 @@ fn invalid_group_ref(
         "`{ref_name}` is {actual_kind}, but `{tv_name}` requires a Group"
     ));
 
-    for s in ref_spans.iter().skip(1) {
+    for s in also {
         d = d.secondary_label(s.clone(), &format!("`{ref_name}` also referenced here"));
     }
 
@@ -84,24 +84,24 @@ fn invalid_group_ref(
 }
 
 /// E0005: A group reference in a kind doesn't resolve to any declared typevar.
-/// Uses the builder API because `ref_spans` produces a variable number of
+/// Uses the builder API because `also` produces a variable number of
 /// secondary labels, and the replacement is conditional on `is_empty`.
 fn unresolved_group_ref(
     name: &Tid,
-    ref_spans: &[Range<usize>],
+    first: &Range<usize>,
+    also: &[Range<usize>],
     typevar_span: &Range<usize>,
     is_empty: bool,
 ) -> Diagnostic {
-    let primary_span = ref_spans.first().cloned().unwrap_or(0..0);
     let mut d = Diagnostic::error(
         Phase::Semantic,
-        primary_span,
+        first.clone(),
         &format!("unresolved group reference `{name}`"),
     )
     .code("E0005")
     .primary_label(&format!("`{name}` is not declared as a type variable"));
 
-    for s in ref_spans.iter().skip(1) {
+    for s in also {
         d = d.secondary_label(s.clone(), &format!("`{name}` also referenced here"));
     }
 
@@ -149,7 +149,7 @@ fn circular_typevar_ref(cycle: Vec<(Tid, Range<usize>)>, kinds: Vec<(Tid, String
 // ── Check function ─────────────────────────────────────────────────────
 
 /// Check type variable declarations in a signature.
-pub fn check_typevars(sig: &Sig<Size>) -> Vec<Diagnostic> {
+pub fn check_typevars(sig: &Sig<Parsed>) -> Vec<Diagnostic> {
     let mut errors = Vec::new();
     let typevars = &sig.typevars.node.0;
     let typevar_span = sig.typevars.span.clone();
@@ -159,19 +159,20 @@ pub fn check_typevars(sig: &Sig<Size>) -> Vec<Diagnostic> {
     // Collect all declaration spans per name, then emit one diagnostic per
     // duplicated name (first = "first declared here", second = primary,
     // 3+ = "also declared here").
-    let mut spans_by_name: Ctx<Tid, Vec<Range<usize>>> = Ctx::new();
+    // Per name: the first declaration and the later ones.
+    let mut spans_by_name: Ctx<Tid, (Range<usize>, Vec<Range<usize>>)> = Ctx::new();
     for tv in typevars {
         let name = &tv.node.id.node;
         let span = tv.node.id.span.clone();
-        if let Some(spans) = spans_by_name.get_mut(name) {
-            spans.push(span);
+        if let Some((_, also)) = spans_by_name.get_mut(name) {
+            also.push(span);
         } else {
-            spans_by_name.insert(name, &vec![span]);
+            spans_by_name.insert(name, &(span, Vec::new()));
         }
     }
-    for (name, spans) in spans_by_name.iter() {
-        if spans.len() > 1 {
-            errors.push(duplicate_typevar(name, spans));
+    for (name, (first, also)) in spans_by_name.iter() {
+        if !also.is_empty() {
+            errors.push(duplicate_typevar(name, first, also));
         }
     }
 
@@ -190,12 +191,15 @@ pub fn check_typevars(sig: &Sig<Size>) -> Vec<Diagnostic> {
 
     // 4. Check range bounds for Range kinds
     for tv in typevars {
-        if let Kind::Range(r) = &tv.node.kind {
+        // A kind's range always has a written start; only the `Fin<N>` shorthand omits it.
+        if let Kind::Range(r) = &tv.node.kind
+            && let Some(written_start) = &r.start
+        {
             // Only check literal bounds here. Symbolic sizes (e.g. `N: 0..M`
             // where M is another typevar) cannot be compared until size
             // resolution, which happens later during concretization.
-            let end_node = r.end.as_ref().map(|e| &e.node).unwrap_or(&r.start.node);
-            if let (Size::Lit(start), Size::Lit(end)) = (&r.start.node, end_node)
+            let end_node = r.end.as_ref().map_or(&written_start.node, |e| &e.node);
+            if let (Size::Lit(start), Size::Lit(end)) = (&written_start.node, end_node)
                 && start > end
             {
                 errors.push(
@@ -218,28 +222,30 @@ pub fn check_typevars(sig: &Sig<Size>) -> Vec<Diagnostic> {
 /// of the correct kind. Groups refs by name so that `Pairing<F, F>` emits
 /// one error (with multiple spans) instead of two identical errors.
 fn check_kind_refs(
-    tv: &TypeVar<Size>,
+    tv: &TypeVar<Parsed>,
     declared: &Ctx<Tid, &Kind<Size>>,
     typevar_span: &Range<usize>,
     is_empty: bool,
     errors: &mut Vec<Diagnostic>,
 ) {
-    // Collect all group refs from the kind, grouped by name.
-    let mut refs_by_name: Ctx<Tid, Vec<Range<usize>>> = Ctx::new();
+    // Collect all group refs from the kind, grouped by name: the first reference and the
+    // later ones.
+    let mut refs_by_name: Ctx<Tid, (Range<usize>, Vec<Range<usize>>)> = Ctx::new();
     for g in kind_group_refs_spanned(&tv.kind) {
-        if let Some(spans) = refs_by_name.get_mut(&g.node) {
-            spans.push(g.span.clone());
+        if let Some((_, also)) = refs_by_name.get_mut(&g.node) {
+            also.push(g.span.clone());
         } else {
-            refs_by_name.insert(&g.node, &vec![g.span.clone()]);
+            refs_by_name.insert(&g.node, &(g.span.clone(), Vec::new()));
         }
     }
 
-    for (ref_name, ref_spans) in refs_by_name.iter() {
+    for (ref_name, (first, also)) in refs_by_name.iter() {
         if let Some(kind) = declared.get(ref_name) {
             if !kind.is_group() {
                 errors.push(invalid_group_ref(
                     ref_name,
-                    ref_spans,
+                    first,
+                    also,
                     &tv.id.node,
                     &format!("a {kind}"),
                 ));
@@ -247,7 +253,8 @@ fn check_kind_refs(
         } else {
             errors.push(unresolved_group_ref(
                 ref_name,
-                ref_spans,
+                first,
+                also,
                 typevar_span,
                 is_empty,
             ));
@@ -272,7 +279,7 @@ fn kind_group_refs_spanned(kind: &Kind<Size>) -> Vec<&Spanned<Tid>> {
 /// `V: Pairing<G>` and `G: Pairing<V>`. We build a dependency graph where
 /// each typevar depends on the group references in its kind, then run DFS
 /// to find cycles.
-fn check_kind_cycles(typevars: &[Spanned<TypeVar<Size>>], errors: &mut Vec<Diagnostic>) {
+fn check_kind_cycles(typevars: &[Spanned<TypeVar<Parsed>>], errors: &mut Vec<Diagnostic>) {
     // Build dependency graph: typevar name → list of (referenced name, ref span)
     let mut deps: Ctx<Tid, Vec<(Tid, Range<usize>)>> = Ctx::new();
     let mut kind_strs: Ctx<Tid, String> = Ctx::new();

@@ -1,16 +1,16 @@
 //! Bounded size search, using compiler validation and resolved-call coverage.
 
+use crate::ast::phase::Parsed;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-use share::traversal::ToTraversal1;
 use share::{Ctx, Set};
 use thiserror::Error;
 
+use super::decl::DeclError;
 use super::exp::ExpTraversal;
-use super::module::{ExpandedModule, ExpansionFailure, UModule};
+use super::module::{ConcreteModule, ModuleError, ParsedModule};
 use super::{Sig, Size};
-use crate::ast::module::DeclId;
 use crate::diagnostic::{Diagnostic, Phase};
 use crate::id::{Tid, Vid};
 
@@ -107,7 +107,7 @@ struct Limits {
 struct InstanceId(usize);
 
 struct Source<'a> {
-    signature: &'a Sig<Size>,
+    signature: &'a Sig<Parsed>,
     /// Index shared by all source overloads with the same function/protocol name.
     group: usize,
     protocol: bool,
@@ -119,7 +119,7 @@ struct Sources<'a> {
 }
 
 impl<'a> Sources<'a> {
-    fn new(module: &'a UModule) -> Self {
+    fn new(module: &'a ParsedModule) -> Self {
         let mut group_ids = BTreeMap::<Vid, usize>::new();
         let declarations = module
             .iter()
@@ -181,7 +181,7 @@ impl<'a> Sources<'a> {
 /// failed assignment's stage and diagnostics. This does not establish whether sizes
 /// outside the bound would succeed or whether an error is size-independent.
 pub fn minimal_sizes(
-    module: &UModule,
+    module: &ParsedModule,
     fixed: &Ctx<Tid, usize>,
 ) -> Result<Ctx<Tid, usize>, SizeSearchError> {
     search_with_limits(
@@ -194,7 +194,7 @@ pub fn minimal_sizes(
     )
 }
 
-fn parameters(module: &UModule, fixed: &Ctx<Tid, usize>) -> (Ctx<Tid, usize>, Vec<Tid>) {
+fn parameters(module: &ParsedModule, fixed: &Ctx<Tid, usize>) -> (Ctx<Tid, usize>, Vec<Tid>) {
     let mentioned = RefCell::new(Set::new());
     let record = |size: Size| {
         let mut vars = mentioned.borrow_mut();
@@ -202,8 +202,19 @@ fn parameters(module: &UModule, fixed: &Ctx<Tid, usize>) -> (Ctx<Tid, usize>, Ve
         Ok::<_, ()>(size)
     };
     for (sig, body) in module.iter() {
-        let _ = sig.clone().traverse1(&mut &record);
-        let _ = body.clone().traverse_exp(&mut &record, &mut &record);
+        sig.for_each_size(module.aliases(), &mut |size| {
+            let _ = record(size.clone());
+        });
+        let _ = body.clone().traverse_exp::<Parsed, _>(
+            &mut &record,
+            &mut |size| record(size.node.clone()).map(|_| size),
+            &mut |range| {
+                for bound in range.bounds() {
+                    let _ = record(bound.node.clone());
+                }
+                Ok(range)
+            },
+        );
     }
     let mut base = fixed.clone();
     let mut searched = Vec::new();
@@ -222,7 +233,7 @@ fn parameters(module: &UModule, fixed: &Ctx<Tid, usize>) -> (Ctx<Tid, usize>, Ve
 }
 
 fn search_with_limits(
-    module: &UModule,
+    module: &ParsedModule,
     fixed: &Ctx<Tid, usize>,
     limits: Limits,
 ) -> Result<Ctx<Tid, usize>, SizeSearchError> {
@@ -280,24 +291,57 @@ enum CandidateFailure {
     Instances(usize),
 }
 
+/// Identity of a source declaration: its position in [`ParsedModule::iter`] order, independent of
+/// diagnostic locations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DeclId(usize);
+
+/// A candidate's concrete module, with the source declaration of each instance.
+struct ExpandedModule {
+    module: ConcreteModule,
+    origins: BTreeMap<super::sig::CSig, DeclId>,
+}
+
+/// `module` concretized at `sizes`, keeping only nonempty range assignments, and stopping
+/// once more than `max_instances` instances exist.
+fn expand(
+    module: &ParsedModule,
+    sizes: &Ctx<Tid, usize>,
+    max_instances: usize,
+) -> Result<ExpandedModule, CandidateFailure> {
+    let rejected =
+        |stage, error: ModuleError| CandidateFailure::Rejected(stage, vec![error.into()]);
+    module
+        .check_supplied_sizes(sizes)
+        .map_err(|error| rejected(SizeSearchStage::Concretization, error))?;
+    let mut instances = Vec::new();
+    let mut origins = BTreeMap::new();
+    for instance in module.instances(sizes, true) {
+        let (source, decl) = match instance {
+            Err(error @ ModuleError::DeclarationError(_, DeclError::SubstError(_))) => {
+                return Err(rejected(SizeSearchStage::Ranges, error));
+            }
+            _ if instances.len() == max_instances => {
+                return Err(CandidateFailure::Instances(instances.len()));
+            }
+            Err(error) => return Err(rejected(SizeSearchStage::Concretization, error)),
+            Ok(instance) => instance,
+        };
+        origins.insert(decl.sig.clone(), DeclId(source));
+        instances.push(decl);
+    }
+    let module = ConcreteModule::from_instances(instances)
+        .map_err(|error| rejected(SizeSearchStage::Concretization, error))?;
+    Ok(ExpandedModule { module, origins })
+}
+
 fn check_candidate(
-    module: &UModule,
+    module: &ParsedModule,
     sources: &Sources<'_>,
     sizes: &Ctx<Tid, usize>,
     max_instances: usize,
 ) -> Result<(), CandidateFailure> {
-    let expanded =
-        module
-            .expand(sizes, true, Some(max_instances))
-            .map_err(|failure| match failure {
-                ExpansionFailure::Substitutions(error) => {
-                    CandidateFailure::Rejected(SizeSearchStage::Ranges, vec![error.into()])
-                }
-                ExpansionFailure::Concretization(error) => {
-                    CandidateFailure::Rejected(SizeSearchStage::Concretization, vec![error.into()])
-                }
-                ExpansionFailure::Limit { expanded } => CandidateFailure::Instances(expanded),
-            })?;
+    let expanded = expand(module, sizes, max_instances)?;
     let instances: BTreeMap<_, _> = expanded
         .module
         .iter()
@@ -528,7 +572,7 @@ mod tests {
 
     #[test]
     fn candidate_budget_is_not_reported_as_exhaustion() {
-        let module = UModule::parse(
+        let module = ParsedModule::parse(
             r"
 proto p<F: Field, N: Size>(instance a: [F; N], instance b: [F; 17]) where dot(a, b) == a[0] {
     verify(dot(a, b) == a[0])
@@ -564,7 +608,7 @@ proto p<F: Field, N: Size>(instance a: [F; N], instance b: [F; 17]) where dot(a,
 
     #[test]
     fn exact_candidate_budget_can_complete_exhaustion() {
-        let module = UModule::parse(
+        let module = ParsedModule::parse(
             r"
 proto p<F: Field, N: Size>(instance a: [F; N], instance b: [F; 17]) where dot(a, b) == a[0] {
     verify(dot(a, b) == a[0])
@@ -597,7 +641,7 @@ proto p<F: Field, N: Size>(instance a: [F; N], instance b: [F; 17]) where dot(a,
             "fn f<F: Field, K: 0..{}>(instance a: [F; K+1]) -> F {{ a[0] }}\nproto p<F: Field, N: Size>(instance a: F) where a == a {{ verify(a == a) }}",
             usize::MAX
         );
-        let module = UModule::parse(&src).0.unwrap();
+        let module = ParsedModule::parse(&src).0.unwrap();
         let error = search_with_limits(
             &module,
             &Ctx::new(),

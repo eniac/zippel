@@ -62,11 +62,11 @@ use ark_std::UniformRand;
 use zippel::backend::{ArkBls12_381, ArkConfig, ArkGroupOps, Value};
 use zippel::share::Ctx;
 use zippel::analyses::GbBackendKind;
-use zippel::{Analysis, CompileOptions, ParsedModule, proof_size_bytes};
+use zippel::{Analysis, CompileOptions, ParsedSource, proof_size_bytes};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let module = ParsedModule::load("schnorr.zippel")?;
-    let protocol = module.compile::<ArkBls12_381>(&Ctx::new(), CompileOptions::default())?;
+    let source = ParsedSource::load("schnorr.zippel")?;
+    let protocol = source.compile::<ArkBls12_381>(&Ctx::new(), CompileOptions::default())?;
 
     let prover = protocol.project_prover();
     let verifier = protocol.project_verifier()?;
@@ -113,11 +113,13 @@ fn make_inputs() -> Vec<(&'static str, Value<ArkBls12_381>)> {
 }
 ```
 
-`ParsedModule::load` reads and parses the source. Calling
+`ParsedSource::load` reads and parses the source. Calling
 `compile::<ArkBls12_381>` chooses the curve and returns a joint
 `CompiledProtocol`. The first argument supplies concrete size parameters:
 Schnorr has none, so this example uses an empty `Ctx`.
-`CompileOptions::default()` selects the first protocol in the file.
+`CompileOptions::default()` selects the first protocol in the file; set
+`CompileOptions::protocol` to choose one by name. A protocol that does not exist
+fails with `CompileError::ProtocolNotFound`, which has no source diagnostics.
 
 `project_prover` builds a `CompiledProver`; `project_verifier` builds a
 `CompiledVerifier`, reporting source diagnostics if a verifier check depends on

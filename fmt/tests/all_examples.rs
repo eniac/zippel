@@ -14,7 +14,7 @@ fn round_trip_check(name: &str, src: &str) {
     let out1 = fmt(src);
     let out2 = fmt(&out1);
     assert_eq!(out1, out2, "{}: not idempotent", name);
-    let parse = |src: &str| lang::ast::UModule::parse(src).0.expect("parses");
+    let parse = |src: &str| lang::ast::ParsedModule::parse(src).0.expect("parses");
     assert!(
         parse(src) == parse(&out1),
         "{name}: formatting changed the module"

@@ -508,7 +508,7 @@ pub mod zippel_side {
     use std::collections::HashMap;
     use std::path::PathBuf;
     use zippel::{
-        CompileOptions, CompiledProtocol, CompiledProver, CompiledVerifier, ParsedModule,
+        CompileOptions, CompiledProtocol, CompiledProver, CompiledVerifier, ParsedSource,
     };
 
     /// A compiled zippel Groth16 protocol plus the size-invariant part of its
@@ -607,7 +607,7 @@ pub mod zippel_side {
             // would dominate verify time at large M+L.
 
             let ((prover, verifier), compile_time) = crate::sample_compile(|| {
-                let module = ParsedModule::load(
+                let source = ParsedSource::load(
                     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                         .join("..")
                         .join("examples/groth16/groth16.zippel"),
@@ -617,7 +617,7 @@ pub mod zippel_side {
                 sizes.insert(&Tid::new("M"), &translated.m);
                 sizes.insert(&Tid::new("L"), &translated.l);
                 sizes.insert(&Tid::new("H"), &translated.h_size);
-                let protocol: CompiledProtocol<ArkBls12_381> = module
+                let protocol: CompiledProtocol<ArkBls12_381> = source
                     .compile(&sizes, CompileOptions::default())
                     .expect("compile protocol");
                 (
@@ -1021,7 +1021,7 @@ mod cross_tests {
     use share::Ctx;
     use std::collections::HashMap;
     use std::path::PathBuf;
-    use zippel::{CompileOptions, CompiledProtocol, ParsedModule};
+    use zippel::{CompileOptions, CompiledProtocol, ParsedSource};
 
     /// Sweep used by both cross-tests. Capped at log_2 num_constraints = 6
     /// (= 64 constraints, M ≈ 65 inputs, L ≈ 128 witnesses) so each test
@@ -1036,12 +1036,12 @@ mod cross_tests {
         let zippel_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("..")
             .join("examples/groth16/groth16.zippel");
-        let module = ParsedModule::load(zippel_path).expect("parse protocol");
+        let source = ParsedSource::load(zippel_path).expect("parse protocol");
         let mut sizes = Ctx::new();
         sizes.insert(&Tid::new("M"), &t.m);
         sizes.insert(&Tid::new("L"), &t.l);
         sizes.insert(&Tid::new("H"), &t.h_size);
-        let protocol: CompiledProtocol<ArkBls12_381> = module
+        let protocol: CompiledProtocol<ArkBls12_381> = source
             .compile(&sizes, CompileOptions::default())
             .expect("compile protocol");
         protocol

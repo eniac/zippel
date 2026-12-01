@@ -35,17 +35,6 @@ impl Default for Tid {
     }
 }
 
-/// Arbitrary instance for Tid
-#[cfg(test)]
-use arbitrary::{Arbitrary, Unstructured};
-#[cfg(test)]
-impl<'a> Arbitrary<'a> for Tid {
-    fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
-        let c = u.int_in_range(0..=25)?;
-        Ok(Tid(format!("{}", (b'A' + c) as char)))
-    }
-}
-
 impl Tid {
     /// Wrap a string as a type identifier without freshening it.
     pub fn new(s: &str) -> Self {
@@ -78,15 +67,6 @@ impl From<String> for Vid {
 impl Default for Vid {
     fn default() -> Self {
         Vid("".to_string())
-    }
-}
-
-/// Arbitrary instance for Vid
-#[cfg(test)]
-impl<'a> Arbitrary<'a> for Vid {
-    fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
-        let c = u.int_in_range(0..=25)?;
-        Ok(Vid(format!("{}", (b'a' + c) as char)))
     }
 }
 

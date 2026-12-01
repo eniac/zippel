@@ -25,7 +25,7 @@ use rand::rngs::StdRng;
 use share::Ctx;
 use std::io::Write;
 use std::time::{Duration, Instant};
-use zippel::{CompileOptions, CompiledProver, ParsedModule};
+use zippel::{CompileOptions, CompiledProver, ParsedSource};
 
 type C = ArkBls12_381;
 
@@ -153,10 +153,10 @@ fn compile(source: &str, n: usize) -> (CompiledProver<C>, tempfile::NamedTempFil
         .tempfile()
         .expect("temp file");
     file.write_all(source.as_bytes()).expect("write protocol");
-    let module = ParsedModule::load(file.path()).expect("parse protocol");
+    let parsed = ParsedSource::load(file.path()).expect("parse protocol");
     let mut sizes = Ctx::new();
     sizes.insert(&Tid::new("N"), &n);
-    let protocol = module
+    let protocol = parsed
         .compile(&sizes, CompileOptions::default())
         .expect("compile protocol");
     (protocol.project_prover(), file)

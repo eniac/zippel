@@ -1,7 +1,7 @@
 use super::*;
 use backend::ArkBls12_381;
 use lang::{
-    ast::UModule,
+    ast::ParsedModule,
     id::{Tid, Vid},
 };
 use runtime::RuntimeError;
@@ -30,10 +30,10 @@ proto shapes<G: Group, F: Scalar<G>, N: Size>(witness v: [F; N], instance g: G) 
     let temp_dir = tempfile::tempdir().unwrap();
     let file_path = temp_dir.path().join("shapes.zippel");
     std::fs::write(&file_path, src).unwrap();
-    let module = ParsedModule::load(file_path).expect("parse protocol");
+    let source = ParsedSource::load(file_path).expect("parse protocol");
     let mut sizes = Ctx::new();
     sizes.insert(&Tid::new("N"), &4);
-    let protocol: CompiledProtocol<ArkBls12_381> = module
+    let protocol: CompiledProtocol<ArkBls12_381> = source
         .compile(&sizes, CompileOptions::default())
         .expect("compile protocol");
     let mut inputs = HashMap::new();
@@ -136,8 +136,8 @@ proto eq_proof<F: Field>(witness a: F, witness b: F) where a == b {
     let temp_dir = tempfile::tempdir().unwrap();
     let file_path = temp_dir.path().join("eq_proof_positive.zippel");
     std::fs::write(&file_path, src).unwrap();
-    let module = ParsedModule::load(file_path).expect("parse protocol");
-    let protocol: CompiledProtocol<ArkBls12_381> = module
+    let source = ParsedSource::load(file_path).expect("parse protocol");
+    let protocol: CompiledProtocol<ArkBls12_381> = source
         .compile(&Ctx::new(), CompileOptions::default())
         .expect("compile protocol");
     let prover = protocol.project_prover();
@@ -163,7 +163,7 @@ fn compile_src(src: &str) -> CompiledProtocol<ArkBls12_381> {
     let temp_dir = tempfile::tempdir().unwrap();
     let file_path = temp_dir.path().join("protocol.zippel");
     std::fs::write(&file_path, src).unwrap();
-    ParsedModule::load(file_path)
+    ParsedSource::load(file_path)
         .expect("parse protocol")
         .compile(&Ctx::new(), CompileOptions::default())
         .expect("compile protocol")
@@ -246,8 +246,8 @@ proto repro<F: Field>(witness s: F) where s == s {
     let temp_dir = tempfile::tempdir().unwrap();
     let file_path = temp_dir.path().join("issue_157_relogs.zippel");
     std::fs::write(&file_path, src).unwrap();
-    let module = ParsedModule::load(file_path).expect("parse protocol");
-    let protocol: CompiledProtocol<ArkBls12_381> = module
+    let source = ParsedSource::load(file_path).expect("parse protocol");
+    let protocol: CompiledProtocol<ArkBls12_381> = source
         .compile(&Ctx::new(), CompileOptions::default())
         .expect("compile protocol");
     let prover = protocol.project_prover();
@@ -289,8 +289,8 @@ proto bad_check<F: Field>(witness a: F, witness b: F, instance c: F) where a == 
     let temp_dir = tempfile::tempdir().unwrap();
     let file_path = temp_dir.path().join("bad_check_negative.zippel");
     std::fs::write(&file_path, src).unwrap();
-    let module = ParsedModule::load(file_path).expect("parse protocol");
-    let protocol: CompiledProtocol<ArkBls12_381> = module
+    let source = ParsedSource::load(file_path).expect("parse protocol");
+    let protocol: CompiledProtocol<ArkBls12_381> = source
         .compile(&Ctx::new(), CompileOptions::default())
         .expect("compile protocol");
     let prover = protocol.project_prover();
@@ -321,7 +321,7 @@ proto bad_check<F: Field>(witness a: F, witness b: F, instance c: F) where a == 
 const SCHNORR: &str = include_str!("../examples/schnorr/schnorr.zippel");
 
 fn schnorr() -> CompiledProtocol<ArkBls12_381> {
-    ParsedModule::parse("schnorr.zippel", SCHNORR)
+    ParsedSource::parse("schnorr.zippel", SCHNORR)
         .unwrap()
         .compile(&Ctx::new(), CompileOptions::default())
         .unwrap()
@@ -348,7 +348,7 @@ fn schnorr_inputs() -> Ctx<Vid, Value<ArkBls12_381>> {
 fn transcript_session_defaults_to_source_name_and_can_be_overridden() {
     let original = schnorr();
     assert_eq!(original.domain_separator_session(), "schnorr.zippel");
-    let relocated = ParsedModule::parse("relocated.zippel", SCHNORR)
+    let relocated = ParsedSource::parse("relocated.zippel", SCHNORR)
         .unwrap()
         .compile::<ArkBls12_381>(
             &Ctx::new(),
@@ -372,18 +372,18 @@ fn transcript_session_defaults_to_source_name_and_can_be_overridden() {
 #[test]
 fn parsed_source_compiles_without_a_file() {
     let dir = tempfile::tempdir().unwrap();
-    let module = ParsedModule::parse(
+    let source = ParsedSource::parse(
         dir.path().join("missing.zippel").display().to_string(),
         SCHNORR,
     )
     .unwrap();
-    let protocol = module
+    let protocol = source
         .compile::<ArkBls12_381>(&Ctx::new(), CompileOptions::default())
         .unwrap();
     let prover = protocol.project_prover();
     let verifier = protocol.project_verifier().unwrap();
     drop(protocol);
-    drop(module);
+    drop(source);
     let inputs = schnorr_inputs();
     for _ in 0..2 {
         let proof = prover.prove(inputs.clone()).unwrap();
@@ -393,7 +393,7 @@ fn parsed_source_compiles_without_a_file() {
 
 #[test]
 fn source_errors_return_diagnostics() {
-    let parse_error = ParsedModule::parse("invalid.zippel", "proto")
+    let parse_error = ParsedSource::parse("invalid.zippel", "proto")
         .err()
         .expect("parse error");
     assert!(!parse_error.diagnostics().is_empty());
@@ -401,20 +401,10 @@ fn source_errors_return_diagnostics() {
     let invalid_types = "proto mismatch<G: Group, F: Scalar<G>>(instance g: G, instance x: F) where 1 == 1 { verify(g == x) }";
     let missing_sizes =
         "proto sized<F: Field, N: Size>(instance v: [F; N]) where 1 == 1 { verify(v[0] == v[0]) }";
-    for (source, protocol) in [
-        (invalid_types, None),
-        (missing_sizes, None),
-        (SCHNORR, Some("missing")),
-    ] {
-        let module = ParsedModule::parse("invalid.zippel", source).unwrap();
-        let error = module
-            .compile::<ArkBls12_381>(
-                &Ctx::new(),
-                CompileOptions {
-                    protocol: protocol.map(str::to_owned),
-                    ..CompileOptions::default()
-                },
-            )
+    for source in [invalid_types, missing_sizes] {
+        let parsed = ParsedSource::parse("invalid.zippel", source).unwrap();
+        let error = parsed
+            .compile::<ArkBls12_381>(&Ctx::new(), CompileOptions::default())
             .err()
             .expect("compilation error");
         assert!(
@@ -425,6 +415,27 @@ fn source_errors_return_diagnostics() {
         );
         assert!(error.to_string().contains("invalid.zippel"));
     }
+}
+
+#[test]
+fn a_missing_protocol_is_reported_without_a_source_location() {
+    let error = ParsedSource::parse("schnorr.zippel", SCHNORR)
+        .unwrap()
+        .compile::<ArkBls12_381>(
+            &Ctx::new(),
+            CompileOptions {
+                protocol: Some("missing".to_owned()),
+                ..CompileOptions::default()
+            },
+        )
+        .err()
+        .expect("no protocol named `missing`");
+    assert!(
+        matches!(&error, CompileError::ProtocolNotFound { name } if name == "missing"),
+        "{error:?}"
+    );
+    assert!(error.diagnostics().is_empty());
+    assert_eq!(error.to_string(), "protocol `missing` not found");
 }
 
 /// Joint compilation succeeds before projection checks the verifier's visibility.
@@ -440,8 +451,8 @@ fn verifier_projection_returns_source_diagnostics_for_private_dependencies() {
             "r",
         ),
     ] {
-        let module = ParsedModule::parse("private.zippel", source).unwrap();
-        let protocol = module
+        let parsed = ParsedSource::parse("private.zippel", source).unwrap();
+        let protocol = parsed
             .compile::<ArkBls12_381>(&Ctx::new(), CompileOptions::default())
             .unwrap();
         let error = protocol
@@ -459,7 +470,7 @@ fn verifier_projection_returns_source_diagnostics_for_private_dependencies() {
 fn execution_matches_full_relation_lowering() {
     let exec = schnorr();
     let mut full = schnorr();
-    let (module, diagnostics) = UModule::parse(SCHNORR);
+    let (module, diagnostics) = ParsedModule::parse(SCHNORR);
     assert!(diagnostics.is_empty());
     let concrete = module.unwrap().concretize(&Ctx::new()).unwrap();
     let typed = concrete.typecheck().unwrap();
@@ -545,7 +556,7 @@ fn polynomials_over_different_numbers_of_variables_are_rejected() {
         ),
     ] {
         let source = polynomial_mix_source(helpers, sent, "y");
-        let compiled = ParsedModule::parse("mix.zippel", source)
+        let compiled = ParsedSource::parse("mix.zippel", source)
             .and_then(|m| m.compile::<ArkBls12_381>(&Ctx::new(), CompileOptions::default()));
         let Err(CompileError::Diagnostics { diagnostics, .. }) = compiled else {
             panic!("`{sent}` should not typecheck");

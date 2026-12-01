@@ -81,7 +81,15 @@ impl<'doc> Formatter<'doc, '_> {
     ) -> (TriviaGap, Doc<'doc>) {
         let alloc = self.alloc;
         let style = self.style;
-        let (start_gap, start_doc) = self.format_range_size(&range.start, end);
+        let Some(start) = &range.start else {
+            // The shorthand `Fin<N>`: only the end was written.
+            let last = range
+                .end
+                .as_ref()
+                .expect("the `Fin<N>` shorthand has an end");
+            return self.format_range_size(last);
+        };
+        let (start_gap, start_doc) = self.format_range_size(start);
         match (&range.step, &range.end) {
             (None, None) => (start_gap, start_doc),
             (Some(_), None) => unreachable!("a stepped range has an end"),
@@ -95,7 +103,7 @@ impl<'doc> Formatter<'doc, '_> {
                                 .advance_to_token(end, |token| matches!(token, Token::Comma)),
                             style,
                         );
-                        let (step_gap, step_doc) = self.format_range_size(step, end);
+                        let (step_gap, step_doc) = self.format_range_size(step);
                         alloc.concat([
                             comma,
                             alloc.text(","),
@@ -111,7 +119,7 @@ impl<'doc> Formatter<'doc, '_> {
                         .advance_to_token(end, |token| matches!(token, Token::DotDot)),
                     style,
                 );
-                let (last_gap, last_doc) = self.format_range_size(last, end);
+                let (last_gap, last_doc) = self.format_range_size(last);
                 let doc = alloc.concat([
                     start_doc,
                     step_doc,
@@ -125,12 +133,8 @@ impl<'doc> Formatter<'doc, '_> {
         }
     }
 
-    fn format_range_size(&mut self, size: &Spanned<Size>, end: usize) -> (TriviaGap, Doc<'doc>) {
-        if size.span.start == size.span.end {
-            self.format_size(&size.node, end)
-        } else {
-            self.format_size(&size.node, size.span.end)
-        }
+    fn format_range_size(&mut self, size: &Spanned<Size>) -> (TriviaGap, Doc<'doc>) {
+        self.format_size(&size.node, size.span.end)
     }
 }
 

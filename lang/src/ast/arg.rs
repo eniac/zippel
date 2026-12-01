@@ -1,80 +1,43 @@
+use crate::ast::phase::{Concrete, Parsed, Phase};
 use std::fmt;
 
-use crate::ast::Size;
+use crate::ast::item::TypeAliases;
+use crate::ast::range::RangeError;
+use crate::ast::size::EvalError;
 use crate::ast::spanned::Spanned;
 use crate::id::{Tid, TidSubst, Vid};
-use crate::typ::{Distribution, GTyp, Qualifier, Range, RangeTraversal, Typ, TypeInline};
+use crate::typ::{CTyp, Qualifier};
 use share::Ctx;
-use share::traversal::{ToTraversal1, ToTraversal2};
 
-/// `Arg` represents an argument in the Zippel language, including its identifier, type, and principals.
-///
-/// **Zippel Code:**
-/// ```zippel
-/// fn foo<Verifier>(a: F  & Verifier) { ... }
-/// ```
-///
-/// In this example, `a` is the identifier of the argument, `F` is the type and `Verifier` is
-/// the principal.
+/// An argument of a declaration: `[qualifier ]id: typ`, e.g. `witness x: F`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Arg<T, N> {
-    /// Visibility of the argument (`witness`, `local`, `extra`, `instance`);
-    /// the seed value for qualifier propagation over the DAG.
-    pub qualifier: Spanned<Qualifier>,
-    /// Whether the argument is assumed uniformly distributed; the seed value
-    /// for uniformity propagation.
-    pub distribution: Spanned<Distribution>,
+pub struct Arg<P: Phase> {
+    /// Who knows the argument (`witness`, `extra`, `instance`, or local when unwritten), in
+    /// the representation of phase `P`.
+    pub qualifier: P::Qualifier,
     /// The bound value variable.
     pub id: Spanned<Vid>,
-    /// Declared type of the argument, with size repr `N` and base-type tag `T`.
-    pub typ: Spanned<Typ<T, N>>,
+    /// Declared type of the argument, in the representation of phase `P`.
+    pub typ: Spanned<P::Typ>,
 }
 
 /// The argument list of a signature, in declaration order.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Args<T, N>(pub Vec<Spanned<Arg<T, N>>>);
+pub struct Args<P: Phase>(pub Vec<Spanned<Arg<P>>>);
 
-/// Generic typed argument
-pub type GArg<N> = Arg<Tid, N>;
-/// Argument list whose base types are `Tid` tags.
-pub type GArgs<N> = Args<Tid, N>;
+/// An argument as written.
+pub type UArg = Arg<Parsed>;
+/// Argument list of a freshly parsed declaration, as written.
+pub type UArgs = Args<Parsed>;
 
-/// Symbolically sized arg
-pub type UArg = Arg<Tid, Size>;
-/// Argument list of a freshly parsed declaration, with symbolic sizes.
-pub type UArgs = Args<Tid, Size>;
+/// An argument after concretization.
+pub type CArg = Arg<Concrete>;
+/// Argument list after concretization.
+pub type CArgs = Args<Concrete>;
 
-/// Concrete sized arg
-pub type CArg = Arg<Tid, usize>;
-/// Argument list after concretization, with `usize` sizes.
-pub type CArgs = Args<Tid, usize>;
-
-impl<T, N> Arg<T, N> {
-    /// Builds an argument with explicit visibility and distribution and
-    /// dummy (non-source) spans.
-    pub fn new(qualifier: Qualifier, distribution: Distribution, id: &str, typ: Typ<T, N>) -> Self {
-        Arg {
-            qualifier: Spanned::dummy(qualifier),
-            distribution: Spanned::dummy(distribution),
-            id: Spanned::dummy(Vid::new(id)),
-            typ: Spanned::dummy(typ),
-        }
-    }
-    /// Builds a public (`Instance`, nonuniform) argument with dummy spans;
-    /// the shorthand used when constructing signatures programmatically.
-    pub fn instance(id: &str, typ: Typ<T, N>) -> Self {
-        Arg {
-            qualifier: Spanned::dummy(Qualifier::Instance),
-            distribution: Spanned::dummy(Distribution::Nonuniform),
-            id: Spanned::dummy(Vid::new(id)),
-            typ: Spanned::dummy(typ),
-        }
-    }
-}
-
-impl<T, N> Args<T, N> {
+impl<P: Phase> Args<P> {
     /// Iterates over the arguments in declaration order.
-    pub fn iter(&self) -> std::slice::Iter<'_, Spanned<Arg<T, N>>> {
+    pub fn iter(&self) -> std::slice::Iter<'_, Spanned<Arg<P>>> {
         self.0.iter()
     }
     /// Number of arguments.
@@ -87,11 +50,7 @@ impl<T, N> Args<T, N> {
     }
     /// Collects the arguments into the variable context used by type
     /// inference, mapping each identifier to its declared type.
-    pub fn to_ctx(&self) -> Ctx<Vid, Typ<T, N>>
-    where
-        T: Clone,
-        N: Clone,
-    {
+    pub fn to_ctx(&self) -> Ctx<Vid, P::Typ> {
         self.0
             .iter()
             .map(|arg| (arg.node.id.node.clone(), arg.node.typ.node.clone()))
@@ -99,226 +58,154 @@ impl<T, N> Args<T, N> {
     }
 }
 
-impl<T, N> IntoIterator for Args<T, N> {
-    type Item = Spanned<Arg<T, N>>;
-    type IntoIter = std::vec::IntoIter<Spanned<Arg<T, N>>>;
+impl<P: Phase> IntoIterator for Args<P> {
+    type Item = Spanned<Arg<P>>;
+    type IntoIter = std::vec::IntoIter<Spanned<Arg<P>>>;
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
     }
 }
 
-impl<T, N> FromIterator<Spanned<Arg<T, N>>> for Args<T, N> {
-    fn from_iter<I: IntoIterator<Item = Spanned<Arg<T, N>>>>(iter: I) -> Self {
+impl<P: Phase> FromIterator<Spanned<Arg<P>>> for Args<P> {
+    fn from_iter<I: IntoIterator<Item = Spanned<Arg<P>>>>(iter: I) -> Self {
         Args(iter.into_iter().collect())
     }
 }
 
-impl<N: Clone> TidSubst for GArg<N> {
-    fn map_tids(&mut self, f: &dyn Fn(&Tid) -> Option<Tid>) {
-        self.typ.node.map_tids(f)
-    }
-}
-
-impl<N: Clone> TidSubst for GArgs<N> {
-    fn map_tids(&mut self, f: &dyn Fn(&Tid) -> Option<Tid>) {
-        self.0.iter_mut().for_each(|arg| arg.node.map_tids(f))
-    }
-}
-
-/// How to traverse the first type parameter `T` of [Arg<T, N>]
-impl<T: Clone, N: Clone> ToTraversal1<T> for Arg<T, N> {
-    type Output<Z> = Arg<Z, N>;
-    fn traverse1<Z: Clone, E>(
-        self,
-        f: &mut dyn FnMut(T) -> Result<Z, E>,
-    ) -> Result<Self::Output<Z>, E> {
-        let Arg {
-            qualifier,
-            distribution,
-            id,
-            typ,
-        } = self;
-        Ok(Arg {
-            qualifier,
-            distribution,
-            id,
-            typ: typ.traverse1(f)?,
-        })
-    }
-}
-
-/// How to traverse the second type parameter `N` of [Arg<T, N>]
-impl<T: Clone, N: Clone> ToTraversal2<N> for Arg<T, N> {
-    type Output<Z> = Arg<T, Z>;
-    fn traverse2<Z: Clone, E>(
-        self,
-        f: &mut dyn FnMut(N) -> Result<Z, E>,
-    ) -> Result<Self::Output<Z>, E> {
-        let Arg {
-            qualifier,
-            distribution,
-            id,
-            typ,
-        } = self;
-        Ok(Arg {
-            qualifier,
-            distribution,
-            id,
-            typ: typ.traverse2(f)?,
-        })
-    }
-}
-
-/// How to traverse the first type parameter `T` of [Args<T, N>]
-impl<T: Clone, N: Clone> ToTraversal1<T> for Args<T, N> {
-    type Output<Z> = Args<Z, N>;
-    fn traverse1<Z: Clone, E>(
-        self,
-        f: &mut dyn FnMut(T) -> Result<Z, E>,
-    ) -> Result<Self::Output<Z>, E> {
-        let mapped: Result<Vec<_>, E> = self
-            .0
-            .into_iter()
-            .map(|s| {
-                let node = s.node.traverse1(f)?;
-                Ok(Spanned::new(node, s.span))
-            })
-            .collect();
-        Ok(Args(mapped?))
-    }
-}
-
-/// How to traverse the second type parameter `N` of [Args<T, N>]
-impl<T: Clone, N: Clone> ToTraversal2<N> for Args<T, N> {
-    type Output<Z> = Args<T, Z>;
-    fn traverse2<Z: Clone, E>(
-        self,
-        f: &mut dyn FnMut(N) -> Result<Z, E>,
-    ) -> Result<Self::Output<Z>, E> {
-        let mapped: Result<Vec<_>, E> = self
-            .0
-            .into_iter()
-            .map(|s| {
-                let node = s.node.traverse2(f)?;
-                Ok(Spanned::new(node, s.span))
-            })
-            .collect();
-        Ok(Args(mapped?))
-    }
-}
-
-impl<T: Clone, N: Clone> RangeTraversal<N> for Arg<T, N> {
-    fn range_traverse<E>(
-        self,
-        f: &mut dyn FnMut(Range<N>) -> Result<Range<N>, E>,
-    ) -> Result<Self, E> {
-        Ok(Arg {
-            qualifier: self.qualifier,
-            distribution: self.distribution,
-            id: self.id,
-            typ: Spanned::new(self.typ.node.range_traverse(f)?, self.typ.span),
-        })
-    }
-}
-
-impl<T: Clone, N: Clone> RangeTraversal<N> for Args<T, N> {
-    fn range_traverse<E>(
-        self,
-        f: &mut dyn FnMut(Range<N>) -> Result<Range<N>, E>,
-    ) -> Result<Self, E> {
-        let mapped: Result<Vec<_>, E> = self
-            .0
-            .into_iter()
-            .map(|s| {
-                let node = s.node.range_traverse(f)?;
-                Ok(Spanned::new(node, s.span))
-            })
-            .collect();
-        Ok(Args(mapped?))
-    }
-}
-
-impl<N: Clone> TypeInline<N> for GArg<N> {
-    fn type_inline(self, ctx: &Ctx<Tid, GTyp<N>>) -> Self {
-        Arg {
-            typ: Spanned::new(self.typ.node.type_inline(ctx), self.typ.span),
-            ..self
-        }
-    }
-}
-
-impl<N: Clone> TypeInline<N> for GArgs<N> {
-    fn type_inline(self, ctx: &Ctx<Tid, GTyp<N>>) -> Self {
-        let mapped = self
-            .0
-            .into_iter()
-            .map(|s| Spanned::new(s.node.type_inline(ctx), s.span))
-            .collect();
-        Args(mapped)
-    }
-}
-
-impl<const L: usize, N, T> From<[Spanned<Arg<T, N>>; L]> for Args<T, N> {
-    fn from(args: [Spanned<Arg<T, N>>; L]) -> Self {
+impl<const L: usize, P: Phase> From<[Spanned<Arg<P>>; L]> for Args<P> {
+    fn from(args: [Spanned<Arg<P>>; L]) -> Self {
         Args(args.into_iter().collect())
     }
 }
 
-/// `[qualifier ][distribution ]id: typ`; qualifiers and distributions print their own
-/// trailing space.
-impl<T: fmt::Display, N: fmt::Display> fmt::Display for Arg<T, N> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{}{}{}: {}",
-            self.qualifier, self.distribution, self.id, self.typ
-        )
+impl UArg {
+    /// This argument with its type concretized at `sizes`; an unwritten qualifier becomes
+    /// [`Qualifier::Local`].
+    ///
+    /// # Errors
+    /// A size in the type does not evaluate under `sizes`.
+    pub fn concretize(
+        &self,
+        sizes: &Ctx<Tid, usize>,
+        aliases: &TypeAliases,
+    ) -> Result<CArg, EvalError> {
+        Ok(Arg {
+            qualifier: self.qualifier.as_ref().map_or(Qualifier::Local, |q| q.node),
+            id: self.id.clone(),
+            typ: Spanned::new(
+                self.typ.node.concretize(sizes, aliases)?,
+                self.typ.span.clone(),
+            ),
+        })
     }
 }
 
-impl<T: fmt::Display, N: fmt::Display> fmt::Display for Args<T, N> {
+impl UArgs {
+    /// Every argument concretized at `sizes`.
+    ///
+    /// # Errors
+    /// As [`UArg::concretize`].
+    pub fn concretize(
+        &self,
+        sizes: &Ctx<Tid, usize>,
+        aliases: &TypeAliases,
+    ) -> Result<CArgs, EvalError> {
+        self.0
+            .iter()
+            .map(|a| {
+                Ok(Spanned::new(
+                    a.node.concretize(sizes, aliases)?,
+                    a.span.clone(),
+                ))
+            })
+            .collect()
+    }
+}
+
+impl CArgs {
+    /// Checks every range in the argument types.
+    ///
+    /// # Errors
+    /// The first malformed range.
+    pub fn check_ranges(&self) -> Result<(), RangeError> {
+        self.0
+            .iter()
+            .try_for_each(|a| CTyp::check_ranges(&a.node.typ.node))
+    }
+}
+
+impl TidSubst for CArgs {
+    fn map_tids(&mut self, f: &dyn Fn(&Tid) -> Option<Tid>) {
+        self.0
+            .iter_mut()
+            .for_each(|arg| arg.node.typ.node.map_tids(f));
+    }
+}
+
+/// `[qualifier ]id: typ`, as written.
+impl fmt::Display for UArg {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(qualifier) = &self.qualifier {
+            write!(f, "{qualifier} ")?;
+        }
+        write!(f, "{}: {}", self.id, self.typ)
+    }
+}
+
+/// `[qualifier ]id: typ` in source syntax, which has no keyword for a local argument.
+impl fmt::Display for CArg {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if !self.qualifier.is_local() {
+            write!(f, "{} ", self.qualifier)?;
+        }
+        write!(f, "{}: {}", self.id, self.typ)
+    }
+}
+
+impl<P: Phase> fmt::Display for Args<P>
+where
+    Arg<P>: fmt::Display,
+{
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         crate::display::sep(f, &self.0, ", ")
     }
 }
 
-#[test]
-fn arg_traversal() {
-    use crate::ast::ExpLiteral;
-    let arg = GArg::new(
-        Qualifier::Instance,
-        Distribution::Uniform,
-        "a",
-        Typ::fin(Range {
-            start: Spanned::dummy(Size::Div(
-                Box::new(Spanned::dummy(Size::Var(Tid::from("N")))),
-                Box::new(Spanned::dummy(Size::lit(2))),
-            )),
-            step: None,
-            end: Some(Spanned::dummy(Size::Mul(
-                Box::new(Spanned::dummy(Size::Var(Tid::from("N")))),
-                Box::new(Spanned::dummy(Size::lit(2))),
-            ))),
-        }),
-    );
-    let result = arg
-        .traverse2(&mut |x| x.eval(&Ctx::singleton("N".into(), 2)))
-        .unwrap();
-    let expected = Arg::<Tid, usize>::new(
-        Qualifier::Instance,
-        Distribution::Uniform,
-        "a",
-        Typ::fin(Range {
-            start: Spanned::dummy(1),
-            step: None,
-            end: Some(Spanned::dummy(4)),
-        }),
-    );
-    assert_eq!(result.qualifier, expected.qualifier);
-    assert_eq!(result.distribution, expected.distribution);
-    assert_eq!(result.id, expected.id);
-    assert_eq!(
-        format!("{}", result.typ.node),
-        format!("{}", expected.typ.node)
-    );
+#[cfg(test)]
+mod tests {
+    use super::{CArg, UArg};
+    use crate::ast::item::TypeAliases;
+    use crate::ast::range::{CRange, Range};
+    use crate::ast::size::Size;
+    use crate::ast::{Parsed, Phase};
+    use crate::id::Tid;
+    use crate::testing::{concrete_instance_arg, dummy, instance_arg};
+    use crate::typ::{CTyp, UTyp};
+    use share::Ctx;
+
+    #[test]
+    fn arg_concretize() {
+        let n = || Box::new(dummy(Size::Var(Tid::from("N"))));
+        let two = || Box::new(dummy(Parsed::lit(2)));
+        let arg: UArg = instance_arg(
+            "a",
+            UTyp::Fin(Range {
+                start: Some(dummy(Size::Div(n(), two()))),
+                step: None,
+                end: Some(dummy(Size::Mul(n(), two()))),
+            }),
+        );
+        let result = arg
+            .concretize(&Ctx::singleton("N".into(), 2), &TypeAliases::default())
+            .unwrap();
+        let expected: CArg = concrete_instance_arg(
+            "a",
+            CTyp::Fin(CRange {
+                start: 1,
+                step: None,
+                end: Some(4),
+            }),
+        );
+        assert_eq!(result, expected);
+    }
 }

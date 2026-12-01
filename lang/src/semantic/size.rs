@@ -2,11 +2,12 @@
 //! declared in the typevar list.
 //!
 //! Size variables are `Size::Var(Tid)` values that appear in:
-//! - `Typ::Poly(_, shape)` — the polynomial's sizes
-//! - `Typ::Vec(_, N)` — vector length
-//! - `Typ::Fin(Range<N>)` — finite range
+//! - `UTyp::Poly(_, shape)` — the polynomial's sizes
+//! - `UTyp::Vec(_, N)` — vector length
+//! - `UTyp::Fin(Range<N>)` — finite range
 //! - `Range<N>` — range bounds in typevar kinds
 
+use crate::ast::phase::Parsed;
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -16,18 +17,18 @@ use crate::ast::spanned::Spanned;
 use crate::diagnostic::{Applicability, Diagnostic, Phase};
 use crate::id::Tid;
 use crate::typ::Kind;
-use crate::typ::{GTyp, Typ};
+use crate::typ::UTyp;
 
 /// E0003: Use of a size variable not declared in the typevar list.
-/// Uses the builder API because `use_spans` produces a variable number of
+/// Uses the builder API because `also` produces a variable number of
 /// secondary labels.
 fn unbound_size_var(
     name: &Tid,
-    use_spans: &[Range<usize>],
+    first: &Range<usize>,
+    also: &[Range<usize>],
     typevar_span: &Range<usize>,
     is_empty: bool,
 ) -> Diagnostic {
-    let primary_span = use_spans.first().cloned().unwrap_or(0..0);
     let replacement = if is_empty {
         format!("{name}: Size")
     } else {
@@ -37,7 +38,7 @@ fn unbound_size_var(
 
     let mut d = Diagnostic::error(
         Phase::Semantic,
-        primary_span,
+        first.clone(),
         &format!("unbound size variable `{name}`"),
     )
     .code("E0003")
@@ -49,7 +50,7 @@ fn unbound_size_var(
         Applicability::MachineApplicable,
     );
 
-    for s in use_spans.iter().skip(1) {
+    for s in also {
         d = d.secondary_label(s.clone(), &format!("`{name}` also used here"));
     }
 
@@ -58,7 +59,7 @@ fn unbound_size_var(
 
 /// Check that all size variables used in a signature's types are declared
 /// in the typevar list.
-pub fn check_size_binding(sig: &Sig<Size>) -> Vec<Diagnostic> {
+pub fn check_size_binding(sig: &Sig<Parsed>) -> Vec<Diagnostic> {
     // Collect declared typevar names
     let declared: Vec<Tid> = sig.typevars.node.ids();
     let typevar_span = sig.typevars.span.clone();
@@ -80,12 +81,8 @@ pub fn check_size_binding(sig: &Sig<Size>) -> Vec<Diagnostic> {
     // Check size vars in typevar kinds (e.g. Range bounds)
     for tv in &sig.typevars.node.0 {
         if let Kind::Range(r) = &tv.node.kind {
-            collect_size_vars_in_size(&r.start, &declared, &mut unbound);
-            if let Some(step) = &r.step {
-                collect_size_vars_in_size(step, &declared, &mut unbound);
-            }
-            if let Some(end) = &r.end {
-                collect_size_vars_in_size(end, &declared, &mut unbound);
+            for bound in r.bounds() {
+                collect_size_vars_in_size(bound, &declared, &mut unbound);
             }
         }
     }
@@ -94,48 +91,46 @@ pub fn check_size_binding(sig: &Sig<Size>) -> Vec<Diagnostic> {
     // diagnostic per name with "also used here" secondary labels.
     let mut errors = Vec::new();
     let mut seen: HashSet<Tid> = HashSet::new();
-    for (name, _) in &unbound {
+    for (i, (name, first)) in unbound.iter().enumerate() {
         if !seen.insert(name.clone()) {
             continue;
         }
-        let use_spans: Vec<Range<usize>> = unbound
+        let also: Vec<Range<usize>> = unbound[i + 1..]
             .iter()
             .filter(|(n, _)| n == name)
             .map(|(_, s)| s.clone())
             .collect();
-        errors.push(unbound_size_var(name, &use_spans, &typevar_span, is_empty));
+        errors.push(unbound_size_var(
+            name,
+            first,
+            &also,
+            &typevar_span,
+            is_empty,
+        ));
     }
 
     errors
 }
 
 /// Collect all `Size::Var` names used in a type and check they're declared.
-fn collect_size_vars_in_typ(
-    typ: &GTyp<Size>,
-    declared: &[Tid],
-    unbound: &mut Vec<(Tid, Range<usize>)>,
-) {
+fn collect_size_vars_in_typ(typ: &UTyp, declared: &[Tid], unbound: &mut Vec<(Tid, Range<usize>)>) {
     match typ {
-        Typ::Poly(_, shape) => {
+        UTyp::Poly(_, shape) => {
             for n in shape.sizes() {
                 collect_size_vars_in_size(n, declared, unbound);
             }
         }
-        Typ::Vec(inner, n) => {
+        UTyp::Vec(inner, n) => {
             collect_size_vars_in_size(n, declared, unbound);
             collect_size_vars_in_typ(&inner.node, declared, unbound);
         }
-        Typ::Base(_) | Typ::Unit | Typ::Bool | Typ::FieldLiteral => {}
-        Typ::Fin(r) => {
-            collect_size_vars_in_size(&r.start, declared, unbound);
-            if let Some(step) = &r.step {
-                collect_size_vars_in_size(step, declared, unbound);
-            }
-            if let Some(end) = &r.end {
-                collect_size_vars_in_size(end, declared, unbound);
+        UTyp::Base(_) | UTyp::Unit | UTyp::Bool => {}
+        UTyp::Fin(r) => {
+            for bound in r.bounds() {
+                collect_size_vars_in_size(bound, declared, unbound);
             }
         }
-        Typ::Record(fields) => {
+        UTyp::Record(fields) => {
             for (_, t) in fields.iter() {
                 collect_size_vars_in_typ(&t.node, declared, unbound);
             }

@@ -69,7 +69,7 @@ impl<C: ArkConfig + HasOpFactory> CompiledProver<C> {
             .input_args()
             .into_iter()
             .filter_map(|n| match &prover[n] {
-                Node::Arg(name, typ, _, _, ArgKind::Input) => Some((name, typ)),
+                Node::Arg(name, typ, _, ArgKind::Input) => Some((name, typ)),
                 _ => None,
             })
             .collect();
@@ -146,7 +146,7 @@ impl<C: ArkConfig + HasOpFactory> CompiledVerifier<C> {
             .input_args()
             .into_iter()
             .filter_map(|n| match &verifier[n] {
-                Node::Arg(name, typ, qual, _, ArgKind::Input) if qual.is_instance() => {
+                Node::Arg(name, typ, qual, ArgKind::Input) if qual.is_instance() => {
                     Some((name, typ))
                 }
                 _ => None,
@@ -166,7 +166,7 @@ impl<C: ArkConfig + HasOpFactory> CompiledVerifier<C> {
             .input_args()
             .into_iter()
             .filter_map(|n| match &verifier[n] {
-                Node::Arg(name, typ, _, _, ArgKind::TranscriptInput) => Some((name, typ)),
+                Node::Arg(name, typ, _, ArgKind::TranscriptInput) => Some((name, typ)),
                 _ => None,
             })
             .collect();

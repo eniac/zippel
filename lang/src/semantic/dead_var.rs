@@ -159,7 +159,6 @@ pub fn check_dead_variables(decl: &UDecl) -> Vec<Diagnostic> {
     let (relation, body) = match &decl.body {
         Body::Proto { relation, body } => (Some(relation), body.as_ref()),
         Body::Func { body } => (None, body.as_ref()),
-        Body::TypeAlias => return out,
     };
     // The arguments are in scope in both the relation and the body.
     let mut args: Vec<Binding> = decl

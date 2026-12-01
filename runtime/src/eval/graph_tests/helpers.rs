@@ -6,7 +6,7 @@ use backend::op::HasOpFactory;
 use backend::{ATyp, ArkBls12_381, ArkConfig, ArkScalarOps, Value};
 use graph::{ArgKind, Dep, GOp, Node, Op, Ref, UDag, mk};
 use lang::id::Vid;
-use lang::typ::{Distribution, Nothing, Qualifier};
+use lang::typ::{Nothing, Qualifier};
 use petgraph::graph::NodeIndex;
 use rand::rngs::ThreadRng;
 use share::Ctx;
@@ -35,13 +35,7 @@ impl<C: HasOpFactory> GraphBuilder<C> {
     pub fn add_input(&mut self, name: &str, typ: ATyp) -> Ref {
         let vid = Vid::from(name);
         let arg = self.dag.add_node(
-            Node::Arg(
-                vid,
-                typ,
-                Qualifier::Witness,
-                Distribution::Nonuniform,
-                ArgKind::Input,
-            ),
+            Node::Arg(vid, typ, Qualifier::Witness, ArgKind::Input),
             0..0,
         );
         self.dag.add_edge(self.input_node, arg, Dep::data());
@@ -158,7 +152,7 @@ fn execute_graph_inner<C: ArkConfig>(
     // Pre-populate env with input bindings: every Arg node referenced from
     // an Op gets resolved through `inputs[vid]`.
     for node_idx in dag.node_indices() {
-        if let Node::Arg(vid, _, _, _, _) = &dag[node_idx]
+        if let Node::Arg(vid, _, _, _) = &dag[node_idx]
             && let Some(val) = inputs.get(vid)
         {
             env.insert(Ref(node_idx), val.clone());
@@ -174,7 +168,7 @@ fn execute_graph_inner<C: ArkConfig>(
             continue;
         }
         match &dag[node_idx] {
-            Node::Inp(_) | Node::Rel(_) | Node::Arg(_, _, _, _, _) => {}
+            Node::Inp(_) | Node::Rel(_) | Node::Arg(_, _, _, _) => {}
             Node::Op(op, _) | Node::Transcr(op, _) => {
                 let mut check_sink = Vec::new();
                 let value = eval_op(op, &env, &mut rng, &mut check_sink)

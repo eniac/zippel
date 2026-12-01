@@ -3,6 +3,8 @@
 //! It holds the data structures that every stage of the compiler threads through
 //! itself: [`Ctx`] (the ordered map used for kind/function/variable environments),
 //! [`Set`], and [`Traversal`] (generic tree walkers used by the analyses).
+// Unit tests live in a `#[cfg(test)]` module, apart from the code they test.
+#![warn(clippy::tests_outside_test_module)]
 
 mod context;
 /// Assertion and unwrapping macros used across the workspace test suites.

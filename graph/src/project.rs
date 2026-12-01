@@ -1,7 +1,6 @@
 //! Prover, verifier and relation projections of a [`Dag`].
 
 use super::*;
-use lang::typ::Distribution;
 
 /// Methods requiring hash-consing (HasOpFactory)
 impl<C: HasOpFactory, A> Dag<C, A> {
@@ -216,7 +215,7 @@ impl<C: HasOpFactory, A> Dag<C, A> {
         selected.extend(
             self.input_args()
                 .into_iter()
-                .filter(|&n| matches!(&self[n], Node::Arg(_, _, qual, _, _) if qual.is_instance())),
+                .filter(|&n| matches!(&self[n], Node::Arg(_, _, qual, _) if qual.is_instance())),
         );
         selected.extend_from_slice(transcript);
         let mut retained: HashSet<_> = selected.iter().copied().collect();
@@ -268,7 +267,7 @@ impl<C: HasOpFactory, A> Dag<C, A> {
             for r in op.references() {
                 let target = r.node();
                 if self[target].is_input_arg()
-                    && let Node::Arg(name, _, qual, _, _) = &self[target]
+                    && let Node::Arg(name, _, qual, _) = &self[target]
                     && !qual.is_instance()
                 {
                     let (steps, check) = self.use_path(&via, n);
@@ -315,7 +314,7 @@ impl<C: HasOpFactory, A> Dag<C, A> {
         let mut taken = HashSet::new();
 
         for &n in selected {
-            if let Node::Arg(name, _, _, _, _) = &self[n] {
+            if let Node::Arg(name, _, _, _) = &self[n] {
                 let arg = verifier.add_weight(self.graph[n].clone());
                 verifier.add_edge(new_input, arg, Dep::data());
                 node_map.insert(n, arg);
@@ -336,7 +335,6 @@ impl<C: HasOpFactory, A> Dag<C, A> {
                     unique_name(&name, &mut taken),
                     typ.clone(),
                     Qualifier::Instance,
-                    Distribution::default(),
                     ArgKind::TranscriptInput,
                 ),
                 self.span(n),

@@ -1,6 +1,6 @@
 //! Long `let`/`<-`/`;` chains: stack use must not grow with statement count (issue #252).
 
-use lang::ast::{Body, Exp, UExpr, UModule};
+use lang::ast::{Body, Exp, ParsedModule, UExpr};
 use share::Ctx;
 
 /// A Schnorr-shaped proto whose body binds `a0..an` before the protocol messages.
@@ -26,7 +26,7 @@ fn long_body_checks_on_small_stack() {
     std::thread::Builder::new()
         .stack_size(2 << 20)
         .spawn(|| {
-            let (module, diags) = UModule::parse(&long_proto(1000));
+            let (module, diags) = ParsedModule::parse(&long_proto(1000));
             assert!(diags.is_empty(), "{diags:?}");
             let module = module
                 .expect("parses")
@@ -42,7 +42,7 @@ fn long_body_checks_on_small_stack() {
 
 /// The body of the only declaration in `src`.
 fn body(src: &str) -> UExpr {
-    let (module, diags) = UModule::parse(src);
+    let (module, diags) = ParsedModule::parse(src);
     assert!(diags.is_empty(), "{diags:?}");
     let module = module.expect("parses");
     let (_, body) = module.iter().next().expect("one declaration");

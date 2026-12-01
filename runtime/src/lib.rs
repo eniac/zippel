@@ -7,6 +7,8 @@
 //! Fiat-Shamir sponge operations (instance inputs, transcript messages,
 //! challenges) stay in transcript order so prover and verifier transcripts
 //! stay in lockstep.
+// Unit tests live in a `#[cfg(test)]` module, apart from the code they test.
+#![warn(clippy::tests_outside_test_module)]
 
 /// Typed failures raised while validating inputs or executing a graph.
 pub mod error;

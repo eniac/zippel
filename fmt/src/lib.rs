@@ -14,6 +14,8 @@
 //! `format_exp`) do NOT own their leading gap — they return it to the
 //! caller, who is responsible for formatting it with the appropriate
 //! `gap_*` function or `format_gap` call.
+// Unit tests live in a `#[cfg(test)]` module, apart from the code they test.
+#![warn(clippy::tests_outside_test_module)]
 
 mod ctx;
 mod decl;
@@ -28,7 +30,7 @@ mod typ;
 use std::borrow::Cow;
 
 use lang::diagnostic::Diagnostic;
-use lang::parser::parse_decls;
+use lang::parser::parse_items;
 
 pub use style::{Indent, Style};
 
@@ -41,11 +43,11 @@ pub fn format_source(src: &str) -> Result<String, Vec<Diagnostic>> {
 /// Format source text using an explicit style.
 /// Returns Err with parse diagnostics on parse failure.
 pub fn format_source_with_style(src: &str, style: &Style) -> Result<String, Vec<Diagnostic>> {
-    let (decls, errors) = parse_decls(src);
+    let (items, errors) = parse_items(src);
     if !errors.is_empty() {
         return Err(errors);
     }
-    Ok(decl::format_decls(&decls, src, style))
+    Ok(decl::format_items(&items, src, style))
 }
 
 /// Normalize CRLF and lone-CR line endings to LF.

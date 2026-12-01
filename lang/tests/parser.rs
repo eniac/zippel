@@ -6,7 +6,7 @@
 mod common;
 
 use common::{assert_snap, render_all};
-use lang::ast::module::UModule;
+use lang::ast::module::ParsedModule;
 use lang::ast::{Exp, Size};
 use lang::diagnostic::{Diagnostic, Severity};
 
@@ -27,7 +27,7 @@ fn parse_error_recovery_multiple() {
                fn g<F: Field>(instance a: F) -> F { a }\n\
                fn h<: Field>(instance a: F) -> F { a }";
     let rendered = render_all(src);
-    let (module, _) = UModule::parse(src);
+    let (module, _) = ParsedModule::parse(src);
     assert!(module.is_some(), "expected module to be built");
     assert_snap!(SNAP_DIR, "parse_error_recovery_multiple", rendered);
 }
@@ -162,7 +162,7 @@ fn body_with(exp: &str) -> String {
 
 /// The error diagnostics of parsing `src`, except the missing `proto` (E0001).
 fn parse_errors(src: &str) -> Vec<Diagnostic> {
-    let (_, diags) = UModule::parse(src);
+    let (_, diags) = ParsedModule::parse(src);
     diags
         .into_iter()
         .filter(|d| d.severity == Severity::Error && d.code.as_deref() != Some("E0001"))

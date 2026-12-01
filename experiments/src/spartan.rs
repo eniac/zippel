@@ -20,7 +20,7 @@ use share::Ctx;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use zippel::{
-    CompileOptions, CompiledProtocol, CompiledProver, CompiledVerifier, ParsedModule,
+    CompileOptions, CompiledProtocol, CompiledProver, CompiledVerifier, ParsedSource,
     proof_size_bytes,
 };
 
@@ -110,10 +110,10 @@ impl Setup {
         let (inputs, products) = make_inputs(m);
 
         let ((prover, verifier), compile_time) = crate::sample_compile(|| {
-            let module = ParsedModule::load(zippel_path.clone()).expect("parse protocol");
+            let source = ParsedSource::load(zippel_path.clone()).expect("parse protocol");
             let mut sizes = Ctx::new();
             sizes.insert(&Tid::new("M"), &m);
-            let protocol: CompiledProtocol<ArkCurve25519> = module
+            let protocol: CompiledProtocol<ArkCurve25519> = source
                 .compile(&sizes, CompileOptions::default())
                 .expect("compile protocol");
             (

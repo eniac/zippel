@@ -2,7 +2,7 @@ use num::{BigUint, ToPrimitive, Zero};
 use std::fmt;
 use thiserror::Error;
 
-use crate::ast::exp::{ExpLiteral, Precedence};
+use crate::ast::exp::Precedence;
 use crate::ast::spanned::Spanned;
 use crate::id::Tid;
 use share::{Ctx, Set};
@@ -12,7 +12,7 @@ use share::{Ctx, Set};
 ///
 /// Sizes are built from size-type variables (`Tid`, written with a leading
 /// uppercase letter in `.zippel` source) and literals, and are eliminated by
-/// [`Size::eval`] when a `UModule` is concretized into a `CModule`.
+/// [`Size::eval`] when a `ParsedModule` is concretized into a `ConcreteModule`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Size {
     /// A size-type variable, resolved from the substitution context at
@@ -58,13 +58,6 @@ pub enum EvalError {
     /// An exponent does not fit in `u32`.
     #[error("Size exponent exceeds u32 range: {0}")]
     ExponentOutOfRange(Size),
-}
-
-impl ExpLiteral for Size {
-    type Size = Size;
-    fn lit(value: usize) -> Self {
-        Size::Lit(value.into())
-    }
 }
 
 impl Size {
@@ -246,10 +239,18 @@ impl fmt::Display for Size {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ast::{Parsed, Phase};
+    use crate::testing::dummy;
     use arbitrary::{Arbitrary, Unstructured};
 
     fn varstr(v: &str) -> Size {
         Size::Var(Tid::from(v))
+    }
+
+    /// A one-letter size name, `A` to `Z`.
+    fn arb_tid(u: &mut Unstructured) -> arbitrary::Result<Tid> {
+        let letter = char::from(b'A' + u.int_in_range(0..=25)?);
+        Ok(Tid::from(letter.to_string().as_str()))
     }
 
     impl<'a> Arbitrary<'a> for Size {
@@ -258,27 +259,27 @@ mod tests {
                 let max_variant = if depth > 3 { 1 } else { 6 };
                 let variant = u.int_in_range(0..=max_variant)?;
                 Ok(match variant {
-                    0 => Size::Var(u.arbitrary()?),
+                    0 => Size::Var(arb_tid(u)?),
                     1 => Size::Lit(u.arbitrary::<u32>()?.into()),
                     2 => Size::Add(
-                        Box::new(Spanned::dummy(arb(u, depth + 1)?)),
-                        Box::new(Spanned::dummy(arb(u, depth + 1)?)),
+                        Box::new(dummy(arb(u, depth + 1)?)),
+                        Box::new(dummy(arb(u, depth + 1)?)),
                     ),
                     3 => Size::Sub(
-                        Box::new(Spanned::dummy(arb(u, depth + 1)?)),
-                        Box::new(Spanned::dummy(arb(u, depth + 1)?)),
+                        Box::new(dummy(arb(u, depth + 1)?)),
+                        Box::new(dummy(arb(u, depth + 1)?)),
                     ),
                     4 => Size::Mul(
-                        Box::new(Spanned::dummy(arb(u, depth + 1)?)),
-                        Box::new(Spanned::dummy(arb(u, depth + 1)?)),
+                        Box::new(dummy(arb(u, depth + 1)?)),
+                        Box::new(dummy(arb(u, depth + 1)?)),
                     ),
                     5 => Size::Div(
-                        Box::new(Spanned::dummy(arb(u, depth + 1)?)),
-                        Box::new(Spanned::dummy(arb(u, depth + 1)?)),
+                        Box::new(dummy(arb(u, depth + 1)?)),
+                        Box::new(dummy(arb(u, depth + 1)?)),
                     ),
                     6 => Size::Pow(
-                        Box::new(Spanned::dummy(arb(u, depth + 1)?)),
-                        Box::new(Spanned::dummy(arb(u, depth + 1)?)),
+                        Box::new(dummy(arb(u, depth + 1)?)),
+                        Box::new(dummy(arb(u, depth + 1)?)),
                     ),
                     _ => unreachable!(),
                 })
@@ -298,17 +299,14 @@ mod tests {
 
     #[test]
     fn test_free_vars_lit() {
-        let size = Size::lit(42);
+        let size = Parsed::lit(42);
         let vars = size.free_vars();
         assert!(vars.is_empty());
     }
 
     #[test]
     fn test_free_vars_add() {
-        let size = Size::Add(
-            Box::new(Spanned::dummy(varstr("N"))),
-            Box::new(Spanned::dummy(varstr("M"))),
-        );
+        let size = Size::Add(Box::new(dummy(varstr("N"))), Box::new(dummy(varstr("M"))));
         let vars = size.free_vars();
         assert_eq!(vars.len(), 2);
         assert!(vars.contains(&Tid::from("N")));
@@ -318,13 +316,13 @@ mod tests {
     #[test]
     fn test_free_vars_complex() {
         let size = Size::Mul(
-            Box::new(Spanned::dummy(Size::Add(
-                Box::new(Spanned::dummy(varstr("N"))),
-                Box::new(Spanned::dummy(Size::lit(2))),
+            Box::new(dummy(Size::Add(
+                Box::new(dummy(varstr("N"))),
+                Box::new(dummy(Parsed::lit(2))),
             ))),
-            Box::new(Spanned::dummy(Size::Div(
-                Box::new(Spanned::dummy(varstr("M"))),
-                Box::new(Spanned::dummy(varstr("K"))),
+            Box::new(dummy(Size::Div(
+                Box::new(dummy(varstr("M"))),
+                Box::new(dummy(varstr("K"))),
             ))),
         );
         let vars = size.free_vars();
@@ -337,7 +335,7 @@ mod tests {
     // Test eval
     #[test]
     fn test_eval_lit() {
-        let size = Size::lit(42);
+        let size = Parsed::lit(42);
         let ctx = Ctx::new();
         assert_eq!(size.eval(&ctx).unwrap(), 42);
     }
@@ -361,8 +359,8 @@ mod tests {
     #[test]
     fn test_eval_add() {
         let size = Size::Add(
-            Box::new(Spanned::dummy(Size::lit(5))),
-            Box::new(Spanned::dummy(Size::lit(10))),
+            Box::new(dummy(Parsed::lit(5))),
+            Box::new(dummy(Parsed::lit(10))),
         );
         let ctx = Ctx::new();
         assert_eq!(size.eval(&ctx).unwrap(), 15);
@@ -371,8 +369,8 @@ mod tests {
     #[test]
     fn test_eval_sub() {
         let size = Size::Sub(
-            Box::new(Spanned::dummy(Size::lit(10))),
-            Box::new(Spanned::dummy(Size::lit(3))),
+            Box::new(dummy(Parsed::lit(10))),
+            Box::new(dummy(Parsed::lit(3))),
         );
         let ctx = Ctx::new();
         assert_eq!(size.eval(&ctx).unwrap(), 7);
@@ -381,8 +379,8 @@ mod tests {
     #[test]
     fn test_eval_sub_underflow() {
         let size = Size::Sub(
-            Box::new(Spanned::dummy(Size::lit(3))),
-            Box::new(Spanned::dummy(Size::lit(10))),
+            Box::new(dummy(Parsed::lit(3))),
+            Box::new(dummy(Parsed::lit(10))),
         );
         let ctx = Ctx::new();
         let result = size.eval(&ctx);
@@ -395,8 +393,8 @@ mod tests {
     #[test]
     fn test_eval_mul() {
         let size = Size::Mul(
-            Box::new(Spanned::dummy(Size::lit(5))),
-            Box::new(Spanned::dummy(Size::lit(10))),
+            Box::new(dummy(Parsed::lit(5))),
+            Box::new(dummy(Parsed::lit(10))),
         );
         let ctx = Ctx::new();
         assert_eq!(size.eval(&ctx).unwrap(), 50);
@@ -405,8 +403,8 @@ mod tests {
     #[test]
     fn test_eval_div() {
         let size = Size::Div(
-            Box::new(Spanned::dummy(Size::lit(20))),
-            Box::new(Spanned::dummy(Size::lit(4))),
+            Box::new(dummy(Parsed::lit(20))),
+            Box::new(dummy(Parsed::lit(4))),
         );
         let ctx = Ctx::new();
         assert_eq!(size.eval(&ctx).unwrap(), 5);
@@ -415,8 +413,8 @@ mod tests {
     #[test]
     fn test_eval_div_zero() {
         let size = Size::Div(
-            Box::new(Spanned::dummy(Size::lit(10))),
-            Box::new(Spanned::dummy(Size::lit(0))),
+            Box::new(dummy(Parsed::lit(10))),
+            Box::new(dummy(Parsed::lit(0))),
         );
         let ctx = Ctx::new();
         let result = size.eval(&ctx);
@@ -426,8 +424,8 @@ mod tests {
     #[test]
     fn test_eval_pow() {
         let size = Size::Pow(
-            Box::new(Spanned::dummy(Size::lit(2))),
-            Box::new(Spanned::dummy(Size::lit(5))),
+            Box::new(dummy(Parsed::lit(2))),
+            Box::new(dummy(Parsed::lit(5))),
         );
         let ctx = Ctx::new();
         assert_eq!(size.eval(&ctx).unwrap(), 32);
@@ -436,11 +434,11 @@ mod tests {
     #[test]
     fn test_eval_complex() {
         let size = Size::Mul(
-            Box::new(Spanned::dummy(Size::Pow(
-                Box::new(Spanned::dummy(Size::lit(2))),
-                Box::new(Spanned::dummy(varstr("N"))),
+            Box::new(dummy(Size::Pow(
+                Box::new(dummy(Parsed::lit(2))),
+                Box::new(dummy(varstr("N"))),
             ))),
-            Box::new(Spanned::dummy(Size::lit(3))),
+            Box::new(dummy(Parsed::lit(3))),
         );
         let mut ctx = Ctx::new();
         ctx.insert(&Tid::from("N"), &4);
@@ -450,8 +448,8 @@ mod tests {
     #[test]
     fn test_eval_add_overflow() {
         let size = Size::Add(
-            Box::new(Spanned::dummy(varstr("N"))),
-            Box::new(Spanned::dummy(Size::lit(1))),
+            Box::new(dummy(varstr("N"))),
+            Box::new(dummy(Parsed::lit(1))),
         );
         let mut ctx = Ctx::new();
         ctx.insert(&Tid::from("N"), &usize::MAX);

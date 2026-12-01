@@ -1,9 +1,10 @@
 //! Size defaulting and size-concretization diagnostics.
 
+use lang::testing::dummy;
 mod common;
 
 use common::assert_snap;
-use lang::ast::{self, SizeRejection, SizeSearchError, UModule};
+use lang::ast::{self, ParsedModule, SizeRejection, SizeSearchError};
 use lang::diagnostic::{Diagnostic, render_diagnostic};
 use lang::id::Tid;
 use share::Ctx;
@@ -11,7 +12,7 @@ use share::Ctx;
 const SNAP_DIR: &str = "snapshots/concretize";
 
 fn minimal_sizes(src: &str, fixed: &[(&str, usize)]) -> Option<Vec<(String, usize)>> {
-    let module = UModule::parse(src).0.unwrap();
+    let module = ParsedModule::parse(src).0.unwrap();
     let mut ctx = Ctx::new();
     for (name, value) in fixed {
         ctx.insert(&Tid::new(name), value);
@@ -137,7 +138,7 @@ proto p<F: Field>(instance a: F) where a == a {
     verify(a == a)
 }
 ";
-    let module = UModule::parse(src).0.unwrap();
+    let module = ParsedModule::parse(src).0.unwrap();
     let sizes = Ctx::new();
     let e = module.concretize(&sizes).unwrap_err();
     let d = Diagnostic::from(e);
@@ -163,7 +164,7 @@ proto p<G: Group, F: Scalar<G>>(instance g: G) where g == g {
     verify(g == g)
 }
 ";
-    let module = UModule::parse(src).0.unwrap();
+    let module = ParsedModule::parse(src).0.unwrap();
     let e = module.concretize(&Ctx::new()).unwrap_err();
     let d = Diagnostic::from(e);
     assert_snap!(
@@ -178,7 +179,7 @@ fn a_protocol_with_an_unset_range_variable_is_ambiguous() {
     use lang::ast::module::ModuleError;
     use lang::id::Vid;
     let src = "proto p<F: Field, S: Size, N: 1..S>(instance a: [F; N]) where a == a {\n    verify(a == a)\n}\n";
-    let module = UModule::parse(src).0.unwrap();
+    let module = ParsedModule::parse(src).0.unwrap();
     let check = |pairs: &[(&str, usize)]| {
         let mut ctx = Ctx::new();
         for (name, value) in pairs {
@@ -218,7 +219,7 @@ fn a_protocol_with_an_unset_range_variable_is_ambiguous() {
 fn a_size_for_a_range_variable_is_rejected() {
     use lang::ast::module::ModuleError;
     let src = "proto p<F: Field, S: Size, N: 1..S>(instance a: [F; N]) where a == a {\n    verify(a == a)\n}\n";
-    let module = UModule::parse(src).0.unwrap();
+    let module = ParsedModule::parse(src).0.unwrap();
     let mut sizes = Ctx::new();
     sizes.insert(&Tid::new("S"), &4);
     sizes.insert(&Tid::new("N"), &2);
@@ -240,7 +241,7 @@ fn a_size_for_a_range_variable_is_rejected() {
 fn an_ambiguous_protocol_labels_each_expanded_range() {
     use lang::id::Vid;
     let src = "proto p<F: Field, N: 2..21, M: 1..3>(instance a: [F; N], instance b: [F; M]) where a == a {\n    verify(a == a)\n}\n";
-    let module = UModule::parse(src).0.unwrap();
+    let module = ParsedModule::parse(src).0.unwrap();
     let cmodule = module.concretize(&Ctx::new()).unwrap();
     let e =
         lang::semantic::check_protocol_instances(&module, &cmodule, &Vid::from("p"), &Ctx::new())
@@ -262,7 +263,7 @@ fn a_size_shared_with_a_range_variable_sets_only_the_size() {
         "    verify(a == a)\n",
         "}\n",
     );
-    let module = UModule::parse(src).0.unwrap();
+    let module = ParsedModule::parse(src).0.unwrap();
     let mut sizes = Ctx::new();
     sizes.insert(&Tid::new("N"), &3);
     let cmodule = module.concretize(&sizes).unwrap();
@@ -404,7 +405,7 @@ proto p<F: Field>(instance a: F, instance helper: Uni<F, 1>) where helper(a) == 
 #[test]
 fn failed_size_search_reports_range_rejection() {
     use lang::ast::SizeSearchStage;
-    let module = UModule::parse(&with_typevars("X: Size, M: X..X"))
+    let module = ParsedModule::parse(&with_typevars("X: Size, M: X..X"))
         .0
         .unwrap();
     let error = exhausted(ast::minimal_sizes(&module, &Ctx::new()).unwrap_err());
@@ -421,7 +422,7 @@ fn id<A: Group>(instance x: A) -> A { x }
 fn id<B: Group>(instance y: B) -> [B; 1] { [y] }
 proto p<G: Group, N: Size>(instance g: G) where g == g { verify(g == g) }
 ";
-    let module = UModule::parse(src).0.unwrap();
+    let module = ParsedModule::parse(src).0.unwrap();
     let error = exhausted(ast::minimal_sizes(&module, &Ctx::new()).unwrap_err());
     assert_eq!(error.stage, SizeSearchStage::Concretization);
     let expected = Diagnostic::from(module.concretize(&error.candidate).unwrap_err());
@@ -437,7 +438,7 @@ proto p<G: Group, F: Scalar<G>, N: Size>(instance x: F, instance g: G) where x =
     verify(x + g == g)
 }
 ";
-    let module = UModule::parse(src).0.unwrap();
+    let module = ParsedModule::parse(src).0.unwrap();
     let error = exhausted(ast::minimal_sizes(&module, &Ctx::new()).unwrap_err());
     assert_eq!(error.stage, SizeSearchStage::Typecheck);
     let expected = module
@@ -462,7 +463,7 @@ proto p<F: Field, N: Size>(instance a: [F; N], instance b: [F; 2]) where weights
     verify(weights(a) == dot(a, b))
 }
 ";
-    let module = UModule::parse(src).0.unwrap();
+    let module = ParsedModule::parse(src).0.unwrap();
     let error = exhausted(ast::minimal_sizes(&module, &Ctx::new()).unwrap_err());
     assert_eq!(error.stage, SizeSearchStage::Coverage);
     assert_eq!(error.candidate.get(&Tid::new("N")), Some(&2));
@@ -494,23 +495,26 @@ proto p<F: Field, N: Size>(instance x: F) where x == x { verify(x == x) }
 
 #[test]
 fn minimal_sizes_is_invariant_under_source_spans() {
-    use lang::ast::spanned::Spanned;
     let src = r"
 fn weights<F: Field>(instance x: [F; 1]) -> F { x[0] }
 fn weights<F: Field, K: 2..4>(instance x: [F; K]) -> F { weights(x[0..K-1]) + x[K-1] }
 proto p<F: Field, N: Size>(instance x: [F; N]) where weights(x) == weights(x) { verify(x == x) }
 ";
-    let module = UModule::parse(src).0.unwrap();
+    let module = ParsedModule::parse(src).0.unwrap();
     let expected = ast::minimal_sizes(&module, &Ctx::new()).unwrap();
     for span in [0..0, 100..200] {
         let decls = module
             .iter_decls()
             .map(|mut decl| {
                 decl.sig.name.span = span.clone();
-                Spanned::dummy(decl)
+                dummy(decl)
             })
             .collect();
-        let sizes = ast::minimal_sizes(&UModule::from_decls(decls), &Ctx::new()).unwrap();
+        let sizes = ast::minimal_sizes(
+            &ParsedModule::from_decls(decls, module.aliases().clone()),
+            &Ctx::new(),
+        )
+        .unwrap();
         assert_eq!(sizes, expected);
     }
 }
@@ -532,7 +536,7 @@ fn minimal_sizes_reports_singleton_end_overflow() {
         usize::MAX,
         with_typevars("N: Size")
     );
-    let module = UModule::parse(&src).0.unwrap();
+    let module = ParsedModule::parse(&src).0.unwrap();
     let error = exhausted(ast::minimal_sizes(&module, &Ctx::new()).unwrap_err());
     assert!(error.diagnostics[0].summary.contains("overflow"));
     assert!(module.concretize(&error.candidate).is_err());
@@ -545,7 +549,7 @@ fn minimal_sizes_checks_every_expansion_even_after_a_valid_one() {
 fn helper<F: Field, K: 2..4>(instance a: [F; K]) -> F { dot(a, [a[0], a[0]]) }
 proto p<F: Field, N: Size>(instance a: F) where a == a { verify(a == a) }
 ";
-    let module = UModule::parse(src).0.unwrap();
+    let module = ParsedModule::parse(src).0.unwrap();
     let rejection = exhausted(ast::minimal_sizes(&module, &Ctx::new()).unwrap_err());
     assert_eq!(rejection.stage, SizeSearchStage::Typecheck);
     assert!(
@@ -582,20 +586,23 @@ fn minimal_sizes_preserves_scope_for_polynomial_calls() {
 
 #[test]
 fn minimal_sizes_is_invariant_under_declaration_reordering() {
-    use lang::ast::spanned::Spanned;
     let src = r"
 fn weights<F: Field>(instance x: [F; 1]) -> F { x[0] }
 fn weights<F: Field, K: 2..4>(instance x: [F; K]) -> F { weights(x[0..K-1]) + x[K-1] }
 proto p<F: Field, N: Size>(instance x: [F; N]) where weights(x) == weights(x) { verify(x == x) }
 ";
-    let module = UModule::parse(src).0.unwrap();
+    let module = ParsedModule::parse(src).0.unwrap();
     let expected = ast::minimal_sizes(&module, &Ctx::new()).unwrap();
-    let decls = module.iter_decls().map(Spanned::dummy).collect::<Vec<_>>();
+    let decls = module.iter_decls().map(dummy).collect::<Vec<_>>();
     for start in 0..decls.len() {
         let mut reordered = decls.clone();
         reordered.rotate_left(start);
         assert_eq!(
-            ast::minimal_sizes(&UModule::from_decls(reordered), &Ctx::new()).unwrap(),
+            ast::minimal_sizes(
+                &ParsedModule::from_decls(reordered, module.aliases().clone()),
+                &Ctx::new()
+            )
+            .unwrap(),
             expected
         );
     }
@@ -608,7 +615,7 @@ fn minimal_sizes_rejects_a_later_empty_dependent_branch() {
 fn helper<F: Field, N: Size, K: 1..N, L: K..2>(instance x: [F; L]) -> F { x[0] }
 proto p<F: Field>(instance x: F) where x == x { verify(x == x) }
 ";
-    let module = UModule::parse(src).0.unwrap();
+    let module = ParsedModule::parse(src).0.unwrap();
     let fixed = Ctx::singleton(Tid::new("N"), 3);
     assert!(module.concretize(&fixed).unwrap().typecheck().is_ok());
     assert_eq!(
@@ -623,7 +630,7 @@ fn minimal_sizes_rejects_zero_steps_without_hanging() {
 fn helper<F: Field, N: Size, K: 0,N-1..3>(instance x: [F; K+1]) -> F { x[0] }
 proto p<F: Field>(instance x: F) where x == x { verify(x == x) }
 ";
-    let module = UModule::parse(src).0.unwrap();
+    let module = ParsedModule::parse(src).0.unwrap();
     let bad = Ctx::singleton(Tid::new("N"), 1);
     assert!(module.concretize(&bad).is_err());
     assert_eq!(minimal_sizes(src, &[]), sizes(&[("N", 2)]));
@@ -636,7 +643,7 @@ proto p<F: Field, X: Size, Y: Size>(instance a: [F; X], instance b: [F; Y]) wher
     verify(dot(a, b) == a[2])
 }
 ";
-    let module = UModule::parse(src).0.unwrap();
+    let module = ParsedModule::parse(src).0.unwrap();
     let mut candidates: Vec<_> = (1..=4).flat_map(|x| (1..=4).map(move |y| (x, y))).collect();
     candidates.sort_by_key(|&(x, y)| (x + y, x, y));
     let expected = candidates
@@ -679,7 +686,7 @@ proto p<F: Field, N: Size>(instance x: F) where x == x { verify(a(x) == x) }
     assert_eq!(minimal_sizes(src, &[]), sizes(&[("N", 1)]));
 
     let src = format!("fn b<F: Field>(instance x: [F; 2]) -> F {{ x[0] }}\n{src}");
-    let module = UModule::parse(&src).0.unwrap();
+    let module = ParsedModule::parse(&src).0.unwrap();
     let rejection = exhausted(ast::minimal_sizes(&module, &Ctx::new()).unwrap_err());
     assert_eq!(rejection.stage, ast::SizeSearchStage::Coverage);
     assert_eq!(rejection.diagnostics.len(), 1);

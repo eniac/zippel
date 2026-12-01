@@ -68,7 +68,6 @@ pub fn check_unused_functions(decls: &[Spanned<UDecl>]) -> Vec<Diagnostic> {
         let trees = match &decl.node.body {
             Body::Proto { relation, body } => vec![Some(relation), body.as_ref()],
             Body::Func { body } => vec![body.as_ref()],
-            Body::TypeAlias => vec![],
         };
         for tree in trees.into_iter().flatten() {
             collect_calls(tree.root(), &args, &mut called);

@@ -4,9 +4,10 @@
 //! matching every [`Exp`] variant, so a new variant, or a new binder, is a change here only.
 //! Walks keep their work on the heap, so they take bounded stack at any depth (issue #252).
 
+use crate::ast::phase::Phase;
 use std::collections::HashMap;
 
-use super::exp::{Exp, ExpLiteral};
+use super::exp::Exp;
 use super::spanned::Spanned;
 use super::{ExpId, ExpRef, Stmt};
 use crate::id::Vid;
@@ -83,7 +84,7 @@ macro_rules! each_child {
     };
 }
 
-impl<N: ExpLiteral> Exp<N> {
+impl<P: Phase> Exp<P> {
     /// Calls `f` on each direct subexpression of this node, in source order; a record's fields
     /// in field order.
     pub fn for_each_child(&self, mut f: impl FnMut(ExpId)) {
@@ -105,43 +106,43 @@ impl<N: ExpLiteral> Exp<N> {
 }
 
 /// One step of an [`ExpRef::walk`].
-pub enum Visit<'a, N: ExpLiteral> {
+pub enum Visit<'a, P: Phase> {
     /// A node, before its children.
-    Enter(ExpRef<'a, N>),
+    Enter(ExpRef<'a, P>),
     /// A statement, before its value is evaluated.
     EnterStmt(&'a Spanned<Stmt>),
     /// A statement, after its value is evaluated, before its binder comes into scope.
     LeaveStmt(&'a Spanned<Stmt>),
     /// A variable comes into scope, bound as [`Bound`] says. A matching [`Visit::Unbind`]
     /// ends it.
-    Bind(&'a Spanned<Vid>, Bound<'a, N>),
+    Bind(&'a Spanned<Vid>, Bound<'a, P>),
     /// A variable goes out of scope: its block, comprehension or `fun` is being left.
     /// Bindings end innermost first, before that node's [`Visit::Leave`].
     Unbind(&'a Spanned<Vid>),
     /// A node, after its children.
-    Leave(ExpRef<'a, N>),
+    Leave(ExpRef<'a, P>),
 }
 
 /// What a [`Visit::Bind`]'s variable is bound to.
-pub enum Bound<'a, N: ExpLiteral> {
+pub enum Bound<'a, P: Phase> {
     /// A statement's value: `let x = e;` or `x <- e;` binds `x` to `e`.
-    Value(ExpRef<'a, N>),
+    Value(ExpRef<'a, P>),
     /// Each element of a comprehension's domain: `[body for x in domain]`.
     Element {
         /// The comprehension.
-        map: ExpRef<'a, N>,
+        map: ExpRef<'a, P>,
         /// Its domain.
-        domain: ExpRef<'a, N>,
+        domain: ExpRef<'a, P>,
     },
     /// A variable of the polynomial a `fun` builds: `fun(x, y) => body`.
-    Param(ExpRef<'a, N>),
+    Param(ExpRef<'a, P>),
 }
 
 /// The walk of a tree: each node entered and left, its children in between in evaluation
 /// order, with variables bound and unbound where their scopes start and end (see
 /// [`ExpRef::walk`]).
-pub struct Walk<'a, N: ExpLiteral> {
-    root: ExpRef<'a, N>,
+pub struct Walk<'a, P: Phase> {
+    root: ExpRef<'a, P>,
     todo: Vec<Step<'a>>,
 }
 
@@ -164,13 +165,13 @@ enum BoundStep {
     Param(ExpId),
 }
 
-impl<'a, N: ExpLiteral> ExpRef<'a, N> {
+impl<'a, P: Phase> ExpRef<'a, P> {
     /// Walks the tree under this node: each node is entered, then its children are walked in
     /// evaluation order, then it is left. A comprehension's domain comes before its binder
     /// and body; a block's statements come in order, each with statement enter/leave events
     /// around its value, binding afterward only when something follows it. Each binding ends
     /// when the node that made it is left. [`InScope`] resolves names from these events.
-    pub fn walk(self) -> Walk<'a, N> {
+    pub fn walk(self) -> Walk<'a, P> {
         Walk {
             root: self,
             todo: vec![Step::Enter(self.id())],
@@ -179,7 +180,7 @@ impl<'a, N: ExpLiteral> ExpRef<'a, N> {
 
     /// This expression and all its subexpressions, in pre-order. Use [`Self::walk`] to also
     /// visit the statements a block owns.
-    pub fn subexps(self) -> impl Iterator<Item = ExpRef<'a, N>> {
+    pub fn subexps(self) -> impl Iterator<Item = ExpRef<'a, P>> {
         let mut todo = vec![self.id()];
         std::iter::from_fn(move || {
             let e = self.at(todo.pop()?);
@@ -191,7 +192,7 @@ impl<'a, N: ExpLiteral> ExpRef<'a, N> {
     }
 }
 
-impl<N: ExpLiteral> Walk<'_, N> {
+impl<P: Phase> Walk<'_, P> {
     /// Called right after a [`Visit::Enter`]: skips that node's children, so its
     /// [`Visit::Leave`] comes next.
     pub fn skip_children(&mut self) {
@@ -250,10 +251,10 @@ impl<N: ExpLiteral> Walk<'_, N> {
     }
 }
 
-impl<'a, N: ExpLiteral> Iterator for Walk<'a, N> {
-    type Item = Visit<'a, N>;
+impl<'a, P: Phase> Iterator for Walk<'a, P> {
+    type Item = Visit<'a, P>;
 
-    fn next(&mut self) -> Option<Visit<'a, N>> {
+    fn next(&mut self) -> Option<Visit<'a, P>> {
         loop {
             match self.todo.pop()? {
                 Step::Enter(id) => {
@@ -352,14 +353,16 @@ impl<'a, T> InScope<'a, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ast::{BinOp, Block, Exclusion, Exprs, Exps, Size, UExp, UExpr};
+    use crate::ast::Parsed;
+    use crate::ast::{BinOp, Block, Exclusion, Exprs, Exps, UExp, UExpr};
     use crate::id::Tid;
+    use crate::testing::dummy;
     use share::Ctx;
 
     /// One node of every variant with children, over distinct leaves.
-    fn every_parent() -> (Exprs<Size>, Vec<ExpId>) {
+    fn every_parent() -> (Exprs<Parsed>, Vec<ExpId>) {
         let mut exprs = Exprs::new();
-        let leaf = |exprs: &mut Exprs<Size>| exprs.push(UExp::Unit, 0..0);
+        let leaf = |exprs: &mut Exprs<Parsed>| exprs.push(UExp::Unit, 0..0);
         let [a, b, c] = [leaf(&mut exprs), leaf(&mut exprs), leaf(&mut exprs)];
         let x = || Spanned::new(Vid::new("x"), 0..0);
         let t = || Spanned::new(Tid::new("F"), 0..0);
@@ -394,7 +397,7 @@ mod tests {
         let mut ids: Vec<ExpId> = nodes.into_iter().map(|n| exprs.push(n, 0..0)).collect();
         let stmts = vec![Stmt::Let(x(), a), Stmt::Log(x(), b), Stmt::Discard(c)]
             .into_iter()
-            .map(Spanned::dummy)
+            .map(dummy)
             .collect();
         ids.push(exprs.push(
             UExp::Block(Block {
@@ -483,7 +486,7 @@ mod tests {
     #[test]
     fn each_binding_says_what_it_binds_to() {
         let t = tree("let x = a; let y = [x for z in [a]]; fun(p, q) => p * q * y");
-        let kind = |e: ExpRef<'_, Size>| match e.node() {
+        let kind = |e: ExpRef<'_, Parsed>| match e.node() {
             Exp::Var(v) => format!("var {}", v.node.0),
             Exp::Vec(_) => "vector".into(),
             Exp::Map(..) => "map".into(),
@@ -668,7 +671,7 @@ mod tests {
     #[test]
     fn walks_take_no_stack_per_level() {
         // Deeper than any stack would hold recursion over.
-        let mut exprs: Exprs<Size> = Exprs::new();
+        let mut exprs: Exprs<Parsed> = Exprs::new();
         let mut e = exprs.push(UExp::Unit, 0..0);
         for _ in 0..1_000_000 {
             e = exprs.push(UExp::Neg(e), 0..0);

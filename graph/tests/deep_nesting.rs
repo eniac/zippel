@@ -3,7 +3,7 @@
 
 use backend::ArkBls12_381;
 use graph::{Relations, UDags};
-use lang::ast::UModule;
+use lang::ast::ParsedModule;
 use share::Ctx;
 
 /// Nesting depth of each expression.
@@ -28,7 +28,7 @@ fn module_compiles_on_small_stack(src: String) {
     std::thread::Builder::new()
         .stack_size(2 << 20)
         .spawn(move || {
-            let (module, diags) = UModule::parse(&src);
+            let (module, diags) = ParsedModule::parse(&src);
             assert!(diags.is_empty(), "{diags:?}");
             let module = module
                 .expect("parses")
@@ -91,7 +91,7 @@ fn deep_type_error_is_reported() {
     std::thread::Builder::new()
         .stack_size(2 << 20)
         .spawn(move || {
-            let (module, diags) = UModule::parse(&src);
+            let (module, diags) = ParsedModule::parse(&src);
             assert!(diags.is_empty(), "{diags:?}");
             let module = module
                 .expect("parses")

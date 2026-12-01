@@ -4,7 +4,7 @@
 mod common;
 
 use common::assert_snap;
-use lang::ast::module::UModule;
+use lang::ast::module::ParsedModule;
 use lang::diagnostic::{Severity, render_diagnostic};
 use share::Ctx;
 
@@ -12,7 +12,7 @@ const SNAP_DIR: &str = "snapshots/generic_calls";
 
 /// The rendered type errors of `src`, joined; empty when it type-checks.
 fn type_errors(src: &str) -> String {
-    let (module, diags) = UModule::parse(src);
+    let (module, diags) = ParsedModule::parse(src);
     assert!(
         diags.iter().all(|d| d.severity == Severity::Warning),
         "expected no parse/semantic errors: {diags:?}"

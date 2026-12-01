@@ -30,7 +30,7 @@ pub mod zippel_side {
     use share::Ctx;
     use std::path::PathBuf;
     use zippel::{
-        CompileOptions, CompiledProtocol, CompiledProver, CompiledVerifier, ParsedModule,
+        CompileOptions, CompiledProtocol, CompiledProver, CompiledVerifier, ParsedSource,
     };
 
     /// A compiled sumcheck instance, reusable across `time_protocol` calls.
@@ -57,7 +57,7 @@ pub mod zippel_side {
         /// checked, or lowered to a graph for these sizes.
         pub fn new(num_vars: usize, max_degree: usize) -> Self {
             let ((prover, verifier), compile_time) = crate::sample_compile(|| {
-                let module = ParsedModule::load(
+                let source = ParsedSource::load(
                     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                         .join("..")
                         .join("examples/sumcheck/sumcheck.zippel"),
@@ -66,7 +66,7 @@ pub mod zippel_side {
                 let mut sizes = Ctx::new();
                 sizes.insert(&Tid::new("NUM_VARS_CONST"), &num_vars);
                 sizes.insert(&Tid::new("MAX_DEGREE_CONST"), &max_degree);
-                let protocol: CompiledProtocol<ArkBls12_381> = module
+                let protocol: CompiledProtocol<ArkBls12_381> = source
                     .compile(&sizes, CompileOptions::default())
                     .expect("compile protocol");
                 (
@@ -84,7 +84,7 @@ pub mod zippel_side {
             }
         }
 
-        /// Wall-time spent in `ParsedModule::compile` for this instance:
+        /// Wall-time spent in `ParsedSource::compile` for this instance:
         /// parsing, type checking, and graph construction only.
         pub fn compile_time(&self) -> Vec<std::time::Duration> {
             self.compile_time.clone()

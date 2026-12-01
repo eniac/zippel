@@ -15,6 +15,8 @@
 
 #![feature(deref_patterns)]
 #![allow(clippy::result_large_err)]
+// Unit tests live in a `#[cfg(test)]` module, apart from the code they test.
+#![warn(clippy::tests_outside_test_module)]
 
 #[cfg(test)]
 extern crate self as analyses;

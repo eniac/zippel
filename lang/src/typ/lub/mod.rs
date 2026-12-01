@@ -5,10 +5,9 @@ mod tests;
 pub use error::{LubError, describe_bin};
 
 use crate::ast::BinOp;
-use crate::ast::range::Range;
-use crate::ast::spanned::Spanned;
+use crate::ast::range::CRange;
 use crate::id::Tid;
-use crate::typ::{CKind, CTyp, CTypeVar, Kind, Nothing, PolyTyp};
+use crate::typ::{CKind, CTyp, Nothing, PolyTyp};
 use share::Ctx;
 
 /// Instances of this trait can be added, multiplied, divided, exp'd and dot product'd together, generating constraints and type errors
@@ -117,8 +116,8 @@ where
     }
 }
 
-/// Least-upper bounds for [Range] overapproximate sets of integers
-impl Lub for Range<usize> {
+/// Least-upper bounds for [`CRange`] overapproximate sets of integers
+impl Lub for CRange {
     type Context = Nothing;
     fn lub_equ(a: &Self, b: &Self, _: &Nothing) -> Result<Self, LubError> {
         // Validate ranges
@@ -132,7 +131,7 @@ impl Lub for Range<usize> {
         let new_end = std::cmp::max(a.end(), b.end());
         let new_step = num::integer::gcd(a.step(), b.step());
 
-        Ok(Range::from_raw(new_start, new_step, new_end))
+        Ok(CRange::from_raw(new_start, new_step, new_end))
     }
 
     fn lub_add(a: &Self, b: &Self, _: &Nothing) -> Result<Self, LubError> {
@@ -242,6 +241,11 @@ impl Lub for Range<usize> {
         Err(LubError::and(&a, &b))
     }
 }
+/// A base type with its kind, as type errors print it (`F: Field`).
+fn kinded(t: &Tid, kind: &CKind) -> String {
+    format!("{t}: {kind}")
+}
+
 impl Lub for Tid {
     type Context = Ctx<Tid, CKind>;
     /// Can the two kinds be unified into one kind that describes both?
@@ -251,17 +255,20 @@ impl Lub for Tid {
         let kb = ctx.get(b).ok_or(LubError::kind_not_found(b))?;
 
         match (ka, kb) {
-            (Kind::Field, Kind::Field) if a == b => Ok(a.clone()),
-            (Kind::Group, Kind::Group) if a == b => Ok(a.clone()),
-            (Kind::Scalar(g1), Kind::Scalar(g2)) if g1 == g2 => Ok(a.clone()),
-            (Kind::Pairing(g1, g2), Kind::Pairing(h1, h2)) if a == b && g1 == h1 && g2 == h2 => {
+            (CKind::Field, CKind::Field) if a == b => Ok(a.clone()),
+            (CKind::Group, CKind::Group) if a == b => Ok(a.clone()),
+            (CKind::Scalar(g1), CKind::Scalar(g2)) if g1 == g2 => Ok(a.clone()),
+            (CKind::Pairing(g1, g2), CKind::Pairing(h1, h2)) if a == b && g1 == h1 && g2 == h2 => {
                 Ok(a.clone())
             }
             // Range kinds should be substituted at this point
-            (Kind::Range(_), _) | (_, Kind::Range(_)) | (Kind::SizeVar, _) | (_, Kind::SizeVar) => {
+            (CKind::Range(_), _)
+            | (_, CKind::Range(_))
+            | (CKind::SizeVar, _)
+            | (_, CKind::SizeVar) => {
                 unreachable!()
             }
-            (_, _) => Err(LubError::equ(&CTypeVar::new(a, ka), &CTypeVar::new(b, kb))),
+            (_, _) => Err(LubError::equ(&kinded(a, ka), &kinded(b, kb))),
         }
     }
 
@@ -272,17 +279,20 @@ impl Lub for Tid {
         let kb = ctx.get(b).ok_or(LubError::kind_not_found(b))?;
 
         match (ka, kb) {
-            (Kind::Field, Kind::Field) if a == b => Ok(a.clone()),
-            (Kind::Group, Kind::Group) if a == b => Ok(a.clone()),
-            (Kind::Scalar(g1), Kind::Scalar(g2)) if g1 == g2 => Ok(a.clone()),
-            (Kind::Pairing(g1, g2), Kind::Pairing(h1, h2)) if a == b && g1 == h1 && g2 == h2 => {
+            (CKind::Field, CKind::Field) if a == b => Ok(a.clone()),
+            (CKind::Group, CKind::Group) if a == b => Ok(a.clone()),
+            (CKind::Scalar(g1), CKind::Scalar(g2)) if g1 == g2 => Ok(a.clone()),
+            (CKind::Pairing(g1, g2), CKind::Pairing(h1, h2)) if a == b && g1 == h1 && g2 == h2 => {
                 Ok(a.clone())
             }
             // Range kinds should be substituted at this point
-            (Kind::Range(_), _) | (_, Kind::Range(_)) | (Kind::SizeVar, _) | (_, Kind::SizeVar) => {
+            (CKind::Range(_), _)
+            | (_, CKind::Range(_))
+            | (CKind::SizeVar, _)
+            | (_, CKind::SizeVar) => {
                 unreachable!()
             }
-            (_, _) => Err(LubError::add(&CTypeVar::new(a, ka), &CTypeVar::new(b, kb))),
+            (_, _) => Err(LubError::add(&kinded(a, ka), &kinded(b, kb))),
         }
     }
 
@@ -293,17 +303,20 @@ impl Lub for Tid {
         let kb = ctx.get(b).ok_or(LubError::kind_not_found(b))?;
 
         match (ka, kb) {
-            (Kind::Field, Kind::Field) if a == b => Ok(a.clone()),
-            (Kind::Scalar(g1), Kind::Scalar(g2)) if g1 == g2 => Ok(a.clone()),
-            (Kind::Group, Kind::Group) if a == b => Ok(a.clone()),
-            (Kind::Pairing(g1, g2), Kind::Pairing(h1, h2)) if a == b && g1 == h1 && g2 == h2 => {
+            (CKind::Field, CKind::Field) if a == b => Ok(a.clone()),
+            (CKind::Scalar(g1), CKind::Scalar(g2)) if g1 == g2 => Ok(a.clone()),
+            (CKind::Group, CKind::Group) if a == b => Ok(a.clone()),
+            (CKind::Pairing(g1, g2), CKind::Pairing(h1, h2)) if a == b && g1 == h1 && g2 == h2 => {
                 Ok(a.clone())
             }
             // Range kinds should be substituted at this point
-            (Kind::Range(_), _) | (_, Kind::Range(_)) | (Kind::SizeVar, _) | (_, Kind::SizeVar) => {
+            (CKind::Range(_), _)
+            | (_, CKind::Range(_))
+            | (CKind::SizeVar, _)
+            | (_, CKind::SizeVar) => {
                 unreachable!()
             }
-            (_, _) => Err(LubError::sub(&CTypeVar::new(a, ka), &CTypeVar::new(b, kb))),
+            (_, _) => Err(LubError::sub(&kinded(a, ka), &kinded(b, kb))),
         }
     }
 
@@ -313,36 +326,39 @@ impl Lub for Tid {
         let kb = ctx.get(b).ok_or(LubError::kind_not_found(b))?;
 
         match (ka, kb) {
-            (Kind::Field, Kind::Field) if a == b => Ok(a.clone()),
-            (Kind::Scalar(g1), Kind::Scalar(g2)) if g1 == g2 => Ok(a.clone()),
+            (CKind::Field, CKind::Field) if a == b => Ok(a.clone()),
+            (CKind::Scalar(g1), CKind::Scalar(g2)) if g1 == g2 => Ok(a.clone()),
             // Scalar multiplication: Scalar * Group = Group * Scalar = Group
-            (Kind::Scalar(g), Kind::Group) if g.iter().any(|x| &x.node == b) => Ok(b.clone()),
-            (Kind::Group, Kind::Scalar(g)) if g.iter().any(|x| &x.node == a) => Ok(a.clone()),
+            (CKind::Scalar(g), CKind::Group) if g.iter().any(|x| x == b) => Ok(b.clone()),
+            (CKind::Group, CKind::Scalar(g)) if g.iter().any(|x| x == a) => Ok(a.clone()),
             // Scalar multiplication: Scalar * Pairing Target = Pairing Target * Scalar = Pairing Target
             // The scalar F ranges over G1, G2, so we ensure g contains g1 or g2
-            (Kind::Pairing(g1, g2), Kind::Scalar(g))
-                if g.iter().any(|x| x.node == g1.node) || g.iter().any(|x| x.node == g2.node) =>
+            (CKind::Pairing(g1, g2), CKind::Scalar(g))
+                if g.iter().any(|x| x == g1) || g.iter().any(|x| x == g2) =>
             {
                 Ok(a.clone())
             }
-            (Kind::Scalar(g), Kind::Pairing(g1, g2))
-                if g.iter().any(|x| x.node == g1.node) || g.iter().any(|x| x.node == g2.node) =>
+            (CKind::Scalar(g), CKind::Pairing(g1, g2))
+                if g.iter().any(|x| x == g1) || g.iter().any(|x| x == g2) =>
             {
                 Ok(b.clone())
             }
             // Bilinear pairing: G1 * G2 => Pairing(G1, G2) and G2 * G1 => Pairing(G2, G1)
-            (Kind::Group, Kind::Group) => {
+            (CKind::Group, CKind::Group) => {
                 if let Some((pid, _)) = ctx.find(|_, k| k.is_pairing(a, b)) {
                     Ok(pid.clone())
                 } else {
-                    Err(LubError::mul(&CTypeVar::new(a, ka), &CTypeVar::new(b, kb)))
+                    Err(LubError::mul(&kinded(a, ka), &kinded(b, kb)))
                 }
             }
             // Range kinds should be substituted at this point
-            (Kind::Range(_), _) | (_, Kind::Range(_)) | (Kind::SizeVar, _) | (_, Kind::SizeVar) => {
+            (CKind::Range(_), _)
+            | (_, CKind::Range(_))
+            | (CKind::SizeVar, _)
+            | (_, CKind::SizeVar) => {
                 unreachable!()
             }
-            (_, _) => Err(LubError::mul(&CTypeVar::new(a, ka), &CTypeVar::new(b, kb))),
+            (_, _) => Err(LubError::mul(&kinded(a, ka), &kinded(b, kb))),
         }
     }
 
@@ -354,14 +370,14 @@ impl Lub for Tid {
             // Group multiplication is only allowed for pairing friendly curves
             // G1 * G2 => Pairing(G1, G2)
             // forces G1: Group, G2: Group
-            (Kind::Group, Kind::Group) => {
+            (CKind::Group, CKind::Group) => {
                 if let Some((pid, _)) = ctx.find(|_, k| k.is_pairing(a, b)) {
                     Ok(pid.clone())
                 } else {
-                    Err(LubError::pair(&CTypeVar::new(a, ka), &CTypeVar::new(b, kb)))
+                    Err(LubError::pair(&kinded(a, ka), &kinded(b, kb)))
                 }
             }
-            (_, _) => Err(LubError::pair(&CTypeVar::new(a, ka), &CTypeVar::new(b, kb))),
+            (_, _) => Err(LubError::pair(&kinded(a, ka), &kinded(b, kb))),
         }
     }
 
@@ -371,14 +387,17 @@ impl Lub for Tid {
         let kb = ctx.get(b).ok_or(LubError::kind_not_found(b))?;
 
         match (ka, kb) {
-            (Kind::Field, Kind::Field) if a == b => Ok(a.clone()),
-            (Kind::Scalar(g1), Kind::Scalar(g2)) if g1 == g2 => Ok(a.clone()),
-            (Kind::Group, Kind::Scalar(g)) if g.iter().any(|x| &x.node == a) => Ok(a.clone()),
+            (CKind::Field, CKind::Field) if a == b => Ok(a.clone()),
+            (CKind::Scalar(g1), CKind::Scalar(g2)) if g1 == g2 => Ok(a.clone()),
+            (CKind::Group, CKind::Scalar(g)) if g.iter().any(|x| x == a) => Ok(a.clone()),
             // Range kinds should be substituted at this point
-            (Kind::Range(_), _) | (_, Kind::Range(_)) | (Kind::SizeVar, _) | (_, Kind::SizeVar) => {
+            (CKind::Range(_), _)
+            | (_, CKind::Range(_))
+            | (CKind::SizeVar, _)
+            | (_, CKind::SizeVar) => {
                 unreachable!()
             }
-            (_, _) => Err(LubError::div(&CTypeVar::new(a, ka), &CTypeVar::new(b, kb))),
+            (_, _) => Err(LubError::div(&kinded(a, ka), &kinded(b, kb))),
         }
     }
 
@@ -386,14 +405,14 @@ impl Lub for Tid {
     fn lub_rem(a: &Self, b: &Self, ctx: &Ctx<Tid, CKind>) -> Result<Tid, LubError> {
         let ka = ctx.get(a).ok_or(LubError::kind_not_found(a))?;
         let kb = ctx.get(b).ok_or(LubError::kind_not_found(b))?;
-        Err(LubError::rem(&CTypeVar::new(a, ka), &CTypeVar::new(b, kb)))
+        Err(LubError::rem(&kinded(a, ka), &kinded(b, kb)))
     }
 
     /// Least-upper-bound for exponentiation of different kinds
     fn lub_pow(a: &Self, b: &Self, ctx: &Ctx<Tid, CKind>) -> Result<Tid, LubError> {
         let ka = ctx.get(a).ok_or(LubError::kind_not_found(a))?;
         let kb = ctx.get(b).ok_or(LubError::kind_not_found(b))?;
-        Err(LubError::pow(&CTypeVar::new(a, ka), &CTypeVar::new(b, kb)))
+        Err(LubError::pow(&kinded(a, ka), &kinded(b, kb)))
     }
 
     /// Least-upper-bound for dot product is multiplication (for kinds) with one
@@ -405,18 +424,14 @@ impl Lub for Tid {
         let ka = ctx.get(a).ok_or(LubError::kind_not_found(a))?;
         let kb = ctx.get(b).ok_or(LubError::kind_not_found(b))?;
 
-        if let (Kind::Group, Kind::Group) = (ka, kb)
+        if let (CKind::Group, CKind::Group) = (ka, kb)
             && let Some((pid, _)) = ctx.find(|_, k| k.is_pairing(a, b))
         {
             return Ok(pid.clone());
         }
 
-        Self::lub_mul(a, b, ctx).map_err(|e| {
-            LubError::next(
-                LubError::dot(&CTypeVar::new(a, ka), &CTypeVar::new(b, kb)),
-                e,
-            )
-        })
+        Self::lub_mul(a, b, ctx)
+            .map_err(|e| LubError::next(LubError::dot(&kinded(a, ka), &kinded(b, kb)), e))
     }
 
     /// Least-upper-bound for Concatenation is always an error
@@ -425,17 +440,14 @@ impl Lub for Tid {
 
         let kb = ctx.get(b).ok_or(LubError::kind_not_found(b))?;
 
-        Err(LubError::concat(
-            &CTypeVar::new(a, ka),
-            &CTypeVar::new(b, kb),
-        ))
+        Err(LubError::concat(&kinded(a, ka), &kinded(b, kb)))
     }
 
     /// Least-upper-bound for logical AND is always an error (kinds don't support &&)
     fn lub_and(a: &Self, b: &Self, ctx: &Ctx<Tid, CKind>) -> Result<Tid, LubError> {
         let ka = ctx.get(a).ok_or(LubError::kind_not_found(a))?;
         let kb = ctx.get(b).ok_or(LubError::kind_not_found(b))?;
-        Err(LubError::and(&CTypeVar::new(a, ka), &CTypeVar::new(b, kb)))
+        Err(LubError::and(&kinded(a, ka), &kinded(b, kb)))
     }
 }
 
@@ -450,15 +462,14 @@ impl Lub for CTyp {
             )),
             // Fin<A..B> == Fin<C..D>
             (CTyp::Fin(a), CTyp::Fin(b)) => Ok(CTyp::Fin(
-                Range::lub_equ(a, b, &Nothing)
+                CRange::lub_equ(a, b, &Nothing)
                     .map_err(|e| LubError::next(LubError::equ(&x, &y), e))?,
             )),
             (CTyp::Poly(..), CTyp::Poly(..)) => lub_polys(BinOp::Equ, x, y, ctx),
             // [A; N] == [B; M]
             (CTyp::Vec(a, n), CTyp::Vec(b, m)) if n == m => Ok(CTyp::vec(
-                &CTyp::lub_equ(&a.node, &b.node, ctx)
-                    .map_err(|e| LubError::next(LubError::equ(&x, &y), e))?,
-                n.node,
+                &CTyp::lub_equ(a, b, ctx).map_err(|e| LubError::next(LubError::equ(&x, &y), e))?,
+                *n,
             )),
             // Record types: width-subtyping. LUB is the intersection of common fields,
             // each common field's type lub'd; fields present on only one side are dropped.
@@ -466,9 +477,9 @@ impl Lub for CTyp {
                 let mut result_fields = share::Ctx::new();
                 for (name, typ_a) in fields_a.iter() {
                     if let Some(typ_b) = fields_b.get(name) {
-                        let lub_typ = CTyp::lub_equ(&typ_a.node, &typ_b.node, ctx)
+                        let lub_typ = CTyp::lub_equ(typ_a, typ_b, ctx)
                             .map_err(|e| LubError::next(LubError::equ(&x, &y), e))?;
-                        result_fields.insert(name, &Spanned::dummy(lub_typ));
+                        result_fields.insert(name, &lub_typ);
                     }
                 }
                 Ok(CTyp::Record(result_fields))
@@ -504,7 +515,7 @@ impl Lub for CTyp {
                 Tid::lub_add(a, b, ctx).map_err(|e| LubError::next(LubError::add(&x, &y), e))?,
             )),
             (CTyp::Fin(a), CTyp::Fin(b)) => Ok(CTyp::Fin(
-                Range::lub_add(a, b, &Nothing)
+                CRange::lub_add(a, b, &Nothing)
                     .map_err(|e| LubError::next(LubError::add(&x, &y), e))?,
             )),
             (CTyp::FieldLiteral, CTyp::FieldLiteral | CTyp::Fin(_))
@@ -516,7 +527,7 @@ impl Lub for CTyp {
                     Ok(CTyp::vec(
                         &CTyp::lub_add(a, b, ctx)
                             .map_err(|e| LubError::next(LubError::add(&x, &y), e))?,
-                        n.node,
+                        *n,
                     ))
                 } else {
                     Err(LubError::add(&x, &y))
@@ -561,7 +572,7 @@ impl Lub for CTyp {
                 Tid::lub_sub(a, b, ctx).map_err(|e| LubError::next(LubError::sub(&x, &y), e))?,
             )),
             (CTyp::Fin(a), CTyp::Fin(b)) => Ok(CTyp::Fin(
-                Range::lub_sub(a, b, &Nothing)
+                CRange::lub_sub(a, b, &Nothing)
                     .map_err(|e| LubError::next(LubError::sub(&x, &y), e))?,
             )),
             (CTyp::FieldLiteral, CTyp::FieldLiteral | CTyp::Fin(_))
@@ -573,7 +584,7 @@ impl Lub for CTyp {
                     Ok(CTyp::vec(
                         &CTyp::lub_sub(a, b, ctx)
                             .map_err(|e| LubError::next(LubError::sub(&x, &y), e))?,
-                        n.node,
+                        *n,
                     ))
                 } else {
                     Err(LubError::sub(&x, &y))
@@ -614,7 +625,7 @@ impl Lub for CTyp {
                 Tid::lub_mul(a, b, ctx).map_err(|e| LubError::next(LubError::mul(&x, &y), e))?,
             )),
             (CTyp::Fin(a), CTyp::Fin(b)) => Ok(CTyp::Fin(
-                Range::lub_mul(a, b, &Nothing)
+                CRange::lub_mul(a, b, &Nothing)
                     .map_err(|e| LubError::next(LubError::mul(&x, &y), e))?,
             )),
             (CTyp::FieldLiteral, CTyp::FieldLiteral | CTyp::Fin(_))
@@ -626,7 +637,7 @@ impl Lub for CTyp {
                     Ok(CTyp::vec(
                         &CTyp::lub_mul(a, b, ctx)
                             .map_err(|e| LubError::next(LubError::mul(&x, &y), e))?,
-                        n.node,
+                        *n,
                     ))
                 } else {
                     Err(LubError::mul(&x, &y))
@@ -635,7 +646,7 @@ impl Lub for CTyp {
             // Vec<A> * c = Vec<A>
             (a, CTyp::Vec(b, n)) | (CTyp::Vec(b, n), a) => Ok(CTyp::vec(
                 &CTyp::lub_mul(a, b, ctx).map_err(|e| LubError::next(LubError::mul(&x, &y), e))?,
-                n.node,
+                *n,
             )),
             // p * c keeps p's encoding if c is a finite field (scalar multiplication)
             (c @ (CTyp::Base(_) | CTyp::Fin(_) | CTyp::FieldLiteral), CTyp::Poly(b, p))
@@ -658,14 +669,12 @@ impl Lub for CTyp {
                 if ka.is_scalar() {
                     return Ok(CTyp::base(a));
                 }
-                if !matches!(ka, Kind::Group) {
+                if !matches!(ka, CKind::Group) {
                     return Err(LubError::mul(&x, &y));
                 }
                 let scalars: Vec<&Tid> = ctx
                     .iter()
-                    .filter(
-                        |(_, k)| matches!(k, Kind::Scalar(gs) if gs.iter().any(|g| &g.node == a)),
-                    )
+                    .filter(|(_, k)| matches!(k, CKind::Scalar(gs) if gs.iter().any(|g| g == a)))
                     .map(|(s, _)| s)
                     .collect();
                 match scalars[..] {
@@ -691,7 +700,7 @@ impl Lub for CTyp {
                     Ok(CTyp::vec(
                         &CTyp::lub_pair(a, b, ctx)
                             .map_err(|e| LubError::next(LubError::pair(&x, &y), e))?,
-                        n.node,
+                        *n,
                     ))
                 } else {
                     Err(LubError::pair(&x, &y))
@@ -701,7 +710,7 @@ impl Lub for CTyp {
             (a, CTyp::Vec(b, n)) | (CTyp::Vec(b, n), a) => Ok(CTyp::vec(
                 &CTyp::lub_pair(a, b, ctx)
                     .map_err(|e| LubError::next(LubError::pair(&x, &y), e))?,
-                n.node,
+                *n,
             )),
             (_, _) => Err(LubError::pair(&x, &y)),
         }
@@ -713,7 +722,7 @@ impl Lub for CTyp {
                 Tid::lub_div(a, b, ctx).map_err(|e| LubError::next(LubError::div(&x, &y), e))?,
             )),
             (CTyp::Fin(a), CTyp::Fin(b)) => Ok(CTyp::Fin(
-                Range::lub_div(a, b, &Nothing)
+                CRange::lub_div(a, b, &Nothing)
                     .map_err(|e| LubError::next(LubError::div(&x, &y), e))?,
             )),
             (CTyp::FieldLiteral, CTyp::FieldLiteral | CTyp::Fin(_))
@@ -736,7 +745,7 @@ impl Lub for CTyp {
                     Ok(CTyp::vec(
                         &CTyp::lub_div(a, b, ctx)
                             .map_err(|e| LubError::next(LubError::div(&x, &y), e))?,
-                        n.node,
+                        *n,
                     ))
                 } else {
                     Err(LubError::div(&x, &y))
@@ -745,7 +754,7 @@ impl Lub for CTyp {
             // Vec<A> / c or c / Vec<A> = Vec<lub_div(A, c)>
             (CTyp::Vec(a, n), b) | (b, CTyp::Vec(a, n)) => Ok(CTyp::vec(
                 &CTyp::lub_div(a, b, ctx).map_err(|e| LubError::next(LubError::div(&x, &y), e))?,
-                n.node,
+                *n,
             )),
 
             // p / c keeps p's encoding and sizes if c is a finite field (scalar division)
@@ -770,18 +779,18 @@ impl Lub for CTyp {
                 Tid::lub_rem(a, b, ctx).map_err(|e| LubError::next(LubError::rem(&x, &y), e))?,
             )),
             (CTyp::Fin(a), CTyp::Fin(b)) => Ok(CTyp::Fin(
-                Range::lub_rem(a, b, &Nothing)
+                CRange::lub_rem(a, b, &Nothing)
                     .map_err(|e| LubError::next(LubError::rem(&x, &y), e))?,
             )),
             // Polynomial remainder is supported only for univariate operands.
             // The result bound is one below the divisor's degree bound.
             (CTyp::Poly(a, PolyTyp::Uni { .. }), CTyp::Poly(b, PolyTyp::Uni { degree }))
-                if degree.node >= 1 =>
+                if *degree >= 1 =>
             {
                 Ok(CTyp::uni(
                     &Tid::lub_equ(a, b, ctx)
                         .map_err(|e| LubError::next(LubError::rem(&x, &y), e))?,
-                    degree.node - 1,
+                    degree - 1,
                 ))
             }
             // Vec<A> % Vec<B> = Vec<C> where C = A = B
@@ -790,7 +799,7 @@ impl Lub for CTyp {
                     Ok(CTyp::vec(
                         &CTyp::lub_rem(a, b, ctx)
                             .map_err(|e| LubError::next(LubError::rem(&x, &y), e))?,
-                        n.node,
+                        *n,
                     ))
                 } else {
                     Err(LubError::rem(&x, &y))
@@ -799,7 +808,7 @@ impl Lub for CTyp {
             // Vec<B> % A or A % Vec<B> = Vec<lub_rem(A, B)>
             (CTyp::Vec(b, n), a) | (a, CTyp::Vec(b, n)) => Ok(CTyp::vec(
                 &CTyp::lub_rem(a, b, ctx).map_err(|e| LubError::next(LubError::rem(&x, &y), e))?,
-                n.node,
+                *n,
             )),
 
             (_, _) => Err(LubError::rem(&x, &y)),
@@ -809,7 +818,7 @@ impl Lub for CTyp {
     fn lub_pow(x: &Self, y: &Self, ctx: &Ctx<Tid, CKind>) -> Result<Self, LubError> {
         match (x, y) {
             (CTyp::Fin(a), CTyp::Fin(b)) => Ok(CTyp::Fin(
-                Range::lub_pow(a, b, &Nothing)
+                CRange::lub_pow(a, b, &Nothing)
                     .map_err(|e| LubError::next(LubError::pow(&x, &y), e))?,
             )),
             // A field-only base raised to an integer stays field-only.
@@ -831,7 +840,7 @@ impl Lub for CTyp {
                     Ok(CTyp::vec(
                         &CTyp::lub_pow(a, b, ctx)
                             .map_err(|e| LubError::next(LubError::pow(&x, &y), e))?,
-                        n.node,
+                        *n,
                     ))
                 } else {
                     Err(LubError::pow(&x, &y))
@@ -840,7 +849,7 @@ impl Lub for CTyp {
             // Vec<B> ^ A or A ^ Vec<B> = Vec<lub_pow(B, A)>
             (CTyp::Vec(a, n), b) | (b, CTyp::Vec(a, n)) => Ok(CTyp::vec(
                 &CTyp::lub_pow(a, b, ctx).map_err(|e| LubError::next(LubError::pow(&x, &y), e))?,
-                n.node,
+                *n,
             )),
 
             // Uni<B> ^ Fin<i..j> = Uni<B*(j-1)>
@@ -885,8 +894,7 @@ impl Lub for CTyp {
                 if let Ok(t) = CTyp::lub_equ(a, b, kctx) {
                     Ok(CTyp::vec(
                         &t,
-                        x.checked_add(y.node)
-                            .ok_or_else(|| LubError::concat(ta, tb))?,
+                        x.checked_add(*y).ok_or_else(|| LubError::concat(ta, tb))?,
                     ))
                 } else if let Ok(t) = CTyp::lub_equ(a, tb, kctx) {
                     // Treating tb as an element of ta (appending)
@@ -915,9 +923,7 @@ impl Lub for CTyp {
                 // Add an element to the vector
                 Ok(CTyp::vec(
                     &t,
-                    n.node
-                        .checked_add(1)
-                        .ok_or_else(|| LubError::concat(ta, tb))?,
+                    n.checked_add(1).ok_or_else(|| LubError::concat(ta, tb))?,
                 ))
             }
 
@@ -943,7 +949,7 @@ fn lub_polys(op: BinOp, x: &CTyp, y: &CTyp, ctx: &Ctx<Tid, CKind>) -> Result<CTy
         .combine(op, q)
         .map_err(|e| LubError::poly_shape(e, op, x, y))?;
     let base = Tid::lub_op(op, a, b, ctx).map_err(|e| LubError::next(LubError::op(op, x, y), e))?;
-    Ok(CTyp::Poly(base, shape.spanned()))
+    Ok(CTyp::Poly(base, shape))
 }
 
 impl CTyp {
@@ -964,10 +970,10 @@ impl CTyp {
                 ctx.get(b).is_some_and(CKind::is_scalar)
             }
             (CTyp::Poly(a, p), CTyp::Poly(b, q)) => p.fits(q) && Tid::lub_equ(a, b, ctx).is_ok(),
-            (CTyp::Vec(a, n), CTyp::Vec(b, m)) => n == m && a.node.fits(&b.node, ctx),
+            (CTyp::Vec(a, n), CTyp::Vec(b, m)) => n == m && a.fits(b, ctx),
             (CTyp::Record(fa), CTyp::Record(fb)) => fb
                 .iter()
-                .all(|(name, b)| fa.get(name).is_some_and(|a| a.node.fits(&b.node, ctx))),
+                .all(|(name, b)| fa.get(name).is_some_and(|a| a.fits(b, ctx))),
             _ => false,
         }
     }

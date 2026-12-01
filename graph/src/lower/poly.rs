@@ -169,8 +169,7 @@ impl<C: HasOpFactory> UDag<C> {
                     span.clone(),
                 ))
             }
-            // Parser conversion rejects this; inference is defensive too.
-            (Some(range), None) => Err(TypeError::EvaluateSelectorWithoutPoints(range).into()),
+            (Some(_), None) => unreachable!("inference rejects a selector without points"),
         }
     }
 
@@ -276,7 +275,7 @@ impl<C: HasOpFactory> UDag<C> {
     }
 
     pub(super) fn lower_fun(
-        exprs: &Exprs<BigUint>,
+        exprs: &Exprs<Concrete>,
         fun_vars: Vec<Spanned<Vid>>,
         body: ExpId,
     ) -> Result<GOp<C>, GraphError> {

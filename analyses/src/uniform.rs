@@ -2,8 +2,6 @@ use backend::{ArkConfig, OpExclusion, Value};
 use graph::{GOp, Node, Op, QDag, Ref};
 use lang::ast::{BinOp, Exclusion};
 use lang::typ::Distribution;
-#[cfg(test)]
-use log::debug;
 use petgraph::{Direction, graph::NodeIndex, visit::Topo};
 use share::{Ctx, Set};
 use std::fmt;
@@ -22,14 +20,6 @@ pub struct UniformityPropagation {
     /// Distribution per node reference; nodes absent from the map are treated
     /// as [`Distribution::Nonuniform`] by [`Self::find_distribution`].
     pub distributions: Ctx<Ref, Distribution>,
-}
-
-#[cfg(test)]
-fn op_ancestors_of<C: ArkConfig>(
-    op: &GOp<C>,
-    ancestors: &Ctx<NodeIndex, Set<NodeIndex>>,
-) -> Set<NodeIndex> {
-    op_ancestors_of_loops(op, ancestors, &[])
 }
 
 fn op_ancestors_of_loops<C: ArkConfig>(
@@ -81,15 +71,6 @@ fn op_ancestors_of_loops<C: ArkConfig>(
         Op::Pair(a, b, _) | Op::Bin(_, a, b, _) => op_ancestors_of_loops(a, ancestors, loops)
             .union(op_ancestors_of_loops(b, ancestors, loops)),
     }
-}
-
-#[cfg(test)]
-fn is_independent<C: ArkConfig>(
-    a: &GOp<C>,
-    b: &GOp<C>,
-    ancestors: &Ctx<NodeIndex, Set<NodeIndex>>,
-) -> bool {
-    is_independent_loops(a, b, ancestors, &[])
 }
 
 fn is_independent_loops<C: ArkConfig>(
@@ -363,8 +344,8 @@ impl UniformityPropagation {
     ///
     /// Ancestor sets are computed first, then distributions are assigned in
     /// topological order so that each operation sees its children's already
-    /// resolved distributions. `Arg` nodes take the distribution declared in
-    /// the source; operations derive theirs structurally, and nodes whose
+    /// resolved distributions. `Arg` nodes are non-uniform (the caller gives no
+    /// guarantee); operations derive theirs structurally, and nodes whose
     /// distribution cannot be established are simply left unmapped.
     pub fn from_dag<C: ArkConfig>(dag: &QDag<C>) -> Self {
         let mut ancestors: Ctx<NodeIndex, Set<NodeIndex>> = dag
@@ -384,8 +365,9 @@ impl UniformityPropagation {
         while let Some(n) = topo.next(&dag.graph) {
             match &dag[n] {
                 Node::Inp(_) | Node::Rel(_) => {}
-                Node::Arg(_, _, _, dist, _) => {
-                    distributions.insert(&Ref(n), dist);
+                // An input comes from the caller, who gives no uniformity guarantee.
+                Node::Arg(_, _, _, _) => {
+                    distributions.insert(&Ref(n), &Distribution::Nonuniform);
                 }
                 Node::Transcr(op, _) | Node::Op(op, _) => {
                     let d = match op.get() {
@@ -444,6 +426,22 @@ mod tests {
     use super::*;
     use crate::QualifierPropagation;
     use backend::op::mk;
+    use log::debug;
+
+    fn op_ancestors_of<C: ArkConfig>(
+        op: &GOp<C>,
+        ancestors: &Ctx<NodeIndex, Set<NodeIndex>>,
+    ) -> Set<NodeIndex> {
+        op_ancestors_of_loops(op, ancestors, &[])
+    }
+
+    fn is_independent<C: ArkConfig>(
+        a: &GOp<C>,
+        b: &GOp<C>,
+        ancestors: &Ctx<NodeIndex, Set<NodeIndex>>,
+    ) -> bool {
+        is_independent_loops(a, b, ancestors, &[])
+    }
 
     /// The exclusion of `T - [0]`, with its list inline.
     fn excluding_zero() -> OpExclusion<ArkBls12_381> {

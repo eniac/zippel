@@ -26,7 +26,7 @@ use share::Ctx;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Instant;
-use zippel::{CompileOptions, CompiledProtocol, ParsedModule};
+use zippel::{CompileOptions, CompiledProtocol, ParsedSource};
 
 #[derive(Parser, Debug)]
 struct Args {
@@ -392,7 +392,7 @@ fn main() {
 
     // --- ZIPPEL breakdown ------------------------------------------------
     eprintln!("\n--- ZIPPEL breakdown ---");
-    let module = ParsedModule::load(
+    let source = ParsedSource::load(
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("..")
             .join("examples/groth16/groth16.zippel"),
@@ -402,7 +402,7 @@ fn main() {
     sizes.insert(&Tid::new("M"), &t.m);
     sizes.insert(&Tid::new("L"), &t.l);
     sizes.insert(&Tid::new("H"), &t.h_size);
-    let protocol: CompiledProtocol<ArkBls12_381> = module
+    let protocol: CompiledProtocol<ArkBls12_381> = source
         .compile(&sizes, CompileOptions::default())
         .expect("compile protocol");
     let prover = protocol.project_prover();

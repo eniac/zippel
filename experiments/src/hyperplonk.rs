@@ -97,7 +97,7 @@ pub mod zippel_side {
     use std::collections::HashMap;
     use std::path::PathBuf;
     use zippel::{
-        CompileOptions, CompiledProtocol, CompiledProver, CompiledVerifier, ParsedModule,
+        CompileOptions, CompiledProtocol, CompiledProver, CompiledVerifier, ParsedSource,
     };
 
     pub struct Setup {
@@ -122,10 +122,10 @@ pub mod zippel_side {
         pub fn with_proto(sh: &shared::Shared, proto: PathBuf) -> Self {
             let nv = sh.nv;
             let ((prover, verifier), compile_time) = crate::sample_compile(|| {
-                let module = ParsedModule::load(&proto).expect("parse protocol");
+                let source = ParsedSource::load(&proto).expect("parse protocol");
                 let mut sizes = Ctx::new();
                 sizes.insert(&Tid::new("S"), &nv);
-                let protocol: CompiledProtocol<ArkBls12_381> = module
+                let protocol: CompiledProtocol<ArkBls12_381> = source
                     .compile(&sizes, CompileOptions::default())
                     .expect("compile protocol");
                 (

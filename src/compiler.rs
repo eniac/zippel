@@ -4,8 +4,8 @@ use crate::{CompiledProver, CompiledVerifier};
 use backend::{ArkConfig, HasOpFactory};
 use graph::{Relations, UDag, UDags};
 use lang::{
-    ast::{TypedModule, UModule},
-    diagnostic::{Diagnostic, Phase, Severity, render_diagnostic},
+    ast::{ParsedModule, TypedModule},
+    diagnostic::{Diagnostic, Severity, render_diagnostic},
     id::Tid,
 };
 use share::{Ctx, Set};
@@ -30,14 +30,19 @@ pub enum CompileError {
         /// Diagnostics from the failing stage.
         diagnostics: Vec<Diagnostic>,
     },
+    /// The source declares no protocol named [`CompileOptions::protocol`].
+    ProtocolNotFound {
+        /// The requested protocol name.
+        name: String,
+    },
 }
 
 impl CompileError {
-    /// Source diagnostics; empty for a filesystem error.
+    /// Source diagnostics; empty for an error that is not about the source text.
     #[must_use]
     pub fn diagnostics(&self) -> &[Diagnostic] {
         match self {
-            Self::Io { .. } => &[],
+            Self::Io { .. } | Self::ProtocolNotFound { .. } => &[],
             Self::Diagnostics { diagnostics, .. } => diagnostics,
         }
     }
@@ -47,6 +52,7 @@ impl fmt::Display for CompileError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io { path, error } => write!(f, "{}: {error}", path.display()),
+            Self::ProtocolNotFound { name } => write!(f, "protocol `{name}` not found"),
             Self::Diagnostics {
                 name,
                 source,
@@ -65,7 +71,7 @@ impl std::error::Error for CompileError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io { error, .. } => Some(error),
-            Self::Diagnostics { .. } => None,
+            Self::Diagnostics { .. } | Self::ProtocolNotFound { .. } => None,
         }
     }
 }
@@ -79,15 +85,18 @@ pub struct CompileOptions {
     pub domain_separator_session: Option<String>,
 }
 
-/// Parsed source that can be compiled repeatedly at different sizes or curves.
-pub struct ParsedModule {
+/// A Zippel source file that parsed and passed the declaration checks.
+///
+/// Keeps its name and text (for rendering diagnostics), its parsed module and the warnings it
+/// raised. Compiles into a protocol any number of times, at different sizes or curves.
+pub struct ParsedSource {
     name: String,
     source: Arc<str>,
-    module: UModule,
+    module: ParsedModule,
     diagnostics: Vec<Diagnostic>,
 }
 
-impl ParsedModule {
+impl ParsedSource {
     /// Read and parse a source file. The path's display string is its source name.
     ///
     /// # Errors
@@ -108,7 +117,7 @@ impl ParsedModule {
     pub fn parse(name: impl Into<String>, source: impl Into<String>) -> Result<Self, CompileError> {
         let name = name.into();
         let source: Arc<str> = Arc::from(source.into());
-        let (module, diagnostics) = UModule::parse(&source);
+        let (module, diagnostics) = ParsedModule::parse(&source);
         if let Some(module) = module
             && !has_errors(&diagnostics)
         {
@@ -135,7 +144,7 @@ impl ParsedModule {
 
     /// Original source text, for rendering diagnostics or inspecting declarations.
     #[must_use]
-    pub fn source(&self) -> &str {
+    pub fn text(&self) -> &str {
         &self.source
     }
 
@@ -173,20 +182,15 @@ impl ParsedModule {
         let typed = concrete.typecheck().map_err(|d| self.error(d))?;
         let graphs =
             UDags::<C>::lower(&typed, Relations::Skip).map_err(|e| self.error(vec![e.into()]))?;
-        let graph = options
-            .protocol
-            .as_ref()
-            .map_or_else(
-                || graphs.protocols().first().copied(),
-                |name| graphs.protocol(name),
-            )
-            .ok_or_else(|| {
-                let message = options.protocol.as_ref().map_or_else(
-                    || "No protocols found".to_owned(),
-                    |name| format!("Protocol {name} not found"),
-                );
-                self.error(vec![Diagnostic::error(Phase::Semantic, 0..0, &message)])
-            })?;
+        let graph = match &options.protocol {
+            None => *graphs
+                .protocols()
+                .first()
+                .expect("parsing rejects a source without a protocol (E0001)"),
+            Some(name) => graphs
+                .protocol(name)
+                .ok_or_else(|| CompileError::ProtocolNotFound { name: name.clone() })?,
+        };
         lang::semantic::check_protocol_instances(
             &self.module,
             typed.module(),
@@ -222,7 +226,7 @@ fn has_errors(diagnostics: &[Diagnostic]) -> bool {
 
 /// A successfully compiled joint protocol with concrete types.
 ///
-/// Constructed by [`ParsedModule::compile`]. Explicit projection produces independent
+/// Constructed by [`ParsedSource::compile`]. Explicit projection produces independent
 /// prover and verifier objects; static-analysis preparation is separately measurable.
 pub struct CompiledProtocol<C: ArkConfig> {
     pub(super) source_name: String,

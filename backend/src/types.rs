@@ -9,8 +9,8 @@ use std::fmt;
 /// Atomic (non-aggregate) arkworks-level type.
 ///
 /// `ABase` is the leaf of [`ATyp`]: it names a concrete runtime element kind
-/// that a `Value<C>` can hold for a given `ArkConfig`. Source-level base types
-/// (`Typ::Base(Tid)`) are collapsed onto these variants by
+/// that a `Value<C>` can hold for a given `ArkConfig`. Concrete base types
+/// (`CTyp::Base(Tid)`) are collapsed onto these variants by
 /// [`ATyp::from_ctyp`], which consults the kind context to decide which
 /// arkworks type a bare `Tid` stands for.
 #[derive(PartialEq, Eq, PartialOrd, Ord, Debug, Clone, Hash)]
@@ -30,16 +30,16 @@ pub enum ABase {
     Unit,
     /// Boolean, the result type of comparisons and of verifier checks.
     Bool,
-    /// Machine integer constrained to a concrete range, carried over from the
-    /// source-level `Typ::Fin` after concretization.
+    /// Machine integer constrained to a concrete range, carried over from
+    /// `CTyp::Fin`.
     Fin(CRange),
 }
 
 /// Arkworks-level (IR and runtime) type.
 ///
-/// `ATyp` is the second of Zippel's two type levels: source types
-/// (`lang::typ::Typ`) are converted here by [`ATyp::from_ctyp`] once sizes are
-/// concrete and kinds are known. A source polynomial `Typ::Poly` keeps its
+/// `ATyp` is the second of Zippel's two type levels: concrete types
+/// (`lang::typ::CTyp`) are converted here by [`ATyp::from_ctyp`] once kinds are
+/// known. A polynomial `CTyp::Poly` keeps its
 /// [`PolyTyp`] encoding and sizes as [`ATyp::Poly`]; each encoding has its own
 /// slot layout (see [`ATyp::physical_len`]). Every `Op<C, R>` in the graph IR reports its
 /// result as an `ATyp`.
@@ -299,9 +299,9 @@ impl ATyp {
                     CKind::Range(_) | CKind::SizeVar => unreachable!(),
                 }
             }
-            CTyp::Vec(deref!(t), n) => Some(ATyp::Vec(Box::new(ATyp::from_ctyp(t, kctx)?), n.node)),
+            CTyp::Vec(deref!(t), n) => Some(ATyp::Vec(Box::new(ATyp::from_ctyp(t, kctx)?), *n)),
             // The same encoding and sizes as the source type.
-            CTyp::Poly(_, shape) => Some(ATyp::Poly(shape.unspanned())),
+            CTyp::Poly(_, shape) => Some(ATyp::Poly(shape.clone())),
             CTyp::Fin(r) => Some(ATyp::fin(r.clone())),
             // A field-only integer is a field element of the configured field, not an index.
             CTyp::FieldLiteral => Some(ATyp::scalar()),
@@ -311,7 +311,7 @@ impl ATyp {
                 let mut atyp_fields = Ctx::new();
                 for (name, field_typ) in fields.iter() {
                     let atyp = ATyp::from_ctyp(field_typ, kctx)?;
-                    atyp_fields.insert(&name.node, &atyp);
+                    atyp_fields.insert(name, &atyp);
                 }
                 Some(ATyp::Record(atyp_fields))
             }

@@ -13,7 +13,7 @@ impl CRef<'_> {
         // Infer the type of each field
         for (field_name, field_exp) in fields.iter() {
             let field_typ = env.typ(self.at(*field_exp));
-            field_types.insert(field_name, &Spanned::dummy(field_typ));
+            field_types.insert(&field_name.node, &field_typ);
         }
 
         Ok(CTyp::Record(field_types))
@@ -34,7 +34,7 @@ impl CRef<'_> {
                 // Look up the field in the record type
                 fields
                     .get(field_name)
-                    .map(|f| f.node.clone())
+                    .cloned()
                     .ok_or_else(|| TypeError::FieldNotFound(field_name.node.clone()))
             }
             _ => Err(TypeError::NotARecord(kctx.clone(), record_typ.clone())),
@@ -56,7 +56,7 @@ impl CRef<'_> {
         };
         fields
             .get(field_name)
-            .map(|f| f.node.clone())
+            .cloned()
             .ok_or_else(|| TypeError::FieldNotFound(field_name.node.clone()))
     }
 

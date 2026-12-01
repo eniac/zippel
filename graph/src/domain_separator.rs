@@ -1,19 +1,8 @@
 use crate::{ArgKind, Dag, Node};
 use backend::ArkConfig;
 use lang::id::Vid;
-#[cfg(test)]
-use log::debug;
 use spongefish::{Encoding, domain_separator, session_id_from_str};
 use std::marker::PhantomData;
-
-#[cfg(test)]
-use crate::tests::test_helpers::lowered;
-#[cfg(test)]
-use backend::ArkBls12_381;
-#[cfg(test)]
-use share::Ctx;
-#[cfg(test)]
-use share::unwrap;
 
 /// The duplex sponge of every Zippel transcript (see
 /// [`ZippelDomainSeparator::prover_state`]).
@@ -69,7 +58,7 @@ impl<C: ArkConfig> ZippelDomainSeparator<C> {
             .input_args()
             .into_iter()
             .filter_map(|n| match &dag[n] {
-                Node::Arg(name, typ, qual, _, ArgKind::Input) => {
+                Node::Arg(name, typ, qual, ArgKind::Input) => {
                     if qual.is_instance() {
                         Some((name, typ))
                     } else {
@@ -115,19 +104,29 @@ impl<C: ArkConfig> ZippelDomainSeparator<C> {
     }
 }
 
-#[test]
-fn test_domain_separator() {
-    let ex = r#"
-    proto schnorr<G: Group, F: Scalar<G>>(witness x: F, instance g: G, instance h: G) where h == g*x {
-        let r = random<F>;
-        u <- g*r;
-        c <- challenge<F>;
-        z <- r + x*c;
-        verify(g*z == u + h*c)
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::test_helpers::lowered;
+    use backend::ArkBls12_381;
+    use log::debug;
+    use share::Ctx;
+    use share::unwrap;
+
+    #[test]
+    fn test_domain_separator() {
+        let ex = r#"
+        proto schnorr<G: Group, F: Scalar<G>>(witness x: F, instance g: G, instance h: G) where h == g*x {
+            let r = random<F>;
+            u <- g*r;
+            c <- challenge<F>;
+            z <- r + x*c;
+            verify(g*z == u + h*c)
+        }
+    "#;
+        let gs = unwrap!(lowered::<ArkBls12_381>(ex, &Ctx::new()));
+        let domain_separator = ZippelDomainSeparator::new("test_domain_separator", &gs[0]);
+        let _prover = domain_separator.prover_state();
+        debug!("Domain Separator created successfully");
     }
-"#;
-    let gs = unwrap!(lowered::<ArkBls12_381>(ex, &Ctx::new()));
-    let domain_separator = ZippelDomainSeparator::new("test_domain_separator", &gs[0]);
-    let _prover = domain_separator.prover_state();
-    debug!("Domain Separator created successfully");
 }

@@ -159,7 +159,7 @@ impl QualifierPropagation {
                 }
                 match &dag[n] {
                     Node::Inp(_) | Node::Rel(_) => continue,
-                    Node::Arg(_, _, qual, _, _) => {
+                    Node::Arg(_, _, qual, _) => {
                         qp.quals.insert(&n, qual);
                         changed = true;
                     }
@@ -485,7 +485,7 @@ mod tests {
     fn node_qual(g: &QDag<ArkBls12_381>, n: NodeIndex) -> Qualifier {
         match &g[n] {
             Node::Op(_, q) | Node::Transcr(_, q) => *q,
-            Node::Arg(_, _, q, _, _) => *q,
+            Node::Arg(_, _, q, _) => *q,
             _ => panic!("node {:?} has no qualifier", n),
         }
     }

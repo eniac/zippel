@@ -4,6 +4,8 @@
 //! Each protocol lives in its own submodule with two parallel halves
 //! (`zippel_side` and `native_side`) plus a shared input-generation
 //! helper that seeds both halves identically.
+// Unit tests live in a `#[cfg(test)]` module, apart from the code they test.
+#![warn(clippy::tests_outside_test_module)]
 
 use backend::{ArkConfig, HasOpFactory, Value};
 use lang::id::Vid;

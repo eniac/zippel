@@ -181,7 +181,7 @@ impl<C: HasOpFactory> UDag<C> {
     /// vectors, polynomials, projections); any other form is kept as is when it does not read
     /// `target`, else the substitution declines (`None`), so composition stays safe.
     pub(super) fn substitute_var(
-        exprs: &mut Exprs<BigUint>,
+        exprs: &mut Exprs<Concrete>,
         exp: ExpId,
         target: &Vid,
         replacement: ExpId,

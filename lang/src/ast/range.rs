@@ -18,22 +18,26 @@ pub enum RangeError {
     EndOverflow(usize),
 }
 
-/// Represents a range of numbers.
-///
-/// `start` is always present. `step` and `end` are `Option` — `None`
-/// means the source omitted them (e.g. bare `N` → `Range { start, None, None }`).
-/// For `CRange = Range<usize>`, use the accessor methods `start()`, `step()`,
-/// `end()` which fill in defaults (`step=1`, `end=start+1`).
+/// A range of numbers as written. Every part the source omitted is `None`; concretization
+/// ([`Range::concretize`]) decides what each omission means, giving a [`CRange`].
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Clone, Hash)]
 pub struct Range<N> {
-    /// Lower bound, always present and always included in the range.
-    pub start: Spanned<N>,
+    /// Lower bound, included in the range; `None` for the shorthand `Fin<N>`, which starts
+    /// at 0.
+    pub start: Option<Spanned<N>>,
     /// Stride between successive elements; `None` means the source wrote no
     /// stride and the default `1` applies.
     pub step: Option<Spanned<N>>,
     /// Exclusive upper bound; `None` means the source wrote a bare bound and
     /// the range denotes the single value `start`.
     pub end: Option<Spanned<N>>,
+}
+
+impl<N> Range<N> {
+    /// The bounds the source wrote: start, step and end, each when present.
+    pub fn bounds(&self) -> impl Iterator<Item = &Spanned<N>> {
+        self.start.iter().chain(&self.step).chain(&self.end)
+    }
 }
 
 /// Implementations of this trait can modify ranges
@@ -53,7 +57,10 @@ impl<N: Clone> ToTraversal1<N> for Range<N> {
     type Output<Z> = Range<Z>;
     fn traverse1<Z: Clone, E>(self, f: &mut dyn FnMut(N) -> Result<Z, E>) -> Result<Range<Z>, E> {
         Ok(Range {
-            start: Spanned::new(f(self.start.node)?, self.start.span),
+            start: self
+                .start
+                .map(|s| f(s.node).map(|node| Spanned::new(node, s.span)))
+                .transpose()?,
             step: self
                 .step
                 .map(|s| f(s.node).map(|node| Spanned::new(node, s.span)))
@@ -66,23 +73,52 @@ impl<N: Clone> ToTraversal1<N> for Range<N> {
     }
 }
 
-/// Concrete sized range of numbers
-pub type CRange = Range<usize>;
+/// A concrete integer range: `start`, an optional `step` (1 when absent) and an optional
+/// exclusive `end` (the singleton `start` when absent). Computed, so it carries no source
+/// positions.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Clone, Hash)]
+pub struct CRange {
+    /// Lower bound, always included.
+    pub start: usize,
+    /// Stride between successive elements; `None` means 1.
+    pub step: Option<usize>,
+    /// Exclusive upper bound; `None` means the range is the single value `start`.
+    pub end: Option<usize>,
+}
+
+impl Range<crate::ast::Size> {
+    /// This range with every bound evaluated at `sizes`.
+    ///
+    /// # Errors
+    /// A bound does not evaluate under `sizes`.
+    pub fn concretize(
+        &self,
+        sizes: &share::Ctx<crate::id::Tid, usize>,
+    ) -> Result<CRange, crate::ast::EvalError> {
+        let eval = |bound: &Spanned<crate::ast::Size>| bound.node.eval(sizes);
+        Ok(CRange {
+            // The shorthand `Fin<N>` starts at 0.
+            start: self.start.as_ref().map(eval).transpose()?.unwrap_or(0),
+            step: self.step.as_ref().map(eval).transpose()?,
+            end: self.end.as_ref().map(eval).transpose()?,
+        })
+    }
+}
 
 impl Default for CRange {
     fn default() -> Self {
-        Range::from_num(0, 1, 1).expect("default range is valid")
+        CRange::from_num(0, 1, 1).expect("default range is valid")
     }
 }
 
 impl CRange {
     /// Raw start value
     pub fn start(&self) -> usize {
-        self.start.node
+        self.start
     }
     /// Raw step value (defaults to 1 if `None`)
     pub fn step(&self) -> usize {
-        self.step.as_ref().map(|s| s.node).unwrap_or(1)
+        self.step.unwrap_or(1)
     }
     /// Raw end value (defaults to `start + 1` if `None`).
     ///
@@ -99,7 +135,7 @@ impl CRange {
     /// Returns [`RangeError::EndOverflow`] if an implicit end cannot fit in `usize`.
     pub fn checked_end(&self) -> Result<usize, RangeError> {
         match &self.end {
-            Some(end) => Ok(end.node),
+            Some(end) => Ok(*end),
             None => self
                 .start()
                 .checked_add(1)
@@ -107,12 +143,12 @@ impl CRange {
         }
     }
 
-    /// Construct a concrete range from raw values, wrapping in `Spanned::dummy`.
+    /// Construct a concrete range from raw values, without checking them.
     pub fn from_raw(start: usize, step: usize, end: usize) -> Self {
-        Range {
-            start: Spanned::dummy(start),
-            step: Some(Spanned::dummy(step)),
-            end: Some(Spanned::dummy(end)),
+        CRange {
+            start,
+            step: Some(step),
+            end: Some(end),
         }
     }
 
@@ -127,7 +163,7 @@ impl CRange {
                 .checked_sub(start)
                 .is_some_and(|d| d.is_multiple_of(step))
         {
-            Ok(Range::from_raw(start, step, end))
+            Ok(CRange::from_raw(start, step, end))
         } else {
             Err(RangeError::RangeOrder(start, step, end))
         }
@@ -140,13 +176,13 @@ impl CRange {
     /// # Errors
     /// Returns `RangeError::RangeOrder` if the range is not well formed.
     pub fn check(&self) -> Result<(), RangeError> {
-        Range::from_num(self.start(), self.step(), self.checked_end()?).map(|_| ())
+        CRange::from_num(self.start(), self.step(), self.checked_end()?).map(|_| ())
     }
 
     /// Create a singleton range
     pub fn singleton(start: usize) -> Self {
-        Range {
-            start: Spanned::dummy(start),
+        CRange {
+            start,
             step: None,
             end: None,
         }
@@ -191,7 +227,7 @@ impl CRange {
     /// cannot be described by a single strided range.
     pub fn concat(&self, other: &CRange) -> Option<CRange> {
         if self.step() == other.step() && self.end() == other.start().checked_add(1)? {
-            Some(Range::from_raw(self.start(), self.step(), other.end()))
+            Some(CRange::from_raw(self.start(), self.step(), other.end()))
         } else {
             None
         }
@@ -217,7 +253,7 @@ impl CRange {
     pub fn checked_add(self, b: CRange) -> Option<CRange> {
         let a_max = self.end().checked_sub(self.step())?;
         let b_max = b.end().checked_sub(b.step())?;
-        Some(Range::from_raw(
+        Some(CRange::from_raw(
             self.start().checked_add(b.start())?,
             num::integer::gcd(self.step(), b.step()),
             a_max.checked_add(b_max)?.checked_add(1)?,
@@ -229,7 +265,7 @@ impl CRange {
     pub fn checked_sub(self, b: CRange) -> Option<CRange> {
         let b_max = b.end().checked_sub(b.step())?;
         let a_max = self.end().checked_sub(self.step())?;
-        Some(Range::from_raw(
+        Some(CRange::from_raw(
             self.start().checked_sub(b_max)?,
             num::integer::gcd(self.step(), b.step()),
             a_max.checked_sub(b.start())?.checked_add(1)?,
@@ -260,7 +296,7 @@ impl CRange {
             ),
         );
 
-        Some(Range::from_raw(new_start, new_step, new_end))
+        Some(CRange::from_raw(new_start, new_step, new_end))
     }
 
     /// Checked division of two ranges. Returns `None` if any intermediate
@@ -278,7 +314,7 @@ impl CRange {
         let new_start = a_min / b_max;
         let new_end = (a_max / b_min).checked_add(1)?;
 
-        Some(Range::from_raw(new_start, 1, new_end))
+        Some(CRange::from_raw(new_start, 1, new_end))
     }
 
     /// Checked remainder of two ranges. Returns `None` if any intermediate
@@ -296,7 +332,7 @@ impl CRange {
         let new_start = a_min % b_max;
         let new_end = (a_max % b_min).checked_add(1)?;
 
-        Some(Range::from_raw(new_start, 1, new_end))
+        Some(CRange::from_raw(new_start, 1, new_end))
     }
 
     /// Checked exponentiation of two ranges. Returns `None` if any
@@ -310,7 +346,7 @@ impl CRange {
         let new_start = a_min.checked_pow(b_min as u32)?;
         let new_end = a_max.checked_pow(b_max as u32)?.checked_add(1)?;
 
-        Some(Range::from_raw(new_start, 1, new_end))
+        Some(CRange::from_raw(new_start, 1, new_end))
     }
 }
 
@@ -350,9 +386,29 @@ impl IntoIterator for CRange {
 }
 
 /// `start[,step][..end]`
+impl fmt::Display for CRange {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.start)?;
+        if let Some(step) = self.step {
+            write!(f, ",{step}")?;
+        }
+        if let Some(end) = self.end {
+            write!(f, "..{end}")?;
+        }
+        Ok(())
+    }
+}
+
+/// As written: `start[,step][..end]`, or just `end` for the shorthand `Fin<N>`.
 impl<N: fmt::Display> fmt::Display for Range<N> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.start.node)?;
+        let Some(start) = &self.start else {
+            return match &self.end {
+                Some(end) => write!(f, "{}", end.node),
+                None => Ok(()),
+            };
+        };
+        write!(f, "{}", start.node)?;
         if let Some(step) = &self.step {
             write!(f, ",{}", step.node)?;
         }
@@ -366,32 +422,56 @@ impl<N: fmt::Display> fmt::Display for Range<N> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ast::{Parsed, Phase};
+    use crate::testing::dummy;
+
+    #[test]
+    fn is_subset_of_respects_bounds_and_steps() {
+        let r = |a, s, b| CRange::from_raw(a, s, b);
+        assert!(r(1, 1, 3).is_subset_of(&r(0, 1, 4)));
+        assert!(!r(0, 1, 5).is_subset_of(&r(0, 1, 4)));
+        // Evens within 0..10 are in the evens, not in the odds.
+        assert!(r(2, 2, 8).is_subset_of(&r(0, 2, 10)));
+        assert!(!r(1, 2, 7).is_subset_of(&r(0, 2, 10)));
+        // A single value only needs to be a member; an empty range is in everything.
+        assert!(CRange::singleton(4).is_subset_of(&r(0, 2, 10)));
+        assert!(r(3, 1, 3).is_subset_of(&r(0, 1, 1)));
+    }
+
+    #[test]
+    fn checked_end_handles_the_usize_boundary() {
+        let singleton = CRange::singleton(usize::MAX);
+        assert_eq!(
+            singleton.checked_end(),
+            Err(RangeError::EndOverflow(usize::MAX))
+        );
+        assert_eq!(singleton.check(), Err(RangeError::EndOverflow(usize::MAX)));
+        let empty = CRange::from_raw(usize::MAX, 1, usize::MAX);
+        assert_eq!(empty.end(), usize::MAX);
+        assert!(empty.check().is_ok());
+        assert_eq!(CRange::singleton(usize::MAX - 1).end(), usize::MAX);
+    }
 
     fn crange_new(start: usize, end: usize) -> CRange {
-        Range {
-            start: Spanned::dummy(start),
+        CRange {
+            start,
             step: None,
-            end: Some(Spanned::dummy(end)),
+            end: Some(end),
         }
     }
 
     #[test]
-    fn range_traversal() {
-        use crate::ast::{ExpLiteral, Size};
+    fn range_concretize() {
+        use crate::ast::Size;
         use crate::id::Tid;
         let r = Range {
-            start: Spanned::dummy(Size::Var(Tid::from("N"))),
-            step: Some(Spanned::dummy(Size::lit(2))),
-            end: Some(Spanned::dummy(Size::lit(10))),
+            start: Some(dummy(Size::Var(Tid::from("N")))),
+            step: Some(dummy(Parsed::lit(2))),
+            end: Some(dummy(Parsed::lit(10))),
         };
         assert_eq!(
-            r.traverse1(&mut |x| x.eval(&share::Ctx::singleton("N".into(), 0)))
-                .unwrap(),
-            Range {
-                start: Spanned::dummy(0),
-                step: Some(Spanned::dummy(2)),
-                end: Some(Spanned::dummy(10)),
-            }
+            r.concretize(&share::Ctx::singleton("N".into(), 0)).unwrap(),
+            CRange::from_raw(0, 2, 10)
         );
     }
 
@@ -547,31 +627,4 @@ mod tests {
         assert_eq!(it.next(), Some(usize::MAX - 1));
         assert_eq!(it.next(), None);
     }
-}
-
-#[test]
-fn is_subset_of_respects_bounds_and_steps() {
-    let r = |a, s, b| CRange::from_raw(a, s, b);
-    assert!(r(1, 1, 3).is_subset_of(&r(0, 1, 4)));
-    assert!(!r(0, 1, 5).is_subset_of(&r(0, 1, 4)));
-    // Evens within 0..10 are in the evens, not in the odds.
-    assert!(r(2, 2, 8).is_subset_of(&r(0, 2, 10)));
-    assert!(!r(1, 2, 7).is_subset_of(&r(0, 2, 10)));
-    // A single value only needs to be a member; an empty range is in everything.
-    assert!(CRange::singleton(4).is_subset_of(&r(0, 2, 10)));
-    assert!(r(3, 1, 3).is_subset_of(&r(0, 1, 1)));
-}
-
-#[test]
-fn checked_end_handles_the_usize_boundary() {
-    let singleton = CRange::singleton(usize::MAX);
-    assert_eq!(
-        singleton.checked_end(),
-        Err(RangeError::EndOverflow(usize::MAX))
-    );
-    assert_eq!(singleton.check(), Err(RangeError::EndOverflow(usize::MAX)));
-    let empty = CRange::from_raw(usize::MAX, 1, usize::MAX);
-    assert_eq!(empty.end(), usize::MAX);
-    assert!(empty.check().is_ok());
-    assert_eq!(CRange::singleton(usize::MAX - 1).end(), usize::MAX);
 }

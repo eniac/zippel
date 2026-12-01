@@ -11,6 +11,8 @@
 //! A [`Dag`] is a `petgraph` graph whose nodes are [`Node`]s carrying
 //! hash-consed [`HOp`] operations and whose edges are [`Dep`]s, distinguishing
 //! data flow from Fiat-Shamir transcript ordering.
+// Unit tests live in a `#[cfg(test)]` module, apart from the code they test.
+#![warn(clippy::tests_outside_test_module)]
 
 // In #[cfg(test)] builds, alias the crate as `graph` so that test-only
 // modules included via `#[path]` from outside the crate root (e.g. the
@@ -270,13 +272,6 @@ impl GraphError {
     pub fn relation_not_found(vid: &Spanned<Vid>) -> Self {
         GraphError::RelationNotFound(vid.clone())
     }
-    /// Attaches `span` to a type error that inference left unlocated.
-    fn located(self, span: &std::ops::Range<usize>) -> Self {
-        match self {
-            GraphError::Type(e) => GraphError::Type(Box::new(TypeError::located(span, *e))),
-            e => e,
-        }
-    }
 }
 
 /// Compare two `Node` values for isomorphism-compatible equality.
@@ -290,8 +285,8 @@ fn nodes_isomorphic_eq<C: HasOpFactory, A: PartialEq + Clone>(
     match (a, b) {
         (Node::Inp(v1), Node::Inp(v2)) => v1 == v2,
         (Node::Rel(v1), Node::Rel(v2)) => v1 == v2,
-        (Node::Arg(v1, t1, q1, d1, k1), Node::Arg(v2, t2, q2, d2, k2)) => {
-            v1 == v2 && t1 == t2 && q1 == q2 && d1 == d2 && k1 == k2
+        (Node::Arg(v1, t1, q1, k1), Node::Arg(v2, t2, q2, k2)) => {
+            v1 == v2 && t1 == t2 && q1 == q2 && k1 == k2
         }
         (Node::Op(op1, ann1), Node::Op(op2, ann2)) => {
             op1.map_node_indices(&erase) == op2.map_node_indices(&erase) && ann1 == ann2
@@ -535,7 +530,7 @@ impl<C: ArkConfig, A> Dag<C, A> {
                         Node::Transcr(op, ann) => Node::Transcr(op.clone(), f(op, ann)),
                         Node::Inp(a) => Node::Inp(a.clone()),
                         Node::Rel(a) => Node::Rel(a.clone()),
-                        Node::Arg(v, t, q, d, k) => Node::Arg(v.clone(), t.clone(), *q, *d, *k),
+                        Node::Arg(v, t, q, k) => Node::Arg(v.clone(), t.clone(), *q, *k),
                     })
                 },
                 |_, e| *e,
@@ -676,7 +671,7 @@ impl<C: ArkConfig, A> Dag<C, A> {
                     respan(w, |node| match node {
                         Node::Inp(a) => Node::Inp(a.clone()),
                         Node::Rel(a) => Node::Rel(a.clone()),
-                        Node::Arg(v, t, q, d, k) => Node::Arg(v.clone(), t.clone(), *q, *d, *k),
+                        Node::Arg(v, t, q, k) => Node::Arg(v.clone(), t.clone(), *q, *k),
                         Node::Op(op, _) => Node::Op(op.clone(), Nothing),
                         Node::Transcr(op, _) => Node::Transcr(op.clone(), Nothing),
                     })
@@ -867,102 +862,4 @@ impl<C: ArkConfig, A> Index<usize> for Dags<C, A> {
     fn index(&self, index: usize) -> &Self::Output {
         &self.0[index]
     }
-}
-
-#[cfg(test)]
-use crate::tests::test_helpers::{lowered, parse_and_check};
-#[cfg(test)]
-use backend::ArkBls12_381;
-#[cfg(test)]
-use share::unwrap;
-#[test]
-fn graph_sum() {
-    let ex = r#"
-        fn sum<N: 1..4, F: Field>(instance a: [F; 2^N]) -> F {
-            sum(a[0..2^(N-1)]) + sum(a[2^(N-1)..2^N])
-        }
-
-        fn sum<F: Field>(instance a: [F; 1]) -> F {
-           a[0]
-        }"#;
-    let m = parse_and_check(ex, &Ctx::new());
-    assert_eq!(m.module().len(), 4);
-    let gs = unwrap!(UDags::<ArkBls12_381>::lower(&m, Relations::Lower));
-    gs.write_pdf("graph_sum").unwrap_or_else(|e| {
-        debug!(
-            "Error writing to PDF, maybe [dot] is not installed? \n\n {}",
-            e
-        );
-    });
-}
-
-#[test]
-fn graph_foo() {
-    let ex = r#"
-        proto foo<F: Field>(witness s: F, instance v: [F; 10]) where s == s {
-            let r = random<F>;
-            c <- challenge<F>;
-            a <- r * c;
-            b <- r + c + s;
-            x <- v[1..5];
-            verify(a * s == b * x[3])
-        }"#;
-    let gs = unwrap!(lowered::<ArkBls12_381>(ex, &Ctx::new()));
-    // Output graph
-    gs.write_pdf("graph_foo").unwrap_or_else(|e| {
-        debug!(
-            "Error writing to PDF, maybe [dot] is not installed? \n\n {}",
-            e
-        );
-    });
-}
-
-#[test]
-fn graph_poly() {
-    let ex = r#"
-        proto poly_mul<F: Field>(instance a: Uni<F, 4>, instance b: Uni<F, 4>) where a == a {
-            let r = random<F>;
-            let p = a * b;
-            verify(p(r) == (a(r) * b(r)))
-        }"#;
-    let gs = unwrap!(lowered::<ArkBls12_381>(ex, &Ctx::new()));
-    gs.write_pdf("graph_poly").unwrap_or_else(|e| {
-        debug!(
-            "Error writing to PDF, maybe [dot] is not installed? \n\n {}",
-            e
-        );
-    });
-}
-
-#[test]
-fn graph_reduce() {
-    let ex = r#"
-        fn reduction_foo<F: Field>(instance a: [F; 10]) -> F {
-            reduce(+, a)
-        }"#;
-    let gs = unwrap!(lowered::<ArkBls12_381>(ex, &Ctx::new()));
-    gs.write_pdf("graph_reduce").unwrap_or_else(|e| {
-        debug!(
-            "Error writing to PDF, maybe [dot] is not installed? \n\n {}",
-            e
-        );
-    });
-}
-
-#[test]
-fn graph_fn_call_in_where() {
-    // Function call in where clause: double(a) == a + a
-    let ex = r#"
-        fn double<F: Field>(instance x: F) -> F { x + x }
-        proto test<F: Field>(instance a: F)
-        where double(a) == a + a {
-            verify(a == a)
-        }"#;
-    let gs = unwrap!(lowered::<ArkBls12_381>(ex, &Ctx::new()));
-    gs.write_pdf("graph_fn_in_where").unwrap_or_else(|e| {
-        debug!(
-            "Error writing to PDF, maybe [dot] is not installed? \n\n {}",
-            e
-        );
-    });
 }

@@ -6,8 +6,8 @@ use backend::{ABase, ATyp, Value, VirtualPolynomial};
 use lang::ast::arg::CArg;
 use lang::ast::range::CRange;
 use lang::ast::{
-    BinOp, BodyTypes, CBody, CExp, CRef, CSig, Exp, ExpExclusion, ExpId, ExpLiteral, Exprs, Exps,
-    Stmt, TypedModule,
+    BinOp, BodyTypes, CBody, CExp, CRef, CSig, Concrete, Exp, ExpExclusion, ExpId, Exprs, Exps,
+    Phase, Stmt, TypedModule,
 };
 use lang::id::Tid;
 use lang::stack_guard;
@@ -27,25 +27,25 @@ mod vector;
 /// The arena a tree is lowered in, with the types of its nodes: those the type check found,
 /// and those of the nodes lowering adds, inferred from their children's.
 pub(super) struct Arena {
-    exprs: Exprs<BigUint>,
+    exprs: Exprs<Concrete>,
     types: TypeTable,
 }
 
 impl Arena {
-    fn new(exprs: Exprs<BigUint>, types: TypeTable) -> Self {
+    fn new(exprs: Exprs<Concrete>, types: TypeTable) -> Self {
         Self { exprs, types }
     }
 }
 
 impl std::ops::Deref for Arena {
-    type Target = Exprs<BigUint>;
-    fn deref(&self) -> &Exprs<BigUint> {
+    type Target = Exprs<Concrete>;
+    fn deref(&self) -> &Exprs<Concrete> {
         &self.exprs
     }
 }
 
 impl std::ops::DerefMut for Arena {
-    fn deref_mut(&mut self) -> &mut Exprs<BigUint> {
+    fn deref_mut(&mut self) -> &mut Exprs<Concrete> {
         &mut self.exprs
     }
 }
@@ -181,14 +181,13 @@ impl<C: HasOpFactory> UDags<C> {
     /// representation, or a `fun` body outside the polynomial fragment. With
     /// [`Relations::Skip`], errors only lowering a relation would raise go unreported.
     pub fn lower(m: &TypedModule, relations: Relations) -> Result<Self, GraphError> {
-        let fctx = &m.module().0;
+        let fctx = m.module().decls();
         let sigs = fctx.keys();
         let mut gs = UDags::new();
         for (sig, body, types) in m.iter() {
             debug!("Adding declaration: {}", sig);
             let mut g = UDag::new();
-            g.add_decl(sig, body, types, fctx, &sigs, relations)
-                .map_err(|e| e.located(&sig.name.span))?;
+            g.add_decl(sig, body, types, fctx, &sigs, relations)?;
             gs.0.push(g);
         }
         Ok(gs)
@@ -228,7 +227,7 @@ impl<C: HasOpFactory> UDag<C> {
     fn add_exclusion(
         &mut self,
         scope: &mut Scope<'_, C>,
-        exclusion: Option<Spanned<ExpExclusion<BigUint>>>,
+        exclusion: Option<Spanned<ExpExclusion<Concrete>>>,
     ) -> Result<Option<OpExclusion<C>>, GraphError> {
         exclusion
             .map(|x| {
@@ -399,10 +398,6 @@ impl<C: HasOpFactory> UDag<C> {
                     self.add_top_exp(&mut scope, root, ret)?;
                 }
             }
-            CBody::TypeAlias => {
-                // Type aliases are expanded inline during module parsing,
-                // no graph nodes needed.
-            }
         }
 
         Ok(())
@@ -419,13 +414,7 @@ impl<C: HasOpFactory> UDag<C> {
         let mut vars = Ctx::new();
         for (&id, (arg, typ)) in args {
             let node = self.add_node(
-                Node::arg(
-                    id.clone(),
-                    typ.clone(),
-                    arg.qualifier.node,
-                    arg.distribution.node,
-                    kind,
-                ),
+                Node::arg(id.clone(), typ.clone(), arg.qualifier, kind),
                 arg.id.span.clone(),
             );
             self.graph.add_edge(start, node, Dep::data());
@@ -569,9 +558,7 @@ impl<C: HasOpFactory> UDag<C> {
                 }
                 // Any other unary negation: lower as 0 - x
                 CExp::Neg(a) => {
-                    let zero = scope
-                        .exprs
-                        .push(Exp::Lit(<BigUint as ExpLiteral>::lit(0)), span.clone());
+                    let zero = scope.exprs.push(Exp::Lit(Concrete::lit(0)), span.clone());
                     id = scope.exprs.push(Exp::Bin(BinOp::Sub, zero, a), span);
                     continue;
                 }
@@ -795,7 +782,7 @@ impl<C: HasOpFactory> UDag<C> {
         &mut self,
         scope: &mut Scope<'_, C>,
         id: ExpId,
-        exclusion: Option<Spanned<ExpExclusion<BigUint>>>,
+        exclusion: Option<Spanned<ExpExclusion<Concrete>>>,
     ) -> Result<GOp<C>, GraphError> {
         let typ = scope.infer(id)?;
         let span = scope.exprs.span(id).clone();
@@ -820,7 +807,7 @@ impl<C: HasOpFactory> UDag<C> {
         &mut self,
         scope: &mut Scope<'_, C>,
         id: ExpId,
-        exclusion: Option<Spanned<ExpExclusion<BigUint>>>,
+        exclusion: Option<Spanned<ExpExclusion<Concrete>>>,
     ) -> Result<GOp<C>, GraphError> {
         let typ = scope.infer(id)?;
         let span = scope.exprs.span(id).clone();

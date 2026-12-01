@@ -6,7 +6,6 @@
 //! - Typevar kind validation (group references, range bounds, cycles)
 //! - Size variable binding
 //! - Duplicate declarations
-//! - Type alias cycles
 //! - Proto declaration requirement
 //! - Relation purity
 //! - Unused variables and functions
@@ -54,25 +53,15 @@ use crate::ast::spanned::Spanned;
 use crate::diagnostic::Diagnostic;
 use crate::id::Vid;
 
-/// What the checks that need no type information report about parsed declarations.
-pub struct DeclChecks {
-    /// Their diagnostics, in check order.
-    pub diagnostics: Vec<Diagnostic>,
-    /// Whether the type aliases form a cycle, so they cannot be inlined.
-    pub alias_cycle: bool,
-}
-
 /// Runs every check that needs no type information on `decls`, parsed from a file spanning
-/// `file_span`.
-pub fn check_decls(decls: &[Spanned<UDecl>], file_span: Range<usize>) -> DeclChecks {
+/// `file_span`, returning their diagnostics in check order. Type alias cycles are reported by
+/// [`crate::ast::item::TypeAliases::new`].
+pub fn check_decls(decls: &[Spanned<UDecl>], file_span: Range<usize>) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     // Module-level checks.
     diagnostics.extend(check_duplicate_declarations(decls));
     diagnostics.extend(check_proto_requirement(decls, file_span));
     diagnostics.extend(check_unused_functions(decls));
-    let alias_cycles = check_type_alias_cycles(decls);
-    let alias_cycle = !alias_cycles.is_empty();
-    diagnostics.extend(alias_cycles);
     // Per-declaration checks.
     for decl in decls {
         diagnostics.extend(check_typevars(&decl.node.sig));
@@ -83,10 +72,7 @@ pub fn check_decls(decls: &[Spanned<UDecl>], file_span: Range<usize>) -> DeclChe
             diagnostics.extend(check_purity(relation));
         }
     }
-    DeclChecks {
-        diagnostics,
-        alias_cycle,
-    }
+    diagnostics
 }
 
 /// Runs every check that follows resolved calls on type-checked `instances`, each of which must
@@ -105,11 +91,7 @@ fn values_in_range<'a>(
     sizes: &[&Tid],
 ) -> Vec<(Vid, &'a Range<usize>)> {
     let mut found = Vec::new();
-    let mut todo: Vec<&Spanned<Size>> =
-        [range.end.as_ref(), range.step.as_ref(), Some(&range.start)]
-            .into_iter()
-            .flatten()
-            .collect();
+    let mut todo: Vec<&Spanned<Size>> = range.bounds().collect();
     while let Some(size) = todo.pop() {
         match &size.node {
             Size::Var(name) if !sizes.contains(&name) => {
@@ -147,15 +129,16 @@ pub(crate) fn render_cycle(
         cycle_str.push_str(first);
     }
 
-    let primary_span = cycle.first().map(|(_, s)| s.clone()).unwrap_or(0..0);
-    let secondary_labels: Vec<SecondaryLabel> = cycle
+    let ((_, primary_span), rest) = cycle
+        .split_first()
+        .expect("a detected cycle has at least one member");
+    let secondary_labels: Vec<SecondaryLabel> = rest
         .iter()
-        .skip(1)
         .map(|(t, s)| SecondaryLabel {
             span: s.clone(),
             message: format!("`{t}` {verb}"),
         })
         .collect();
 
-    (cycle_str, primary_span, secondary_labels)
+    (cycle_str, primary_span.clone(), secondary_labels)
 }

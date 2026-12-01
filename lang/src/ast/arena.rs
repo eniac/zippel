@@ -1,9 +1,10 @@
 //! The arena expression trees live in: nodes stored flat, children by [`ExpId`].
 
+use crate::ast::phase::Phase;
 use std::collections::HashMap;
 use std::ops::Index;
 
-use super::exp::{Exp, ExpLiteral};
+use super::exp::Exp;
 
 // ── The arena ───────────────────────────────────────────────────────────
 
@@ -29,14 +30,14 @@ impl ExpId {
 /// is acyclic by construction, and a node's id names the same tree for the arena's lifetime,
 /// which is what per-node side tables such as inferred types rely on.
 #[derive(Debug, Clone)]
-pub struct Exprs<N: ExpLiteral> {
+pub struct Exprs<P: Phase> {
     // Visible to `ast` for the whole-tree rewrites of leaf data (sizes, type variables) in
     // `exp.rs`, which keep every node's children.
-    pub(super) nodes: Vec<Exp<N>>,
+    pub(super) nodes: Vec<Exp<P>>,
     pub(super) spans: Vec<std::ops::Range<usize>>,
 }
 
-impl<N: ExpLiteral> Default for Exprs<N> {
+impl<P: Phase> Default for Exprs<P> {
     fn default() -> Self {
         Self {
             nodes: Vec::new(),
@@ -45,7 +46,7 @@ impl<N: ExpLiteral> Default for Exprs<N> {
     }
 }
 
-impl<N: ExpLiteral> Exprs<N> {
+impl<P: Phase> Exprs<P> {
     /// An empty arena.
     pub fn new() -> Self {
         Self::default()
@@ -55,7 +56,7 @@ impl<N: ExpLiteral> Exprs<N> {
     ///
     /// # Panics
     /// If the arena already holds `u32::MAX` nodes.
-    pub fn push(&mut self, node: Exp<N>, span: std::ops::Range<usize>) -> ExpId {
+    pub fn push(&mut self, node: Exp<P>, span: std::ops::Range<usize>) -> ExpId {
         let id = ExpId(u32::try_from(self.nodes.len()).expect("fewer than 2^32 expressions"));
         #[cfg(debug_assertions)]
         node.for_each_child(|c| debug_assert!(c < id, "a child after its parent"));
@@ -80,12 +81,12 @@ impl<N: ExpLiteral> Exprs<N> {
     }
 
     /// Node `id`, for reading the tree under it.
-    pub const fn at(&self, id: ExpId) -> ExpRef<'_, N> {
+    pub const fn at(&self, id: ExpId) -> ExpRef<'_, P> {
         ExpRef { exprs: self, id }
     }
 
     /// Moves the nodes of `tree` into this arena and returns the id of its root here.
-    pub fn append(&mut self, tree: Expr<N>) -> ExpId {
+    pub fn append(&mut self, tree: Expr<P>) -> ExpId {
         let offset = u32::try_from(self.nodes.len()).expect("fewer than 2^32 expressions");
         let shift = |id: ExpId| ExpId(id.0 + offset);
         for (node, span) in tree.exprs.nodes.into_iter().zip(tree.exprs.spans) {
@@ -96,7 +97,7 @@ impl<N: ExpLiteral> Exprs<N> {
 
     /// The tree under `root`, copied into an arena of its own in post-order (children in
     /// source order, before their parent), so equal trees copy to equal arenas.
-    pub fn extract(&self, root: ExpId) -> Expr<N> {
+    pub fn extract(&self, root: ExpId) -> Expr<P> {
         let mut out = Exprs::new();
         // Only reachable nodes need remapping. The parser arena also contains prior
         // declarations and abandoned alternatives; their count must not affect extraction.
@@ -124,28 +125,28 @@ impl<N: ExpLiteral> Exprs<N> {
     }
 }
 
-impl<N: ExpLiteral> Index<ExpId> for Exprs<N> {
-    type Output = Exp<N>;
-    fn index(&self, id: ExpId) -> &Exp<N> {
+impl<P: Phase> Index<ExpId> for Exprs<P> {
+    type Output = Exp<P>;
+    fn index(&self, id: ExpId) -> &Exp<P> {
         &self.nodes[id.index()]
     }
 }
 
-impl<N: ExpLiteral + PartialEq> PartialEq for Exprs<N> {
+impl<P: Phase> PartialEq for Exprs<P> {
     fn eq(&self, other: &Self) -> bool {
         self.nodes == other.nodes
     }
 }
 
-impl<N: ExpLiteral + Eq> Eq for Exprs<N> {}
+impl<P: Phase> Eq for Exprs<P> {}
 
-impl<N: ExpLiteral + PartialOrd> PartialOrd for Exprs<N> {
+impl<P: Phase> PartialOrd for Exprs<P> {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        self.nodes.partial_cmp(&other.nodes)
+        Some(self.cmp(other))
     }
 }
 
-impl<N: ExpLiteral + Ord> Ord for Exprs<N> {
+impl<P: Phase> Ord for Exprs<P> {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         self.nodes.cmp(&other.nodes)
     }
@@ -153,16 +154,16 @@ impl<N: ExpLiteral + Ord> Ord for Exprs<N> {
 
 /// One expression tree, owned: an arena holding exactly the tree, and its root.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Expr<N: ExpLiteral> {
+pub struct Expr<P: Phase> {
     /// The tree's nodes.
-    pub exprs: Exprs<N>,
+    pub exprs: Exprs<P>,
     /// The tree's root.
     pub root: ExpId,
 }
 
-impl<N: ExpLiteral> Expr<N> {
+impl<P: Phase> Expr<P> {
     /// A one-node tree.
-    pub fn leaf(node: Exp<N>, span: std::ops::Range<usize>) -> Self {
+    pub fn leaf(node: Exp<P>, span: std::ops::Range<usize>) -> Self {
         Self::compose([], span, |_| node)
     }
 
@@ -170,9 +171,9 @@ impl<N: ExpLiteral> Expr<N> {
     /// into one arena in order. Composing children in source order keeps the arena in
     /// post-order, as [`Exprs::extract`] would lay it out.
     pub fn compose(
-        children: impl IntoIterator<Item = Expr<N>>,
+        children: impl IntoIterator<Item = Expr<P>>,
         span: std::ops::Range<usize>,
-        make: impl FnOnce(&[ExpId]) -> Exp<N>,
+        make: impl FnOnce(&[ExpId]) -> Exp<P>,
     ) -> Self {
         let mut exprs = Exprs::new();
         let roots: Vec<ExpId> = children.into_iter().map(|c| exprs.append(c)).collect();
@@ -181,12 +182,12 @@ impl<N: ExpLiteral> Expr<N> {
     }
 
     /// The root, for reading the tree.
-    pub const fn root(&self) -> ExpRef<'_, N> {
+    pub const fn root(&self) -> ExpRef<'_, P> {
         self.exprs.at(self.root)
     }
 
     /// The root's node.
-    pub fn node(&self) -> &Exp<N> {
+    pub fn node(&self) -> &Exp<P> {
         &self.exprs[self.root]
     }
 
@@ -198,22 +199,22 @@ impl<N: ExpLiteral> Expr<N> {
 
 /// A node of an arena, with the arena: what passes read a tree through.
 #[derive(Debug)]
-pub struct ExpRef<'a, N: ExpLiteral> {
-    exprs: &'a Exprs<N>,
+pub struct ExpRef<'a, P: Phase> {
+    exprs: &'a Exprs<P>,
     id: ExpId,
 }
 
-impl<N: ExpLiteral> Clone for ExpRef<'_, N> {
+impl<P: Phase> Clone for ExpRef<'_, P> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<N: ExpLiteral> Copy for ExpRef<'_, N> {}
+impl<P: Phase> Copy for ExpRef<'_, P> {}
 
-impl<'a, N: ExpLiteral> ExpRef<'a, N> {
+impl<'a, P: Phase> ExpRef<'a, P> {
     /// The node.
-    pub fn node(self) -> &'a Exp<N> {
+    pub fn node(self) -> &'a Exp<P> {
         &self.exprs[self.id]
     }
 
@@ -228,7 +229,7 @@ impl<'a, N: ExpLiteral> ExpRef<'a, N> {
     }
 
     /// The arena the node is in.
-    pub const fn exprs(self) -> &'a Exprs<N> {
+    pub const fn exprs(self) -> &'a Exprs<P> {
         self.exprs
     }
 
@@ -244,20 +245,21 @@ impl<'a, N: ExpLiteral> ExpRef<'a, N> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ast::spanned::Spanned;
-    use crate::ast::{BinOp, Size};
+    use crate::ast::BinOp;
+    use crate::ast::Parsed;
     use crate::id::Vid;
+    use crate::testing::dummy;
 
     #[test]
     fn extract_lays_out_in_post_order() {
         // Composition and extraction agree, so trees compare by structure.
-        let var = |x: &str| Expr::leaf(Exp::Var(Spanned::dummy(Vid::from(x))), 0..0);
+        let var = |x: &str| Expr::leaf(Exp::Var(dummy(Vid::from(x))), 0..0);
         let bin = |op, l, r| Expr::compose([l, r], 0..0, |c| Exp::Bin(op, c[0], c[1]));
-        let built: Expr<Size> = bin(BinOp::Add, bin(BinOp::Mul, var("a"), var("b")), var("c"));
+        let built: Expr<Parsed> = bin(BinOp::Add, bin(BinOp::Mul, var("a"), var("b")), var("c"));
         let mut arena = Exprs::new();
-        let c = arena.push(Exp::Var(Spanned::dummy(Vid::from("c"))), 0..0);
-        let a = arena.push(Exp::Var(Spanned::dummy(Vid::from("a"))), 0..0);
-        let b = arena.push(Exp::Var(Spanned::dummy(Vid::from("b"))), 0..0);
+        let c = arena.push(Exp::Var(dummy(Vid::from("c"))), 0..0);
+        let a = arena.push(Exp::Var(dummy(Vid::from("a"))), 0..0);
+        let b = arena.push(Exp::Var(dummy(Vid::from("b"))), 0..0);
         let ab = arena.push(Exp::Bin(BinOp::Mul, a, b), 0..0);
         let root = arena.push(Exp::Bin(BinOp::Add, ab, c), 0..0);
         assert_eq!(arena.extract(root), built);

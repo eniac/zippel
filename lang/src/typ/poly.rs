@@ -1,11 +1,11 @@
-//! The encoding and sizes of a polynomial type, shared by the source types ([`Typ::Poly`])
+//! The encoding and sizes of a polynomial type, shared by the language types ([`UTyp::Poly`], [`CTyp::Poly`])
 //! and the backend types (`backend::ATyp::Poly`), together with the shape rules for combining
 //! polynomials, so both layers follow one rule.
 //!
-//! [`Typ::Poly`]: crate::typ::Typ::Poly
+//! [`UTyp::Poly`]: crate::typ::UTyp::Poly
+//! [`CTyp::Poly`]: crate::typ::CTyp::Poly
 
 use crate::ast::BinOp;
-use crate::ast::spanned::Spanned;
 use std::borrow::Borrow;
 
 /// How a polynomial is represented, with exactly the sizes that representation has. `S` is the
@@ -77,25 +77,6 @@ impl<S> PolyTyp<S> {
                 | (PolyTyp::Mle { .. }, PolyTyp::Mle { .. })
                 | (PolyTyp::General { .. }, PolyTyp::General { .. })
         )
-    }
-}
-
-impl<N: Clone> PolyTyp<Spanned<N>> {
-    /// The sizes without their source spans.
-    #[must_use]
-    pub fn unspanned(&self) -> PolyTyp<N> {
-        self.clone()
-            .try_map(|s| Ok::<_, std::convert::Infallible>(s.node))
-            .unwrap_or_else(|never| match never {})
-    }
-}
-
-impl<N> PolyTyp<N> {
-    /// The same sizes, each with a dummy source span.
-    #[must_use]
-    pub fn spanned(self) -> PolyTyp<Spanned<N>> {
-        self.try_map(|s| Ok::<_, std::convert::Infallible>(Spanned::dummy(s)))
-            .unwrap_or_else(|never| match never {})
     }
 }
 

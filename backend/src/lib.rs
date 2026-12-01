@@ -16,6 +16,8 @@
 
 #![feature(deref_patterns)]
 #![feature(associated_type_defaults)]
+// Unit tests live in a `#[cfg(test)]` module, apart from the code they test.
+#![warn(clippy::tests_outside_test_module)]
 /// The `ArkConfig` trait and its concrete curve/field instantiations.
 pub mod config;
 /// Stub field, curve, and pairing types used to fill unused `ArkConfig`

@@ -2,11 +2,11 @@
 
 use std::collections::HashSet;
 
-use crate::ast::decl::UDecl;
+use crate::ast::item::TypeAlias;
 use crate::ast::spanned::Spanned;
 use crate::diagnostic::{Diagnostic, Phase};
 use crate::id::Tid;
-use crate::typ::{Typ, UTyp};
+use crate::typ::UTyp;
 use share::Ctx;
 
 /// E0011: A type alias cycle (e.g. `type A = B; type B = A;`).
@@ -25,18 +25,12 @@ fn type_alias_cycle(cycle: Vec<(Tid, std::ops::Range<usize>)>) -> Diagnostic {
 }
 
 /// Check for type alias cycles.
-pub fn check_type_alias_cycles(decls: &[Spanned<UDecl>]) -> Vec<Diagnostic> {
+pub fn check_type_alias_cycles(aliases: &[Spanned<TypeAlias>]) -> Vec<Diagnostic> {
     // Collect type aliases: name → (aliased type, span)
     let mut type_ctx: Ctx<Tid, (UTyp, std::ops::Range<usize>)> = Ctx::new();
-    for d in decls {
-        if d.node.body.is_type_alias()
-            && let Some(ret) = &d.node.sig.ret
-        {
-            type_ctx.insert(
-                &Tid::from(d.node.sig.name.node.0.as_str()),
-                &(ret.node.clone(), ret.span.clone()),
-            );
-        }
+    for alias in aliases {
+        let typ = &alias.node.typ;
+        type_ctx.insert(&alias.node.name.node, &(typ.node.clone(), typ.span.clone()));
     }
 
     let mut errors = Vec::new();
@@ -112,15 +106,15 @@ fn type_dependencies(typ: &UTyp) -> share::Set<Tid> {
 
 fn collect_deps(typ: &UTyp, deps: &mut share::Set<Tid>) {
     match typ {
-        Typ::Base(t) | Typ::Poly(t, _) => {
+        UTyp::Base(t) | UTyp::Poly(t, _) => {
             deps.insert(t.clone());
         }
-        Typ::Vec(box_typ, _) => collect_deps(box_typ, deps),
-        Typ::Record(ctx) => {
+        UTyp::Vec(box_typ, _) => collect_deps(box_typ, deps),
+        UTyp::Record(ctx) => {
             for (_, t) in ctx.iter() {
                 collect_deps(t, deps);
             }
         }
-        Typ::Fin(_) | Typ::Unit | Typ::Bool | Typ::FieldLiteral => {}
+        UTyp::Fin(_) | UTyp::Unit | UTyp::Bool => {}
     }
 }

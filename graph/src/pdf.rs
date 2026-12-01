@@ -27,7 +27,7 @@ impl<C: ArkConfig> WritePdf for Dag<C, String> {
             &|_, n| match n.1 {
                 Node::Inp(_) => "shape = \"box\"".to_string(),
                 Node::Rel(_) => "shape = \"note\"".to_string(),
-                Node::Arg(_, _, _, _, _) => "shape = \"parallelogram\"".to_string(),
+                Node::Arg(_, _, _, _) => "shape = \"parallelogram\"".to_string(),
                 Node::Transcr(_, _) => "color = \"red\"".to_string(),
                 _ => "shape = \"ellipse\"".to_string(),
             },

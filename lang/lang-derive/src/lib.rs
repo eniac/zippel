@@ -39,6 +39,8 @@
 //! `{$field_name}` in any string is replaced with the field's value at
 //! build time. Fields that are not annotated with any attribute are pure
 //! data — available for interpolation but not rendered directly.
+// Unit tests live in a `#[cfg(test)]` module, apart from the code they test.
+#![warn(clippy::tests_outside_test_module)]
 
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;

@@ -5,7 +5,7 @@ use analyses::QualifierPropagation;
 use analyses::frontend::Polynomial;
 use backend::{ArkBls12_381, ArkConfig};
 use graph::{Relations, UDags};
-use lang::ast::{SizeSearchError, UModule, minimal_sizes};
+use lang::ast::{ParsedModule, SizeSearchError, minimal_sizes};
 use lang::diagnostic::Severity;
 use lang::id::Tid;
 use lang::typ::Qualifier;
@@ -49,10 +49,10 @@ pub(crate) fn singular() -> bool {
     *SINGULAR_AVAILABLE.get_or_init(singular_available)
 }
 
-fn parse_module(path: &Path) -> UModule {
+fn parse_module(path: &Path) -> ParsedModule {
     let source = std::fs::read_to_string(path)
         .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
-    let (module, diags) = UModule::parse(&source);
+    let (module, diags) = ParsedModule::parse(&source);
     let errors: Vec<_> = diags
         .iter()
         .filter(|d| d.severity == Severity::Error)
@@ -71,7 +71,7 @@ fn parse_module(path: &Path) -> UModule {
     module.unwrap_or_else(|| panic!("parse returned no module for {}", path.display()))
 }
 
-fn validate_sizes(module: &UModule, ctx: &Ctx<Tid, usize>, path: &Path) {
+fn validate_sizes(module: &ParsedModule, ctx: &Ctx<Tid, usize>, path: &Path) {
     for name in module.size_params().iter() {
         assert!(
             ctx.contains(name),

@@ -31,7 +31,7 @@ pub mod zippel_side {
     use share::Ctx;
     use std::path::PathBuf;
     use zippel::{
-        CompileOptions, CompiledProtocol, CompiledProver, CompiledVerifier, ParsedModule,
+        CompileOptions, CompiledProtocol, CompiledProver, CompiledVerifier, ParsedSource,
     };
 
     // Cached IPA inputs. Bases (g_vec, h_vec, u_aux_base) are Pedersen
@@ -114,10 +114,10 @@ pub mod zippel_side {
                 .join("..")
                 .join("examples/ipa/ipa.zippel");
             let ((prover, verifier), compile_time) = crate::sample_compile(|| {
-                let module = ParsedModule::load(&zippel_file).expect("parse protocol");
+                let source = ParsedSource::load(&zippel_file).expect("parse protocol");
                 let mut sizes = Ctx::new();
                 sizes.insert(&Tid::new("S"), &s_const);
-                let protocol: CompiledProtocol<ArkSecp256k1> = module
+                let protocol: CompiledProtocol<ArkSecp256k1> = source
                     .compile(&sizes, CompileOptions::default())
                     .expect("compile protocol");
                 (

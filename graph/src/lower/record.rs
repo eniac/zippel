@@ -55,24 +55,19 @@ impl<C: HasOpFactory> UDag<C> {
                     field = Some(op);
                 }
             }
-            return field.ok_or_else(|| {
-                GraphError::from(TypeError::FieldNotFound((field_name.as_str()).to_string()))
-            });
+            return Ok(field.expect("inference rejects a projection of a missing field"));
         }
         let record_typ = scope.infer(record_exp)?;
         let CTyp::Record(fields) = &record_typ else {
-            return Err(GraphError::from(TypeError::NotARecord(
-                (scope.kctx).clone(),
-                record_typ.clone(),
-            )));
+            unreachable!("inference rejects a projection of a non-record")
         };
-        let field_typ = fields.get(&field_name).ok_or_else(|| {
-            GraphError::from(TypeError::FieldNotFound((field_name.as_str()).to_string()))
-        })?;
+        let field_typ = fields
+            .get(&field_name)
+            .expect("inference rejects a projection of a missing field");
         let field_atyp = ATyp::from_ctyp(field_typ, scope.kctx).ok_or_else(|| {
             GraphError::from(TypeError::located(
                 scope.exprs.span(id),
-                TypeError::Ark((scope.kctx).clone(), field_typ.node.clone()),
+                TypeError::Ark((scope.kctx).clone(), field_typ.clone()),
             ))
         })?;
         let record_op = self.add_exp(scope, record_exp, None)?;
@@ -98,22 +93,17 @@ impl<C: HasOpFactory> UDag<C> {
         field_atyp: ATyp,
         span: std::ops::Range<usize>,
     ) -> Result<GOp<C>, GraphError> {
-        let not_found =
-            || GraphError::from(TypeError::FieldNotFound((field_name.as_str()).to_string()));
+        const MISSING: &str = "inference rejects a projection of a missing field";
         match record_op {
-            Op::Record(record_fields) => record_fields
-                .get(field_name)
-                .map(|op| (**op).clone())
-                .ok_or_else(not_found),
+            Op::Record(record_fields) => {
+                Ok((**record_fields.get(field_name).expect(MISSING)).clone())
+            }
             Op::Ref(r, _) => {
                 // A node that stores a record: take the field directly (no `Proj` node).
                 if let Some(inner) = self[r.node()].op()
                     && let Op::Record(fields) = inner.get()
                 {
-                    return fields
-                        .get(field_name)
-                        .map(|op| op.get().clone())
-                        .ok_or_else(not_found);
+                    return Ok(fields.get(field_name).expect(MISSING).get().clone());
                 }
                 // An argument: the field is selected directly off the typed reference.
                 if self[r.node()].is_arg() {
@@ -123,10 +113,9 @@ impl<C: HasOpFactory> UDag<C> {
                 self.add_edges(scope.edge_type, proj_node, record_op.clone());
                 Ok(Op::Ref(Ref(proj_node), field_atyp))
             }
-            _ => Err(GraphError::from(TypeError::NotARecord(
-                (scope.kctx).clone(),
-                record_typ.clone(),
-            ))),
+            _ => unreachable!(
+                "a value of record type `{record_typ}` lowers to a record or a reference"
+            ),
         }
     }
 
@@ -144,10 +133,7 @@ impl<C: HasOpFactory> UDag<C> {
         // declared type (an integer stored into a field element is embedded).
         let record_typ = scope.infer(record_exp)?;
         if !matches!(record_typ, CTyp::Record(_)) {
-            return Err(GraphError::from(TypeError::NotARecord(
-                (scope.kctx).clone(),
-                record_typ.clone(),
-            )));
+            unreachable!("inference rejects a field update of a non-record");
         }
         let record_atyp = ATyp::from_ctyp(&record_typ, scope.kctx)
             .ok_or_else(|| ark_error(scope.kctx, scope.exprs.at(record_exp), &record_typ))?;

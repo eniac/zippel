@@ -1,11 +1,14 @@
-use crate::ast::GArgs;
 use crate::ast::Size;
+use crate::ast::arg::{Arg, Args};
+use crate::ast::item::TypeAliases;
+use crate::ast::phase::{Concrete, Parsed, Phase};
+use crate::ast::range::RangeError;
+use crate::ast::size::EvalError;
 use crate::ast::spanned::Spanned;
 use crate::id::{Tid, TidSubst, Vid};
 use crate::typ::unify::UnifyError;
-use crate::typ::{CKind, CTyp, GTyp, Range, RangeTraversal, TypeInline, TypeVars};
+use crate::typ::{CKind, CTyp, TypeVars};
 use share::Ctx;
-use share::traversal::{ToTraversal1, ToTraversal2};
 use std::fmt;
 use thiserror::Error;
 
@@ -66,46 +69,89 @@ fn one_of(ts: &[Tid]) -> String {
     }
 }
 
-/// Function and protocol argument signatures
+/// Function and protocol argument signatures, in the representation of phase `N`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Sig<N> {
+pub struct Sig<P: Phase> {
     /// Declared name of the function or protocol; also the overload key.
     pub name: Spanned<Vid>,
     /// Type variables bound by the declaration, with their kinds — size
     /// variables, range-kinded variables, field/group tags.
-    pub typevars: Spanned<TypeVars<N>>,
+    pub typevars: Spanned<TypeVars<P>>,
     /// Formal parameters, in declaration order.
-    pub args: Spanned<GArgs<N>>,
+    pub args: Spanned<Args<P>>,
     /// Declared return type; `None` when the declaration leaves it implicit.
-    pub ret: Option<Spanned<GTyp<N>>>,
+    pub ret: Option<Spanned<P::Typ>>,
 }
 
-/// Symbolic sized signature
-pub type USig = Sig<Size>;
+/// A signature as written.
+pub type USig = Sig<Parsed>;
 
-/// Concrete sized signature
-pub type CSig = Sig<usize>;
+/// A signature after concretization.
+pub type CSig = Sig<Concrete>;
 
-/// Traversable1 instance for Sig (N)
-impl<N: Clone> ToTraversal1<N> for Sig<N> {
-    type Output<Z> = Sig<Z>;
-    fn traverse1<Z: Clone, E>(self, f: &mut dyn FnMut(N) -> Result<Z, E>) -> Result<Sig<Z>, E> {
-        let Sig {
-            name,
-            typevars,
-            args,
-            ret,
-        } = self;
+impl USig {
+    /// This signature with every size evaluated at `sizes`.
+    ///
+    /// # Errors
+    /// A size does not evaluate under `sizes`.
+    pub fn concretize(
+        &self,
+        sizes: &Ctx<Tid, usize>,
+        aliases: &TypeAliases,
+    ) -> Result<CSig, EvalError> {
         Ok(Sig {
-            name,
-            typevars: typevars.traverse1(f)?,
-            args: args.traverse2(f)?,
-            ret: ret.map(|r| r.traverse2(f)).transpose()?,
+            name: self.name.clone(),
+            typevars: Spanned::new(
+                self.typevars.node.concretize(sizes)?,
+                self.typevars.span.clone(),
+            ),
+            args: Spanned::new(
+                self.args.node.concretize(sizes, aliases)?,
+                self.args.span.clone(),
+            ),
+            ret: self
+                .ret
+                .as_ref()
+                .map(|r| {
+                    Ok(Spanned::new(
+                        r.node.concretize(sizes, aliases)?,
+                        r.span.clone(),
+                    ))
+                })
+                .transpose()?,
         })
     }
 }
 
-impl<N: Clone> TidSubst for Sig<N> {
+impl USig {
+    /// Calls `f` on every size in this signature's kinds and types, including those of the
+    /// aliases in `aliases` they name.
+    pub fn for_each_size(&self, aliases: &TypeAliases, f: &mut dyn FnMut(&Size)) {
+        for tv in self.typevars.node.iter() {
+            tv.kind.for_each_size(f);
+        }
+        for arg in self.args.node.iter() {
+            arg.node.typ.node.for_each_size(aliases, f);
+        }
+        if let Some(ret) = &self.ret {
+            ret.node.for_each_size(aliases, f);
+        }
+    }
+}
+
+impl CSig {
+    /// Checks every range in the kinds and types.
+    ///
+    /// # Errors
+    /// The first malformed range.
+    pub fn check_ranges(&self) -> Result<(), RangeError> {
+        self.typevars.node.check_ranges()?;
+        self.args.node.check_ranges()?;
+        self.ret.as_ref().map_or(Ok(()), |r| r.node.check_ranges())
+    }
+}
+
+impl TidSubst for CSig {
     fn map_tids(&mut self, f: &dyn Fn(&Tid) -> Option<Tid>) {
         self.typevars.node.map_tids(f);
         self.args.node.map_tids(f);
@@ -115,33 +161,11 @@ impl<N: Clone> TidSubst for Sig<N> {
     }
 }
 
-impl<N: Clone> RangeTraversal<N> for Sig<N> {
-    fn range_traverse<E>(
-        self,
-        f: &mut dyn FnMut(Range<N>) -> Result<Range<N>, E>,
-    ) -> Result<Self, E> {
-        Ok(Sig {
-            name: self.name,
-            typevars: self.typevars.range_traverse(f)?,
-            args: self.args.range_traverse(f)?,
-            ret: self.ret.map(|r| r.range_traverse(f)).transpose()?,
-        })
-    }
-}
-
-impl<N: Clone> TypeInline<N> for Sig<N> {
-    fn type_inline(self, ctx: &Ctx<Tid, GTyp<N>>) -> Self {
-        Sig {
-            name: self.name,
-            typevars: self.typevars,
-            args: self.args.type_inline(ctx),
-            ret: self.ret.map(|r| r.type_inline(ctx)),
-        }
-    }
-}
-
 /// `name<typevars>(args)[ -> ret]`
-impl<N: fmt::Display> fmt::Display for Sig<N> {
+impl<P: Phase> fmt::Display for Sig<P>
+where
+    Arg<P>: fmt::Display,
+{
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}<{}>({})", self.name, self.typevars, self.args)?;
         if let Some(ret) = &self.ret {
@@ -162,7 +186,10 @@ mod tests {
         assert!(errors.is_empty(), "parse errors: {:?}", errors);
         let udecl = decls.pop().map(|s| s.node).unwrap();
         let cdecl = udecl
-            .concretize(&crate::typ::subst::SizeSubsts::new())
+            .concretize(
+                &crate::typ::subst::SizeSubsts::new(),
+                &crate::ast::item::TypeAliases::default(),
+            )
             .unwrap();
         cdecl.sig
     }

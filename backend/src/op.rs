@@ -1,6 +1,5 @@
 use crate::{ABase, ATyp, ArkConfig, ArkScalarOps, DivisionByZero, Value};
 use lang::ast::range::CRange;
-use lang::ast::spanned::Spanned;
 use lang::ast::{BinOp, Exclusion};
 use lang::id::Vid;
 use lang::typ::Nothing;
@@ -120,7 +119,7 @@ pub type HOp<C> = HConsed<GOp<C>>;
 
 /// The values a sample in an [`Op`] excludes.
 /// Root orders retain their source spans, like concrete range bounds.
-pub type OpExclusion<C> = Exclusion<HOp<C>, Spanned<usize>>;
+pub type OpExclusion<C> = Exclusion<HOp<C>, usize>;
 
 /// Factory type for hash-consing operations
 pub type OpFactory<C> = HConsign<GOp<C>>;

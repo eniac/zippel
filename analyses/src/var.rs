@@ -254,7 +254,7 @@ pub fn dag_args<C: ArkConfig, A>(dag: &Dag<C, A>) -> Vec<Var> {
     dag.input_args()
         .into_iter()
         .filter_map(|n| match &dag[n] {
-            Node::Arg(name, typ, qual, _dist, _kind) => {
+            Node::Arg(name, typ, qual, _kind) => {
                 Some(Var::new_named(Ref(n), name.0.clone(), typ.clone(), *qual))
             }
             _ => None,
