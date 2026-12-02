@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -490,10 +491,22 @@ class Measurements(unittest.TestCase):
             script = "import subprocess,time; p=subprocess.Popen(['sleep','30']); print(p.pid,flush=True); time.sleep(30)"
             with self.assertRaises(subprocess.TimeoutExpired):
                 execute([sys.executable, "-c", script], directory, os.environ.copy(), 0.2, directory / "probe")
-            pid = (directory / "probe").read_text().strip()
-            state = Path(f"/proc/{pid}/stat")
-            if state.exists():
-                self.assertIn(state.read_text().split()[2], ("Z", "X"))
+            pid = int((directory / "probe").read_text())
+            # kill(2) returns before the target exits, and init may reap the orphan at any
+            # moment, so wait until the grandchild is dead (a zombie, or reaped and gone).
+            # The bound only ends a failing run: an unkilled `sleep 30` stays asleep.
+            deadline = time.monotonic() + 5
+            while (state := process_state(pid)) not in (None, "Z", "X") and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertIn(state, (None, "Z", "X"))
+
+
+def process_state(pid):
+    """The state letter of process `pid` in /proc, or None once it has been reaped."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().split()[2]
+    except (FileNotFoundError, ProcessLookupError):
+        return None
 
 
 if __name__ == "__main__":
