@@ -1646,9 +1646,9 @@ mod tests {
     #[test]
     fn parse_spartan_bullet_body() {
         let src = r#"fn bullet_collect<G: Group, F: Scalar<G>, M: Size, N: 2..((M - 1) - (M - 1) / 2) + 1>(
-    instance g_base: G,
-    instance h_base: G,
-    witness g_folded: [G; 2^N],
+    vkey g_base: G,
+    vkey h_base: G,
+    vkey g_folded: [G; 2^N],
     witness a_folded: [F; 2^N],
     witness x_folded: [F; 2^N],
     witness y_folded: F,
@@ -1877,8 +1877,8 @@ fn eq_weights<G: Group, F: Scalar<G>, EK: 2..21>(instance x: [F; EK]) -> [F; 2^E
     instance prev_eval:       F,
     instance round_challenge: F,
     instance curr_round:      Fin<M>,
-    instance g_evs_d3:        [G; 4],
-    instance h_evs:           G
+    vkey g_evs_d3:            [G; 4],
+    vkey h_evs:               G
 ) -> { final_eval: F, challenges: [F; M] } {
     let residual_poly = eval(curr_poly, [round_challenge]);
     let round_poly = reduce(+, [

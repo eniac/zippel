@@ -603,7 +603,7 @@ mod tests {
     #[test]
     fn regression_relation_side_computation_reached() {
         let ex = r#"
-            proto schnorr<G: Group, F: Scalar<G>>(witness x: F, instance g: G, instance h: G) where h == g*x {
+            proto schnorr<G: Group, F: Scalar<G>>(witness x: F, vkey g: G, instance h: G) where h == g*x {
                 let r = random<F>;
                 u <- g*r;
                 c <- challenge<F>;
@@ -651,11 +651,11 @@ mod tests {
 
     /// Verifier-side computation (between check and transcript) should be
     /// reached by the backward walk. `g*z` in the check `g*z == u + h*c`
-    /// should get `Instance` (join of Instance g and Instance z).
+    /// should get a public qualifier (`VKey`, the join of VKey g and Instance z).
     #[test]
     fn regression_verifier_side_computation_reached() {
         let ex = r#"
-            proto schnorr<G: Group, F: Scalar<G>>(witness x: F, instance g: G, instance h: G) where h == g*x {
+            proto schnorr<G: Group, F: Scalar<G>>(witness x: F, vkey g: G, instance h: G) where h == g*x {
                 let r = random<F>;
                 u <- g*r;
                 c <- challenge<F>;
@@ -674,13 +674,13 @@ mod tests {
             .graph
             .neighbors_directed(check, Direction::Incoming)
             .collect();
-        // At least one predecessor should be Instance (the verifier-side computation)
-        let has_instance_op = preds.iter().any(
-            |&p| matches!(&g[p], Node::Op(_, q) | Node::Transcr(_, q) if *q == Qualifier::Instance),
-        );
+        // At least one predecessor should be public (the verifier-side computation)
+        let has_public_op = preds
+            .iter()
+            .any(|&p| matches!(&g[p], Node::Op(_, q) | Node::Transcr(_, q) if q.is_public()));
         assert!(
-            has_instance_op,
-            "verifier-side computation should be reached and get Instance"
+            has_public_op,
+            "verifier-side computation should be reached and get a public qualifier"
         );
     }
 

@@ -88,7 +88,7 @@ fn source(shape: &str, n: usize) -> Option<String> {
 /// A Schnorr proof whose blinding `s` is computed by `bind`, statements ending in `s`'s binding.
 fn protocol(bind: &str) -> String {
     format!(
-        "proto p<G: Group, F: Scalar<G>>(witness x: F, instance g: G, instance h: G) \
+        "proto p<G: Group, F: Scalar<G>>(witness x: F, vkey g: G, instance h: G) \
          where h == g * x {{\n    let r = random<F>;\n    {bind}\n    u <- g * s;\n    \
          c <- challenge<F>;\n    z <- s + x * c;\n    verify(g * z == u + h * c)\n}}\n"
     )

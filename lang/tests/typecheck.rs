@@ -38,7 +38,7 @@ fn render_type_errors(src: &str, sizes: &[(&str, usize)]) -> String {
 #[test]
 fn well_typed_module_has_no_type_errors() {
     let src = r"
-proto schnorr<G: Group, F: Scalar<G>>(witness x: F, instance g: G, instance h: G) where h == g * x {
+proto schnorr<G: Group, F: Scalar<G>>(witness x: F, vkey g: G, instance h: G) where h == g * x {
     let r = random<F>;
     u <- g * r;
     c <- challenge<F>;
@@ -163,7 +163,7 @@ fn bool_returning_helper_in_where_clause() {
 fn both_eq<G: Group>(instance a: G, instance b: G, instance c: G) -> Bool {
     a == b && b == c
 }
-proto t<G: Group, F: Scalar<G>>(witness x: F, instance g: G, instance h: G, instance k: G)
+proto t<G: Group, F: Scalar<G>>(witness x: F, vkey g: G, instance h: G, instance k: G)
     where h == g * x && both_eq(h, k, g * x) {
     verify(h == k)
 }
@@ -213,7 +213,7 @@ proto t<F: Field>(instance p: Uni<F, 3>, instance q: Uni<F, 5>, instance x: F) w
 #[test]
 fn typecheck_binop_mismatch() {
     let src = r"
-proto p<G: Group, F: Scalar<G>>(witness x: F, instance g: G, instance h: G) where h == g * x {
+proto p<G: Group, F: Scalar<G>>(witness x: F, vkey g: G, instance h: G) where h == g * x {
     u <- g * x;
     verify(x + g == u)
 }
@@ -224,7 +224,7 @@ proto p<G: Group, F: Scalar<G>>(witness x: F, instance g: G, instance h: G) wher
 #[test]
 fn typecheck_nested_subexpression() {
     let src = r"
-proto p<G: Group, F: Scalar<G>>(witness x: F, instance g: G, instance h: G) where h == g * x {
+proto p<G: Group, F: Scalar<G>>(witness x: F, vkey g: G, instance h: G) where h == g * x {
     let y = g * x;
     let z = ((y + x) * x) * x;
     verify(z == h)
@@ -429,7 +429,7 @@ proto p<F: Field, K: Size>(instance a: F) where a == a {
 #[test]
 fn typecheck_verify_non_boolean() {
     let src = r"
-proto p<G: Group, F: Scalar<G>>(witness x: F, instance g: G) where g == g {
+proto p<G: Group, F: Scalar<G>>(witness x: F, vkey g: G) where g == g {
     verify(g * x)
 }
 ";
@@ -454,7 +454,7 @@ proto p<F: Field>(instance a: F) where a == a {
 #[test]
 fn typecheck_func_return_type() {
     let src = r"
-fn f<G: Group, F: Scalar<G>>(instance g: G, instance x: F) -> F {
+fn f<G: Group, F: Scalar<G>>(vkey g: G, instance x: F) -> F {
     g * x
 }
 proto p<G: Group, F: Scalar<G>>(witness x: F, instance g: G) where g == g {
@@ -497,7 +497,7 @@ proto p<F: Field, G: Group>(instance a: [F; 3], instance g: G) where a[0] == a[0
 #[test]
 fn typecheck_errors_in_several_declarations() {
     let src = r"
-fn f<G: Group, F: Scalar<G>>(instance g: G, instance x: F) -> F {
+fn f<G: Group, F: Scalar<G>>(vkey g: G, instance x: F) -> F {
     g * x
 }
 proto p<G: Group, F: Scalar<G>>(witness x: F, instance g: G) where g == g {
@@ -616,7 +616,7 @@ fn a_sample_of_a_group_names_its_sampler() {
 /// A Schnorr-shaped `proto` over `G` whose blinding is `sample`.
 fn sampling_proto(sample: &str) -> String {
     format!(
-        "proto p<G: Group, F: Scalar<G>>(instance g: G, instance a: F) where g == g {{\n    \
+        "proto p<G: Group, F: Scalar<G>>(vkey g: G, instance a: F) where g == g {{\n    \
          let s = {sample};\n    u <- g * s;\n    verify(u == g)\n}}\n"
     )
 }

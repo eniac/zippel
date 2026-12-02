@@ -12,7 +12,7 @@ const DEPTH: usize = 10_000;
 /// A Schnorr-shaped proto whose blinding `s` is `exp`, an expression in `r`.
 fn proto(exp: &str) -> String {
     format!(
-        "proto p<G: Group, F: Scalar<G>>(witness x: F, instance g: G, instance h: G) \
+        "proto p<G: Group, F: Scalar<G>>(witness x: F, vkey g: G, instance h: G) \
          where h == g * x {{\n    let r = random<F>;\n    let s = {exp};\n    u <- g * s;\n    \
          c <- challenge<F>;\n    z <- s + x * c;\n    verify(g * z == u + h * c)\n}}\n"
     )

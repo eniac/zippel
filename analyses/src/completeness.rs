@@ -260,7 +260,7 @@ mod tests {
     #[test]
     fn schnorr_completeness() {
         let ex = r#"
-            proto schnorr<G: Group, F: Scalar<G>>(witness x: F, instance g: G, instance h: G) where h == g*x {
+            proto schnorr<G: Group, F: Scalar<G>>(witness x: F, vkey g: G, instance h: G) where h == g*x {
                 let r = random<F>;
                 u <- g*r;
                 c <- challenge<F>;
@@ -1148,7 +1148,7 @@ mod tests {
         // `w` and `v` are defined through earlier messages; all three must
         // still be substituted away.
         let ex = r#"
-            proto chained<G: Group, F: Scalar<G>>(witness x: F, instance g: G, instance h: G) where h == g*x {
+            proto chained<G: Group, F: Scalar<G>>(witness x: F, vkey g: G, instance h: G) where h == g*x {
                 let r = random<F>;
                 u <- g*r;
                 w <- u + u;
@@ -1211,7 +1211,7 @@ mod tests {
     #[test]
     fn chained_prover_message_incomplete() {
         let ex = r#"
-            proto chained<G: Group, F: Scalar<G>>(witness x: F, instance g: G, instance h: G) where h == g*x {
+            proto chained<G: Group, F: Scalar<G>>(witness x: F, vkey g: G, instance h: G) where h == g*x {
                 let r = random<F>;
                 u <- g*r;
                 w <- u + u;
@@ -1264,7 +1264,7 @@ mod tests {
     fn defined_inputs(check: &str) -> String {
         format!(
             r#"
-            proto defined<G: Group, F: Scalar<G>>(witness x: F, witness y: F, instance g: G, instance h: G, instance k: G) where h == g*x && k == h + g*y {{
+            proto defined<G: Group, F: Scalar<G>>(witness x: F, witness y: F, vkey g: G, instance h: G, instance k: G) where h == g*x && k == h + g*y {{
                 let r = random<F>;
                 u <- g*r;
                 c <- challenge<F>;
@@ -1596,7 +1596,7 @@ mod tests {
     fn identity(check: &str) -> String {
         format!(
             r#"
-            proto identity<G: Group, F: Scalar<G>>(witness x: F, instance g: G, instance h: G) where h == g * x {{
+            proto identity<G: Group, F: Scalar<G>>(witness x: F, vkey g: G, instance h: G) where h == g * x {{
                 t <- g * x;
                 let zero = 0 * g;
                 verify({check})

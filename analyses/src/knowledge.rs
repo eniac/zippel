@@ -383,7 +383,7 @@ mod tests {
     #[test]
     fn groebner_ex3() {
         let ex = r#"
-        proto foo<G: Group, F: Scalar<G>>(witness s: F, witness s': F, instance g: G) where s == s {
+        proto foo<G: Group, F: Scalar<G>>(witness s: F, witness s': F, vkey g: G) where s == s {
             let r = random<F>;
             let a = r + s;
             let b = r + s';
@@ -438,7 +438,7 @@ mod tests {
     #[ignore = "known false positive: relation-side g*x now correctly Private but not eliminated"]
     fn schnorr_zk() {
         let ex = r#"
-        proto schnorr<G: Group, F: Scalar<G>>(witness x: F, instance g: G, instance h: G) where h == g*x {
+        proto schnorr<G: Group, F: Scalar<G>>(witness x: F, vkey g: G, instance h: G) where h == g*x {
             let r = random<F>;
             u <- g*r;
             c <- challenge<F>;
@@ -462,7 +462,7 @@ mod tests {
     #[test]
     fn zk_regression_direct_secret_leak() {
         let ex = r#"
-        proto schnorr<G: Group, F: Scalar<G>>(witness x: F, instance g: G, instance h: G) where h == g*x {
+        proto schnorr<G: Group, F: Scalar<G>>(witness x: F, vkey g: G, instance h: G) where h == g*x {
             let r = random<F>;
             u <- g*r;
             d <- x;
@@ -516,7 +516,7 @@ mod tests {
     #[test]
     fn zk_leak_no_random_blinding() {
         let ex = r#"
-        proto leak<G: Group, F: Scalar<G>>(witness x: F, instance g: G, instance h: G) where h == g*x {
+        proto leak<G: Group, F: Scalar<G>>(witness x: F, vkey g: G, instance h: G) where h == g*x {
             c <- challenge<F>;
             z <- x * c;
             verify(g*z == h*c)
@@ -567,7 +567,7 @@ mod tests {
     #[ignore = "known false positive: relation-side g*x now correctly Private but not eliminated"]
     fn zk_safe_schnorr_with_blinding() {
         let ex = r#"
-        proto safe<G: Group, F: Scalar<G>>(witness x: F, instance g: G, instance h: G) where h == g*x {
+        proto safe<G: Group, F: Scalar<G>>(witness x: F, vkey g: G, instance h: G) where h == g*x {
             let r = random<F>;
             u <- g*r;
             c <- challenge<F>;

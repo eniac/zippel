@@ -43,7 +43,7 @@ fn return_only_scalar_is_resolved_from_its_group() {
 fn sample<G: Group, F: Scalar<G>>(instance g: G) -> F {
     random<F>
 }
-proto p<G: Group, F: Scalar<G>>(witness x: F, instance g: G, instance h: G) where h == g * x {
+proto p<G: Group, F: Scalar<G>>(witness x: F, vkey g: G, instance h: G) where h == g * x {
     let r = sample(g);
     verify(g * r == g * r)
 }

@@ -19,7 +19,7 @@ would, and Zippel compiles it into a computation graph from which it derives:
 Below is an example of Schnorr's ZKP written in Zippel:
 
 ```
-proto schnorr<G: Group, F: Scalar<G>>(witness x: F, instance g: G, instance h: G) where h == g * x {
+proto schnorr<G: Group, F: Scalar<G>>(witness x: F, vkey g: G, instance h: G) where h == g * x {
     let r = random<F>;
     u <- g * r;
     c <- challenge<F>;

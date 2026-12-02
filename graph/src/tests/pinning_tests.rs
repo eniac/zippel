@@ -1691,7 +1691,7 @@ fn pin_project_verifier_challenge_exclusion() {
 /// A leaked value is reported with the named values it flows through, out to the check.
 #[test]
 fn pin_private_value_error_shows_the_use_chain() {
-    let src = "proto leak<G: Group, F: Scalar<G>>(witness x: F, instance g: G, instance h: G) where h == g * x {
+    let src = "proto leak<G: Group, F: Scalar<G>>(witness x: F, vkey g: G, instance h: G) where h == g * x {
     let r = random<F>;
     u <- g * r;
     let t = r + r;
@@ -1719,7 +1719,7 @@ fn pin_private_value_error_shows_the_use_chain() {
 fn pin_project_verifier_random_leak() {
     // `r` is reached through `t`, not directly from the check.
     let src = r#"
-        proto foo<G: Group, F: Scalar<G>>(instance g: G) where g == g {
+        proto foo<G: Group, F: Scalar<G>>(vkey g: G) where g == g {
             let r = random<F>;
             u <- g * r;
             let t = r + r;
@@ -1738,7 +1738,7 @@ fn pin_project_verifier_random_leak() {
     }
     // A random value the verifier only sees through the transcript is fine.
     let src_ok = r#"
-        proto foo<G: Group, F: Scalar<G>>(instance g: G) where g == g {
+        proto foo<G: Group, F: Scalar<G>>(vkey g: G) where g == g {
             let r = random<F>;
             u <- g * r;
             c <- challenge<F>;
@@ -1772,7 +1772,7 @@ fn pin_project_relation_no_relation() {
 #[test]
 fn pin_nodes_carry_their_source_spans() {
     let src = r#"
-        proto p<G: Group, F: Scalar<G>>(witness x: F, instance g: G, instance h: G) where h == g * x {
+        proto p<G: Group, F: Scalar<G>>(witness x: F, vkey g: G, instance h: G) where h == g * x {
             let r = random<F>;
             u <- g * r;
             c <- challenge<F>;
@@ -2777,7 +2777,7 @@ fn pin_proj_of_call_result() {
 #[test]
 fn pin_reduce_map_fusion_keeps_outer_variable() {
     let gs = parse_and_build(
-        "fn f<G: Group, F: Scalar<G>>(instance g: G, instance y: G, instance v: [F; 2]) -> G \
+        "fn f<G: Group, F: Scalar<G>>(vkey g: G, instance y: G, instance v: [F; 2]) -> G \
          { reduce(+, [g * t + y for t in [y * 2 for y in v]]) }",
     );
     let g = &gs[0];
@@ -2882,7 +2882,7 @@ fn transcript_inputs(verifier: &UDag<B>) -> Vec<String> {
 #[test]
 fn pin_verifier_proof_inputs_follow_transcript_order() {
     let src = r#"
-        proto p<G: Group, F: Scalar<G>>(witness x: F, instance g: G) where g == g {
+        proto p<G: Group, F: Scalar<G>>(witness x: F, vkey g: G) where g == g {
             a <- x + 1;
             b <- g * x;
             c <- [x, x];
@@ -2982,7 +2982,7 @@ fn pin_verifier_first_private_dependency_is_deterministic() {
 #[test]
 fn pin_same_name_sent_twice_gets_two_verifier_inputs() {
     let src = r#"
-        fn send<G: Group, F: Scalar<G>>(instance g: G, witness x: F) -> G {
+        fn send<G: Group, F: Scalar<G>>(vkey g: G, witness x: F) -> G {
             u <- g * x;
             u
         }
@@ -3002,7 +3002,7 @@ fn pin_same_name_sent_twice_gets_two_verifier_inputs() {
 #[test]
 fn pin_transcript_shadowing_an_instance_argument_is_read_from_the_proof() {
     let src = r#"
-        proto p<G: Group, F: Scalar<G>>(witness x: F, instance g: G, instance u: G) where g == g {
+        proto p<G: Group, F: Scalar<G>>(witness x: F, vkey g: G, instance u: G) where g == g {
             u <- g * x;
             verify(u == g)
         }
@@ -3017,7 +3017,7 @@ fn pin_transcript_shadowing_an_instance_argument_is_read_from_the_proof() {
 #[test]
 fn pin_resent_instance_argument_is_read_from_the_proof() {
     let src = r#"
-        proto p<G: Group, F: Scalar<G>>(witness x: F, instance g: G) where g == g {
+        proto p<G: Group, F: Scalar<G>>(witness x: F, vkey g: G) where g == g {
             g <- g;
             u <- g * x;
             verify(u == g)

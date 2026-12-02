@@ -33,7 +33,7 @@ Zippel also requires nightly Rust; pin the same toolchain Zippel does
 `schnorr.zippel`:
 
 ```
-proto schnorr<G: Group, F: Scalar<G>>(witness x: F, instance g: G, instance h: G) where h == g * x {
+proto schnorr<G: Group, F: Scalar<G>>(witness x: F, vkey g: G, instance h: G) where h == g * x {
     let r = random<F>;
     u <- g * r;
     c <- challenge<F>;
@@ -44,8 +44,10 @@ proto schnorr<G: Group, F: Scalar<G>>(witness x: F, instance g: G, instance h: G
 
 A `proto` takes generic curve/field parameters (`G: Group`, `F:
 Scalar<G>`), then its parameters tagged `witness` (secret, known only
-to the prover) or `instance` (public), and an optional `where` clause
-stating the relation being proven. The body samples randomness
+to the prover), `instance` (the public statement), `vkey` (a public
+parameter the verifier reads, such as a generator or verifying key) or
+`pkey` (a parameter only the prover reads, such as a proving key), and an
+optional `where` clause stating the relation being proven. The body samples randomness
 (`random<F>`), draws challenges (`challenge<F>`), computes messages
 with `<-`, and ends in a `verify(...)` check.
 

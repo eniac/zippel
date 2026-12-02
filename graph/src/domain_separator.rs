@@ -116,7 +116,7 @@ mod tests {
     #[test]
     fn test_domain_separator() {
         let ex = r#"
-        proto schnorr<G: Group, F: Scalar<G>>(witness x: F, instance g: G, instance h: G) where h == g*x {
+        proto schnorr<G: Group, F: Scalar<G>>(witness x: F, vkey g: G, instance h: G) where h == g*x {
             let r = random<F>;
             u <- g*r;
             c <- challenge<F>;

@@ -21,7 +21,7 @@ fn shapes_protocol() -> (
 ) {
     type F = <ArkBls12_381 as ArkConfig>::F;
     let src = r"
-proto shapes<G: Group, F: Scalar<G>, N: Size>(witness v: [F; N], instance g: G) where 1 == 1 {
+proto shapes<G: Group, F: Scalar<G>, N: Size>(witness v: [F; N], vkey g: G) where 1 == 1 {
     a <- v;
     b <- g * a[0];
     verify(b == g * a[0])
@@ -488,7 +488,7 @@ fn the_verifier_may_read_vkey_but_not_pkey_arguments() {
 
 /// Schnorr with a `vkey` the checks never read: only the transcript sees `_k`.
 const VKEY_BOUND: &str = "
-proto bind<G: Group, F: Scalar<G>>(witness x: F, vkey _k: G, instance g: G, instance h: G) where h == g * x {
+proto bind<G: Group, F: Scalar<G>>(witness x: F, vkey _k: G, vkey g: G, instance h: G) where h == g * x {
     let r = random<F>;
     u <- g * r;
     c <- challenge<F>;

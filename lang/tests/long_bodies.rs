@@ -6,7 +6,7 @@ use share::Ctx;
 /// A Schnorr-shaped proto whose body binds `a0..an` before the protocol messages.
 fn long_proto(n: usize) -> String {
     let mut src = String::from(
-        "proto chain<G: Group, F: Scalar<G>>(witness x: F, instance g: G, instance h: G) \
+        "proto chain<G: Group, F: Scalar<G>>(witness x: F, vkey g: G, instance h: G) \
          where h == g * x {\n    let r = random<F>;\n    let a0 = r;\n",
     );
     for i in 1..=n {
