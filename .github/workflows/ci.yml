@@ -11,6 +11,8 @@ on:
       - '.gitignore'
   pull_request:
     paths-ignore: *ignored
+  # Manual runs (`gh workflow run CI --ref main`), for when a push event is lost.
+  workflow_dispatch:
 
 # A newer push to the same pull request supersedes the running checks; pushes
 # to main always finish.
