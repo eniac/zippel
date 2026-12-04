@@ -96,6 +96,23 @@ impl<F: Field> DenseUni<F> {
         Self::new(coeffs)
     }
 
+    /// This polynomial raised to `exponent`, by repeated squaring ([`Self::mul`]).
+    pub fn pow(&self, exponent: u64) -> Self {
+        let mut result = Self::new(vec![F::one()]);
+        let mut base = self.clone();
+        let mut exponent = exponent;
+        while exponent > 0 {
+            if exponent & 1 == 1 {
+                result = result.mul(&base);
+            }
+            exponent >>= 1;
+            if exponent > 0 {
+                base = base.mul(&base);
+            }
+        }
+        result
+    }
+
     /// The product: by FFT when both factors are long and the field has a domain for
     /// the product, else term by term.
     pub fn mul(&self, other: &Self) -> Self {

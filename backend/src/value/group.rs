@@ -17,7 +17,7 @@ impl<C: Backend> Value<C> {
     /// Panics if the operands are not a source-group pair of matching shape, or if
     /// either operand is a record.
     #[inline]
-    pub fn value_pair(&self, other: &mut Self) {
+    pub(crate) fn value_pair(&self, other: &mut Self) {
         match (self, &other) {
             (Value::G1(a), Value::G2(b)) | (Value::G2(b), Value::G1(a)) => {
                 *other = Value::GT(<C::P as Pairing>::pairing(a, b).into())
@@ -82,6 +82,10 @@ impl<C: Backend> Value<C> {
             }
             (Value::Record(_), _) | (_, Value::Record(_)) => {
                 panic!("Cannot pair records")
+            }
+            // A vector paired with a single element: element by element, in operand order.
+            (a, b) if a.is_vec() != b.is_vec() => {
+                *other = Value::map_elements(a, b, Value::value_pair);
             }
             _ => panic!("Cannot pair {} and {}", self, other),
         }
@@ -222,7 +226,7 @@ impl<C: Backend> Value<C> {
             }
             (Value::Vec(a), _) => a
                 .par_iter()
-                .zip(other.into_vec_mut().par_iter_mut())
+                .zip(other.to_vec_mut().par_iter_mut())
                 .for_each(|(a, b)| a.value_dot(b)),
             (a, b) => panic!("Mismatched values {} . {}", a, b),
         }

@@ -751,8 +751,13 @@ impl Lub for CTyp {
                     Err(LubError::div(&x, &y))
                 }
             }
-            // Vec<A> / c or c / Vec<A> = Vec<lub_div(A, c)>
-            (CTyp::Vec(a, n), b) | (b, CTyp::Vec(a, n)) => Ok(CTyp::vec(
+            // Vec<A> / c = Vec<A / c> and c / Vec<A> = Vec<c / A>: element by element, in
+            // operand order.
+            (CTyp::Vec(a, n), b) => Ok(CTyp::vec(
+                &CTyp::lub_div(a, b, ctx).map_err(|e| LubError::next(LubError::div(&x, &y), e))?,
+                *n,
+            )),
+            (a, CTyp::Vec(b, n)) => Ok(CTyp::vec(
                 &CTyp::lub_div(a, b, ctx).map_err(|e| LubError::next(LubError::div(&x, &y), e))?,
                 *n,
             )),
@@ -805,8 +810,13 @@ impl Lub for CTyp {
                     Err(LubError::rem(&x, &y))
                 }
             }
-            // Vec<B> % A or A % Vec<B> = Vec<lub_rem(A, B)>
-            (CTyp::Vec(b, n), a) | (a, CTyp::Vec(b, n)) => Ok(CTyp::vec(
+            // Vec<A> % c = Vec<A % c> and c % Vec<A> = Vec<c % A>: element by element, in
+            // operand order.
+            (CTyp::Vec(a, n), b) => Ok(CTyp::vec(
+                &CTyp::lub_rem(a, b, ctx).map_err(|e| LubError::next(LubError::rem(&x, &y), e))?,
+                *n,
+            )),
+            (a, CTyp::Vec(b, n)) => Ok(CTyp::vec(
                 &CTyp::lub_rem(a, b, ctx).map_err(|e| LubError::next(LubError::rem(&x, &y), e))?,
                 *n,
             )),
@@ -846,8 +856,13 @@ impl Lub for CTyp {
                     Err(LubError::pow(&x, &y))
                 }
             }
-            // Vec<B> ^ A or A ^ Vec<B> = Vec<lub_pow(B, A)>
-            (CTyp::Vec(a, n), b) | (b, CTyp::Vec(a, n)) => Ok(CTyp::vec(
+            // Vec<A> ^ c = Vec<A ^ c> and c ^ Vec<A> = Vec<c ^ A>: element by element, in
+            // operand order.
+            (CTyp::Vec(a, n), b) => Ok(CTyp::vec(
+                &CTyp::lub_pow(a, b, ctx).map_err(|e| LubError::next(LubError::pow(&x, &y), e))?,
+                *n,
+            )),
+            (a, CTyp::Vec(b, n)) => Ok(CTyp::vec(
                 &CTyp::lub_pow(a, b, ctx).map_err(|e| LubError::next(LubError::pow(&x, &y), e))?,
                 *n,
             )),

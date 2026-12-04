@@ -6,7 +6,7 @@
 //! megabytes); Zippel's sponge is BLAKE3 (`graph::domain_separator::Sponge`)
 //! so that stays cheap.
 
-use backend::{Backend, Value, value_to_bytes};
+use backend::{ATyp, Backend, Value, value_to_bytes_at};
 use lang::ast::Exclusion;
 use petgraph::graph::NodeIndex;
 use spongefish::{DuplexSpongeInterface, ProverState};
@@ -21,12 +21,13 @@ use std::collections::HashMap;
 /// makes a Zippel proof checkable by that implementation's verifier, and lets
 /// Zippel's verifier check that implementation's proofs.
 pub trait Challenger<C: Backend> {
-    /// Binds instance input `value`. Every instance input comes first, in argument
-    /// order; only values before a challenge are bound.
-    fn instance(&mut self, value: &Value<C>);
+    /// Binds instance input `value`, of its argument's declared type `typ`. Every
+    /// instance input comes first, in argument order; only values before a challenge are
+    /// bound.
+    fn instance(&mut self, value: &Value<C>, typ: &ATyp);
 
-    /// Binds prover message `value`, in transcript order.
-    fn message(&mut self, value: &Value<C>);
+    /// Binds prover message `value`, of its declared type `typ`, in transcript order.
+    fn message(&mut self, value: &Value<C>, typ: &ATyp);
 
     /// The next challenge, bound to every value absorbed so far. An excluded
     /// challenge is replaced by the next one.
@@ -36,12 +37,12 @@ pub trait Challenger<C: Backend> {
 /// Zippel's transcript: each value's canonical bytes absorbed into the sponge, and
 /// each challenge squeezed from it.
 impl<C: Backend, H: DuplexSpongeInterface<U = u8>> Challenger<C> for ProverState<H> {
-    fn instance(&mut self, value: &Value<C>) {
-        self.public_message(value_to_bytes(value).as_slice());
+    fn instance(&mut self, value: &Value<C>, typ: &ATyp) {
+        self.public_message(value_to_bytes_at(value, typ).as_slice());
     }
 
-    fn message(&mut self, value: &Value<C>) {
-        self.public_message(value_to_bytes(value).as_slice());
+    fn message(&mut self, value: &Value<C>, typ: &ATyp) {
+        self.public_message(value_to_bytes_at(value, typ).as_slice());
     }
 
     fn challenge(&mut self) -> Value<C> {
@@ -51,13 +52,13 @@ impl<C: Backend, H: DuplexSpongeInterface<U = u8>> Challenger<C> for ProverState
 
 /// A value queued for the transcript, bound before the next challenge.
 enum PendingAbsorb<C: Backend> {
-    /// An instance input.
-    Instance(Value<C>),
-    /// A verifier's copy of a prover message.
-    Message(Value<C>),
+    /// An instance input, with its argument's declared type.
+    Instance(Value<C>, ATyp),
+    /// A verifier's copy of a prover message, with its declared type.
+    Message(Value<C>, ATyp),
     /// A prover message the transcript also keeps for the proof: queued by
-    /// node, so the message is held once.
-    Kept(NodeIndex),
+    /// node, so the message is held once; with its declared type.
+    Kept(NodeIndex, ATyp),
 }
 
 /// The Fiat-Shamir side of one run: the challenger, the values queued for it,
@@ -87,18 +88,19 @@ impl<'a, C: Backend, Ch: Challenger<C>> Transcript<'a, C, Ch> {
     }
 
     /// Queues an instance input for the transcript.
-    pub(crate) fn instance(&mut self, value: Value<C>) {
-        self.pending.push(PendingAbsorb::Instance(value));
+    pub(crate) fn instance(&mut self, value: Value<C>, typ: ATyp) {
+        self.pending.push(PendingAbsorb::Instance(value, typ));
     }
 
     /// Queues the message of transcript node `node` for the transcript, and
     /// keeps it for the proof.
-    pub(crate) fn message(&mut self, node: NodeIndex, value: &Value<C>) {
+    pub(crate) fn message(&mut self, node: NodeIndex, value: &Value<C>, typ: ATyp) {
         if let Some(messages) = &mut self.messages {
             messages.insert(node, value.clone());
-            self.pending.push(PendingAbsorb::Kept(node));
+            self.pending.push(PendingAbsorb::Kept(node, typ));
         } else {
-            self.pending.push(PendingAbsorb::Message(value.clone()));
+            self.pending
+                .push(PendingAbsorb::Message(value.clone(), typ));
         }
     }
 
@@ -107,11 +109,11 @@ impl<'a, C: Backend, Ch: Challenger<C>> Transcript<'a, C, Ch> {
     pub(crate) fn challenge(&mut self, exclusion: Option<&Exclusion<Value<C>, usize>>) -> Value<C> {
         for p in self.pending.drain(..) {
             match &p {
-                PendingAbsorb::Instance(v) => self.challenger.instance(v),
-                PendingAbsorb::Message(v) => self.challenger.message(v),
-                PendingAbsorb::Kept(node) => self
+                PendingAbsorb::Instance(v, typ) => self.challenger.instance(v, typ),
+                PendingAbsorb::Message(v, typ) => self.challenger.message(v, typ),
+                PendingAbsorb::Kept(node, typ) => self
                     .challenger
-                    .message(&self.messages.as_ref().expect("kept messages")[node]),
+                    .message(&self.messages.as_ref().expect("kept messages")[node], typ),
             }
         }
         let mut value = self.challenger.challenge();
@@ -170,10 +172,17 @@ mod tests {
         let mut sponge = separator.prover_state();
         let mut transcript = Transcript::<C, _>::new(&mut sponge, true);
         let f = |i: u64| <C as backend::Backend>::F::from(i);
-        transcript.instance(Value::Scalar(f(5)));
-        transcript.instance(Value::VecScalar(vec![f(1), f(2)].into()));
+        transcript.instance(Value::Scalar(f(5)), ATyp::scalar());
+        transcript.instance(
+            Value::VecScalar(vec![f(1), f(2)].into()),
+            ATyp::vec_scalar(2),
+        );
         let first = transcript.challenge(None);
-        transcript.message(NodeIndex::new(0), &Value::Index(3));
+        transcript.message(
+            NodeIndex::new(0),
+            &Value::Index(3),
+            ATyp::fin(lang::typ::CRange::from_raw(0, 1, 4)),
+        );
         let second = transcript.challenge(None);
         let third = transcript.challenge(None);
         insta::assert_snapshot!(format!("{first}\n{second}\n{third}"));

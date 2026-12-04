@@ -22,9 +22,8 @@ fn scalar_inverse<F: Field>(f: &F) -> Result<F, DivisionByZero> {
     f.inverse().ok_or(DivisionByZero)
 }
 
-/// The quotient of a polynomial division. A zero divisor is a
-/// [`DivisionByZero`]; any other failure is an operand the type checker
-/// rules out.
+/// The result (quotient or remainder) of a polynomial division. A zero divisor is a
+/// [`DivisionByZero`]; any other failure is an operand the type checker rules out.
 fn poly_quotient<T>(quotient: Result<T, PolyError>) -> Result<T, DivisionByZero> {
     match quotient {
         Ok(q) => Ok(q),
@@ -48,22 +47,19 @@ impl<C: Backend> Value<C> {
     /// # Errors
     /// [`DivisionByZero`] if a divisor (`other`, or an entry of it) is zero.
     #[inline]
-    pub fn value_div(&self, other: &mut Self) -> Result<(), DivisionByZero> {
+    pub(crate) fn value_div(&self, other: &mut Self) -> Result<(), DivisionByZero> {
         match self {
             // An index with indices stays an index; with anything else it is a scalar.
             Value::Index(a) => match &other {
                 Value::Index(b) => *other = Value::Index(index_div(*a, *b)?),
                 Value::VecIndex(_) => {
-                    other
-                        .into_vec_index_mut()
-                        .par_iter_mut()
-                        .try_for_each(|b| {
-                            *b = index_div(*a, *b)?;
-                            Ok(())
-                        })?
+                    other.to_vec_index_mut().par_iter_mut().try_for_each(|b| {
+                        *b = index_div(*a, *b)?;
+                        Ok(())
+                    })?
                 }
                 Value::Vec(_) => other
-                    .into_vec_mut()
+                    .to_vec_mut()
                     .par_iter_mut()
                     .try_for_each(|b| self.value_div(b))?,
                 _ => Value::Scalar(C::F::from_usize(*a)).value_div(other)?,
@@ -76,7 +72,7 @@ impl<C: Backend> Value<C> {
                     *other = Value::Scalar(quotient);
                 }
                 // Scalar / Scalar = Scalar
-                Value::Scalar(_) => div(a, other.into_scalar_mut())?,
+                Value::Scalar(_) => div(a, other.to_scalar_mut())?,
                 // Scalar / Poly
                 Value::Poly(poly) => {
                     // Can only divide by constant polynomial
@@ -92,7 +88,7 @@ impl<C: Backend> Value<C> {
                     .par_iter_mut()
                     .try_for_each(|b| div(a, b))?,
                 Value::Vec(_) => other
-                    .into_vec_mut()
+                    .to_vec_mut()
                     .par_iter_mut()
                     .try_for_each(|b| self.value_div(b))?,
                 Value::Record(_) => {
@@ -115,7 +111,7 @@ impl<C: Backend> Value<C> {
                     *other = Value::vec_g1_affine(a.batch_mul(vr));
                 }
                 Value::Vec(_) => other
-                    .into_vec_mut()
+                    .to_vec_mut()
                     .par_iter_mut()
                     .try_for_each(|b| self.value_div(b))?,
 
@@ -136,7 +132,7 @@ impl<C: Backend> Value<C> {
                     *other = Value::vec_g2_affine(a.batch_mul(vr));
                 }
                 Value::Vec(_) => other
-                    .into_vec_mut()
+                    .to_vec_mut()
                     .par_iter_mut()
                     .try_for_each(|b| self.value_div(b))?,
 
@@ -159,7 +155,7 @@ impl<C: Backend> Value<C> {
                     *other = Value::vec_gt(a.batch_mul(vr));
                 }
                 Value::Vec(_) => other
-                    .into_vec_mut()
+                    .to_vec_mut()
                     .par_iter_mut()
                     .try_for_each(|b| self.value_div(b))?,
 
@@ -186,7 +182,7 @@ impl<C: Backend> Value<C> {
                 // Vec<Index> / Vec<Index> = Vec<Index>
                 Value::VecIndex(_) => v
                     .par_iter()
-                    .zip(other.into_vec_index_mut().par_iter_mut())
+                    .zip(other.to_vec_index_mut().par_iter_mut())
                     .try_for_each(|(a, b)| {
                         *b = index_div(*a, *b)?;
                         Ok(())
@@ -199,7 +195,7 @@ impl<C: Backend> Value<C> {
                 // Vec<Index> / Vec<T>
                 Value::Vec(_) => v
                     .par_iter()
-                    .zip(other.into_vec_mut().par_iter_mut())
+                    .zip(other.to_vec_mut().par_iter_mut())
                     .try_for_each(|(a, b)| Value::Index(*a).value_div(b))?,
 
                 _ => panic!("Expected vec index, found {}", other),
@@ -225,7 +221,7 @@ impl<C: Backend> Value<C> {
                 // Vec<Scalar> / Vec<T>
                 Value::Vec(_) => v
                     .par_iter()
-                    .zip(other.into_vec_mut().par_iter_mut())
+                    .zip(other.to_vec_mut().par_iter_mut())
                     .try_for_each(|(a, b)| Value::Scalar(*a).value_div(b))?,
                 Value::Record(_) => {
                     panic!("Cannot divide Vec<Scalar> and Record")
@@ -261,7 +257,7 @@ impl<C: Backend> Value<C> {
                 // Vec<G1> / Vec<T>
                 Value::Vec(_) => v
                     .par_iter()
-                    .zip(other.into_vec_mut().par_iter_mut())
+                    .zip(other.to_vec_mut().par_iter_mut())
                     .try_for_each(|(a, b)| Value::g1(*a).value_div(b))?,
                 Value::Record(_) => {
                     panic!("Cannot divide Vec<G1> and Record")
@@ -297,7 +293,7 @@ impl<C: Backend> Value<C> {
                 // Vec<G2> / Vec<T>
                 Value::Vec(_) => v
                     .par_iter()
-                    .zip(other.into_vec_mut().par_iter_mut())
+                    .zip(other.to_vec_mut().par_iter_mut())
                     .try_for_each(|(a, b)| Value::g2(*a).value_div(b))?,
                 Value::Record(_) => {
                     panic!("Cannot divide Vec<G2> and Record")
@@ -341,14 +337,14 @@ impl<C: Backend> Value<C> {
                 // Vec<GT> * Vec<T>
                 Value::Vec(_) => v
                     .par_iter()
-                    .zip(other.into_vec_mut().par_iter_mut())
+                    .zip(other.to_vec_mut().par_iter_mut())
                     .try_for_each(|(a, b)| Value::gt(*a).value_div(b))?,
 
                 _ => panic!("Expected scalar, found {}", other),
             },
             Value::Vec(v) => v
                 .par_iter()
-                .zip(other.into_vec_mut().par_iter_mut())
+                .zip(other.to_vec_mut().par_iter_mut())
                 .try_for_each(|(a, b)| a.value_div(b))?,
             Value::Poly(p) => match &other {
                 Value::Poly(o) => {
@@ -381,18 +377,15 @@ impl<C: Backend> Value<C> {
     /// [`DivisionByZero`] if a divisor (`other`, or an entry of it) is zero.
     ///
     /// # Panics
-    /// Panics if either operand is not an `Index` or `VecIndex`.
-    pub fn value_rem(&self, other: &mut Self) -> Result<(), DivisionByZero> {
+    /// Panics unless both are indices, univariate polynomials, or vectors of them.
+    pub(crate) fn value_rem(&self, other: &mut Self) -> Result<(), DivisionByZero> {
         match (self, &other) {
             (Value::Index(a), Value::Index(b)) => *other = Value::Index(index_rem(*a, *b)?),
             (Value::Index(i), Value::VecIndex(_)) => {
-                other
-                    .into_vec_index_mut()
-                    .par_iter_mut()
-                    .try_for_each(|v| {
-                        *v = index_rem(*i, *v)?;
-                        Ok(())
-                    })?;
+                other.to_vec_index_mut().par_iter_mut().try_for_each(|v| {
+                    *v = index_rem(*i, *v)?;
+                    Ok(())
+                })?;
             }
             (Value::VecIndex(vs), Value::Index(i)) => {
                 let remainders = vs
@@ -403,13 +396,20 @@ impl<C: Backend> Value<C> {
             }
             (Value::VecIndex(vs), Value::VecIndex(_)) => {
                 other
-                    .into_vec_index_mut()
+                    .to_vec_index_mut()
                     .par_iter_mut()
                     .zip(vs.par_iter())
                     .try_for_each(|(v, i)| {
                         *v = index_rem(*i, *v)?;
                         Ok(())
                     })?;
+            }
+            (Value::Poly(a), Value::Poly(b)) => {
+                *other = Value::poly(poly_quotient(a.poly_rem(b))?);
+            }
+            // Any other vector operand: element by element, in operand order.
+            (a, b) if a.is_vec() || b.is_vec() => {
+                *other = Value::zip_elements(a, b, |x, y| x.value_rem(y))?;
             }
             (_, _) => panic!("Cannot do {} % {}", self, other),
         }

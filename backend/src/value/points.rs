@@ -78,7 +78,7 @@ impl<T: Clone + Send + Sync, K> Points<T, K> {
     }
 
     /// The elements, for writing: the key no longer describes them.
-    pub fn to_mut(&mut self) -> &mut Vec<T> {
+    pub(crate) fn to_mut(&mut self) -> &mut Vec<T> {
         self.key = None;
         self.points.to_mut()
     }

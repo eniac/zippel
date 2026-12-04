@@ -101,7 +101,7 @@ pub(crate) fn contiguous_run(indices: &[usize]) -> Option<Range<usize>> {
 impl<T: Clone> Shared<T> {
     /// The elements, for writing: copies the viewed elements first if the
     /// buffer is shared or this is a view of part of it.
-    pub fn to_mut(&mut self) -> &mut Vec<T> {
+    pub(crate) fn to_mut(&mut self) -> &mut Vec<T> {
         if self.range().is_some() || Arc::get_mut(&mut self.buf).is_none() {
             *self = Shared::from(self.to_vec());
         }

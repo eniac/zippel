@@ -61,16 +61,6 @@ pub enum PolyError {
         right: PolyShape,
     },
 
-    /// A product of several factors does not collapse to one stored polynomial (a product of
-    /// multilinear or multivariate factors, kept unexpanded).
-    #[error(
-        "a product of several factors in {num_vars} variables does not collapse to one polynomial"
-    )]
-    Unexpanded {
-        /// The product's number of variables.
-        num_vars: usize,
-    },
-
     /// A divisor was the zero polynomial.
     #[error("division by zero")]
     DivisionByZero,

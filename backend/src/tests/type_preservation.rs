@@ -94,17 +94,17 @@ pub fn has_atyp<C: Backend>(v: &Value<C>, t: &ATyp) -> bool {
             p.conforms_to(&ATyp::Poly(PolyTyp::Uni { degree: *n }))
         }
         (Value::Poly(p), ATyp::Poly(PolyTyp::Mle { vars: k })) => {
-            p.num_vars() == *k
-                && p.normalize().is_ok_and(|q| {
-                    matches!(&*q, PolyVariant::DenseMle(_) | PolyVariant::SparseMle(_))
-                        || q.to_scalar().is_some()
-                })
+            p.num_vars() == *k && {
+                let q = p.normalize();
+                matches!(&*q, PolyVariant::DenseMle(_) | PolyVariant::SparseMle(_))
+                    || q.to_scalar().is_some()
+            }
         }
         (Value::Poly(p), ATyp::Poly(PolyTyp::General { vars: m, degree: n })) => {
             // Univariate polys are VPoly with vars=1.
             // Multilinear polys have degree 1 in each var.
             let nv = p.num_vars();
-            nv == *m && p.normalize().map_or(true, |q| q.degree() <= *n)
+            nv == *m && p.normalize().individual_degree_bound() <= *n
         }
 
         _ => false,

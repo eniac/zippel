@@ -43,7 +43,7 @@ impl<C: Backend> Value<C> {
             // A vector is homogeneous, so its first element says what the elements are.
             BinOp::Add if matches!(elements[0], Value::Poly(_)) => {
                 let polys: Vec<&VirtualPolynomial<C::F>> =
-                    elements.iter().map(Value::into_poly).collect();
+                    elements.iter().map(Value::as_poly).collect();
                 Value::poly(VirtualPolynomial::sum(&polys))
             }
             BinOp::Add => {

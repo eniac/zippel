@@ -185,6 +185,4 @@ mod fft;
 mod vec;
 
 pub(crate) use fft::radix2;
-pub use vec::{
-    batch_inverse, vec_add, vec_div, vec_dot, vec_mul, vec_neg, vec_pow, vec_rand, vec_sub,
-};
+pub(crate) use vec::{batch_inverse, vec_rand};

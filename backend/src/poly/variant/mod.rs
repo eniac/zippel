@@ -151,6 +151,42 @@ impl<F: Field> PolyVariant<F> {
         }
     }
 
+    /// This polynomial as monomials over its variables: a univariate one's coefficients; an
+    /// MLE's table turned into the coefficients of its multilinear monomials (the inverse of
+    /// summing over subsets, `O(n·2^n)` on the dense table); a multivariate one as it is.
+    pub(crate) fn to_monomials(&self) -> Multivariate<F> {
+        match self.kind() {
+            Kind::Uni(coefficients) => Multivariate::new(
+                1,
+                nonzero_entries(coefficients.dense().coeffs())
+                    .map(|(power, c)| (c, Term::new(vec![(0, power)])))
+                    .collect(),
+            ),
+            Kind::Mle(n, table) => {
+                let mut coeffs = table.to_dense(n);
+                for var in 0..n {
+                    let bit = 1 << var;
+                    for index in 0..coeffs.len() {
+                        if index & bit != 0 {
+                            let without = coeffs[index ^ bit];
+                            coeffs[index] -= without;
+                        }
+                    }
+                }
+                Multivariate::new(
+                    n,
+                    nonzero_entries(&coeffs)
+                        .map(|(subset, c)| {
+                            let vars = (0..n).filter(|v| (subset >> v) & 1 == 1);
+                            (c, Term::new(vars.map(|v| (v, 1)).collect()))
+                        })
+                        .collect(),
+                )
+            }
+            Kind::Multivariate(p) => p.clone(),
+        }
+    }
+
     /// Get the degree of the polynomial
     pub fn degree(&self) -> usize {
         match self {
@@ -272,71 +308,26 @@ impl<F: Field> PolyVariant<F> {
             }
         })
     }
-
-    /// Appends the transcript encoding, which depends on the polynomial and not on how it is
-    /// stored: the number of variables, then
-    /// - in one variable, its coefficients (a one-variable MLE too);
-    /// - in two or more variables, or none, a constant as one monomial; otherwise an MLE's
-    ///   evaluation table, or a multivariate polynomial's monomials.
-    ///
-    /// Coefficients and evaluations are written by [`write_basis`]. A multilinear polynomial
-    /// in two or more variables stored as monomials is written as monomials, so it matches
-    /// its table only when both are constants.
-    pub fn write_bytes(&self, out: &mut Vec<u8>) {
-        let n = self.num_vars();
-        match self.kind() {
-            Kind::Uni(Coefficients::Dense(p)) => {
-                write_basis(
-                    out,
-                    COEFFICIENTS,
-                    n,
-                    Table::Dense(p.coeffs()),
-                    p.coeffs().len(),
-                );
-            }
-            Kind::Uni(Coefficients::Sparse(p)) => {
-                let len = p.terms().last().map_or(0, |(d, _)| d + 1);
-                write_basis(out, COEFFICIENTS, n, Table::Sparse(p.terms()), len);
-            }
-            Kind::Mle(..) | Kind::Multivariate(_) if n == 1 => {
-                let p = self.to_univariate();
-                write_basis(
-                    out,
-                    COEFFICIENTS,
-                    n,
-                    Table::Dense(p.coeffs()),
-                    p.coeffs().len(),
-                );
-            }
-            Kind::Mle(n, table) => match table.constant(table_len(n)) {
-                Some(c) => write_monomials(out, &Multivariate::new(n, vec![(c, Term::default())])),
-                None => write_basis(out, EVALUATIONS, n, table, table_len(n)),
-            },
-            Kind::Multivariate(p) => write_monomials(out, p),
-        }
-    }
 }
 
-/// Transcript tags of the bases a polynomial is written in.
-const COEFFICIENTS: u8 = 0;
-const EVALUATIONS: u8 = 1;
-const MONOMIALS: u8 = 2;
+/// The non-zero values of a dense table, with their indices.
+fn nonzero_entries<F: Field>(values: &[F]) -> impl Iterator<Item = (usize, F)> + '_ {
+    values
+        .iter()
+        .copied()
+        .enumerate()
+        .filter(|(_, v)| !v.is_zero())
+}
 
 fn u64_le(out: &mut Vec<u8>, x: usize) {
     out.extend((x as u64).to_le_bytes());
 }
 
-/// Writes `tag`, `num_vars` and a basis' `len` values, stored as `table`: all of them when
-/// that takes no more bytes than the non-zero ones with their 8-byte indices, else those
-/// pairs. The choice depends only on the values, so a table writes the same bytes stored dense
-/// or sparse.
-fn write_basis<F: Field>(
-    out: &mut Vec<u8>,
-    tag: u8,
-    num_vars: usize,
-    table: Table<'_, F>,
-    len: usize,
-) {
+/// Writes a basis' `len` values (coefficients or evaluations), stored as `table` (a dense one
+/// may stop early; the rest are zero): all of them when that takes no more bytes than the
+/// non-zero ones with their 8-byte indices, else those pairs. The choice depends only on the
+/// values, so a table writes the same bytes stored dense or sparse.
+pub(crate) fn write_basis<F: Field>(out: &mut Vec<u8>, table: Table<'_, F>, len: usize) {
     let mut zero = Vec::new();
     F::zero().write_bytes(&mut zero);
     let width = zero.len();
@@ -344,14 +335,15 @@ fn write_basis<F: Field>(
         Table::Dense(values) => values.iter().filter(|v| !v.is_zero()).count(),
         Table::Sparse(entries) => entries.len(),
     };
-    out.push(tag);
-    u64_le(out, num_vars);
     if len.saturating_mul(width) <= count.saturating_mul(width + 8) {
         out.push(0);
         u64_le(out, len);
         out.reserve(len * width);
         match table {
-            Table::Dense(values) => values.iter().for_each(|v| v.write_bytes(out)),
+            Table::Dense(values) => {
+                values.iter().for_each(|v| v.write_bytes(out));
+                (values.len()..len).for_each(|_| out.extend(&zero));
+            }
             Table::Sparse(entries) => {
                 let mut next = 0;
                 for (i, v) in entries {
@@ -382,9 +374,7 @@ fn write_basis<F: Field>(
 }
 
 /// Writes a polynomial's monomials, by term.
-fn write_monomials<F: Field>(out: &mut Vec<u8>, p: &Multivariate<F>) {
-    out.push(MONOMIALS);
-    u64_le(out, p.num_vars());
+pub(crate) fn write_monomials<F: Field>(out: &mut Vec<u8>, p: &Multivariate<F>) {
     u64_le(out, p.terms().len());
     for (c, term) in p.terms() {
         c.write_bytes(out);

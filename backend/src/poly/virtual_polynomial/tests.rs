@@ -91,7 +91,7 @@ fn normalizing_a_lone_factor_keeps_its_encoding() {
     let z = Fr::from(0u64);
     let dense = PolyVariant::dense_mle(2, vec![z, z, z, Fr::from(5u64)]);
     let lone = VirtualPolynomial::from_poly(dense.clone());
-    assert_eq!(*lone.normalize().unwrap(), dense);
+    assert_eq!(*lone.normalize(), dense);
 }
 
 /// Normalizing a sum of multilinear terms and a constant sums them into one table,
@@ -128,7 +128,7 @@ fn normalizing_sums_multilinear_terms_into_one_table() {
         sum.poly_mul(&vp(&h)).evaluate(&point).unwrap(),
         sum.evaluate(&point).unwrap() * h.evaluate(&point).unwrap()
     );
-    let table = sum.normalize().unwrap();
+    let table = sum.normalize();
     assert!(
         matches!(
             &*table,
@@ -140,7 +140,7 @@ fn normalizing_sums_multilinear_terms_into_one_table() {
         sum.evaluate(&point).unwrap()
     );
     let sparse_sum = vp(&sparse(3, 2)).poly_add(&vp(&sparse(5, 4)));
-    let table = sparse_sum.normalize().unwrap();
+    let table = sparse_sum.normalize();
     assert_eq!(
         table.evaluate(&point).unwrap(),
         sparse_sum.evaluate(&point).unwrap()
@@ -955,7 +955,7 @@ fn test_normalize_simple() {
     let a = create_vp_from_poly_univariate(vec![1, 2, 3]);
 
     // Normalize should give back the same polynomial
-    let normalized = a.normalize().unwrap();
+    let normalized = a.normalize();
     let expected = PolyVariant::DenseUni(DenseUni::new(vec![
         Fr::from(1u64),
         Fr::from(2u64),
@@ -973,7 +973,7 @@ fn test_normalize_product() {
 
     let vp = VirtualPolynomial::from_poly(poly1).poly_mul(&VirtualPolynomial::from_poly(poly2));
 
-    let normalized = vp.normalize().unwrap();
+    let normalized = vp.normalize();
 
     // Check the result evaluates correctly
     let point = Fr::from(5u64);

@@ -111,7 +111,20 @@ fn reports_no_verify(src: &str, sizes: &[(&str, usize)]) -> bool {
         .any(|d| d.code.as_deref() == Some("E0013"))
 }
 
-// ── Public polynomial arguments (E0014) ─────────────────────────────────
+/// Element-wise `/`, `%` and `^` keep operand order: a scalar divided by a vector of group
+/// elements is a scalar divided by a group element, which is no operation (#235 item 3.1).
+#[test]
+fn a_scalar_divided_by_group_vector_is_rejected() {
+    let src = "proto p<G: Group, F: Scalar<G>>(instance g: G, instance x: F) where x == x {
+    let v = x / [g, g];
+    verify(x == x)
+}";
+    let (module, _) = ParsedModule::parse(src);
+    let cmodule = module.unwrap().concretize(&Ctx::new()).unwrap();
+    assert!(cmodule.typecheck().is_err());
+}
+
+// ── Public polynomial arguments (E0015) ─────────────────────────────────
 
 #[test]
 fn public_general_polynomial_argument() {

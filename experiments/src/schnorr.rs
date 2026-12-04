@@ -247,9 +247,9 @@ mod cross_tests {
     }
 
     impl Challenger<ArkBls12_381> for SignatureHash<'_> {
-        fn instance(&mut self, _: &V) {}
+        fn instance(&mut self, _: &V, _: &backend::ATyp) {}
 
-        fn message(&mut self, value: &V) {
+        fn message(&mut self, value: &V, _: &backend::ATyp) {
             self.u = Some(g1(value));
         }
 
