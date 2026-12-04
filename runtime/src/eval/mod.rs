@@ -1,15 +1,11 @@
 /// `EvalError`, the failure type raised while interpreting a DAG node.
 pub mod error;
 
-use ark_ff::{One, Zero};
-use backend::PolyTyp;
-use backend::op::{GOp, HOp, Op, Ref};
-use backend::{ATyp, ArkConfig, SelectedEvalShape, Value};
+use backend::ir::op::{GOp, HOp, Op, Ref};
+use backend::{ATyp, Backend, Field, Value};
 use error::EvalError;
 use lang::ast::{BinOp, Exclusion};
 use rand::RngCore;
-use rand::SeedableRng;
-use rand::rngs::StdRng;
 use rayon::prelude::*;
 use share::Ctx;
 use std::collections::HashMap;
@@ -35,14 +31,11 @@ use std::collections::HashMap;
 /// `runtime::graph::run_graph` sync-channel handling); the bare
 /// `Op::Challenge` arm here preserves the runtime's existing `ThreadRng`
 /// fallback behavior.
-fn selected_eval_shape<C: ArkConfig>(p: &HOp<C>, range: &lang::ast::CRange) -> SelectedEvalShape {
-    let (input_num_vars, max_degree) = match p.typ() {
-        ATyp::Poly(PolyTyp::Uni { degree: d }) => (1, d),
-        ATyp::Poly(PolyTyp::Mle { vars: n }) => (n, 1),
-        ATyp::Poly(PolyTyp::General { vars: n, degree: d }) => (n, d),
+fn poly_num_vars<C: Backend>(p: &HOp<C>) -> usize {
+    match p.typ() {
+        ATyp::Poly(poly) => poly.vars(),
         other => panic!("Selected eval expects polynomial input, got {other}"),
-    };
-    SelectedEvalShape::new(input_num_vars, range.len(), max_degree)
+    }
 }
 
 /// Whether `op`'s subtree reads the loop parameter bound at de Bruijn level
@@ -53,7 +46,7 @@ fn selected_eval_shape<C: ArkConfig>(p: &HOp<C>, range: &lang::ast::CRange) -> S
 /// depends on the element currently being iterated. Leaves that can never
 /// mention a loop parameter (`Value`, `Ref`, `Random`, `Challenge`) are
 /// `false`.
-pub fn op_has_loop_param<C: ArkConfig>(op: &GOp<C>, target_level: usize) -> bool {
+pub fn op_has_loop_param<C: Backend>(op: &GOp<C>, target_level: usize) -> bool {
     match op {
         Op::LoopParam(level, _) => *level == target_level,
         Op::Bin(_, a, b, _) => {
@@ -103,7 +96,7 @@ pub fn op_has_loop_param<C: ArkConfig>(op: &GOp<C>, target_level: usize) -> bool
 }
 
 /// Check whether an `Op` represents a constant literal value of 2 (either as an index or a scalar field element).
-fn is_const_two<C: ArkConfig>(op: &GOp<C>) -> bool {
+fn is_const_two<C: Backend>(op: &GOp<C>) -> bool {
     match op {
         Op::Value(val) => match val {
             Value::Index(2) => true,
@@ -114,7 +107,7 @@ fn is_const_two<C: ArkConfig>(op: &GOp<C>) -> bool {
     }
 }
 
-fn match_bit_extraction_ast<C: ArkConfig>(
+fn match_bit_extraction_ast<C: Backend>(
     op: &GOp<C>,
     outer_level: usize,
     inner_level: usize,
@@ -146,7 +139,7 @@ fn match_bit_extraction_ast<C: ArkConfig>(
     *l_inner == inner_level
 }
 
-fn is_value_one<C: ArkConfig>(v: &Value<C>) -> bool {
+fn is_value_one<C: Backend>(v: &Value<C>) -> bool {
     match v {
         Value::Scalar(f) => *f == C::F::one(),
         Value::Index(1) => true,
@@ -154,7 +147,7 @@ fn is_value_one<C: ArkConfig>(v: &Value<C>) -> bool {
     }
 }
 
-fn is_value_zero<C: ArkConfig>(v: &Value<C>) -> bool {
+fn is_value_zero<C: Backend>(v: &Value<C>) -> bool {
     match v {
         Value::Scalar(f) => f.is_zero(),
         Value::Index(0) => true,
@@ -162,7 +155,7 @@ fn is_value_zero<C: ArkConfig>(v: &Value<C>) -> bool {
     }
 }
 
-fn has_zero_one_at_start<C: ArkConfig>(v: &Value<C>) -> bool {
+fn has_zero_one_at_start<C: Backend>(v: &Value<C>) -> bool {
     match v {
         Value::Vec(elements) => {
             elements.len() >= 2 && is_value_zero(&elements[0]) && is_value_one(&elements[1])
@@ -175,7 +168,7 @@ fn has_zero_one_at_start<C: ArkConfig>(v: &Value<C>) -> bool {
     }
 }
 
-fn verify_domain_is_canonical_indices<C: ArkConfig>(dom_val: &Value<C>, n: usize) -> bool {
+fn verify_domain_is_canonical_indices<C: Backend>(dom_val: &Value<C>, n: usize) -> bool {
     match dom_val {
         Value::VecIndex(v) => {
             if v.len() != n {
@@ -213,7 +206,7 @@ fn verify_domain_is_canonical_indices<C: ArkConfig>(dom_val: &Value<C>, n: usize
 ///
 /// Handles all runtime value representations: `VecScalar`, `VecIndex`,
 /// `VecBool`, and heterogeneous `Vec`.
-fn is_canonical_hypercube_vector<C: ArkConfig>(val: &Value<C>, i: usize, k: usize) -> bool {
+fn is_canonical_hypercube_vector<C: Backend>(val: &Value<C>, i: usize, k: usize) -> bool {
     match val {
         Value::VecScalar(v) => {
             v.len() == k
@@ -248,7 +241,7 @@ fn is_canonical_hypercube_vector<C: ArkConfig>(val: &Value<C>, i: usize, k: usiz
     }
 }
 
-fn verify_domain_is_canonical_coordinates<C: ArkConfig>(
+fn verify_domain_is_canonical_coordinates<C: Backend>(
     dom_val: &Value<C>,
     n: usize,
     k: usize,
@@ -265,10 +258,10 @@ fn verify_domain_is_canonical_coordinates<C: ArkConfig>(
     }
 }
 
-fn try_match_canonical_hypercube_ast<C: ArkConfig>(
+fn try_match_canonical_hypercube_ast<C: Backend>(
     fixed: &HOp<C>,
     env: &HashMap<Ref, Value<C>>,
-    rng: &mut impl rand::RngCore,
+    rng: &mut impl Sampler<C>,
     loop_params: &[Value<C>],
     check_sink: &mut Vec<bool>,
 ) -> Result<bool, EvalError> {
@@ -314,7 +307,7 @@ fn try_match_canonical_hypercube_ast<C: ArkConfig>(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn verify_hypercube_coordinates<C: ArkConfig, R: RngCore>(
+fn verify_hypercube_coordinates<C: Backend, R: Sampler<C>>(
     fixed: &HOp<C>,
     env: &HashMap<Ref, Value<C>>,
     rng: &mut R,
@@ -349,14 +342,14 @@ fn verify_hypercube_coordinates<C: ArkConfig, R: RngCore>(
     Ok(true)
 }
 
-/// Sumcheck fast path: detect `reduce(+, [eval<0>(poly, loop_param) for _ in hypercube])`
+/// Sumcheck fast path: detect `reduce(+, [eval<k>(poly, loop_param) for _ in hypercube])`
 /// and route to the fused hypercube reduction kernel.
 ///
 /// Pattern requirements (all checked structurally on the Op tree, not on values):
 ///   1. op == BinOp::Add
 ///   2. body == Op::Evaluate(poly, Some(range), Some(fixed))
 ///   3. fixed must reference this ReduceMap's own loop parameter
-///   4. range.len() == 1 && range.start == 0  (canonical eval<0>)
+///   4. range.len() == 1 (one free variable)
 ///   5. domain type is Vec(_, n) where n == 2^k for some k  (complete hypercube)
 ///
 /// Returns `Ok(None)` if the structural pattern is not matched (the caller
@@ -375,8 +368,8 @@ fn try_eval_reduce_map_fused_hypercube<C, R>(
     check_sink: &mut Vec<bool>,
 ) -> Result<Option<Value<C>>, EvalError>
 where
-    C: ArkConfig,
-    R: RngCore,
+    C: Backend,
+    R: Sampler<C>,
 {
     // (1) Must be additive reduction
     if op != BinOp::Add {
@@ -407,12 +400,7 @@ where
         return Ok(None);
     }
 
-    // (4) Canonical eval<0>: single free variable at position 0
-    if range.len() != 1 || range.start() != 0 {
-        return Ok(None);
-    }
-
-    // (5) Domain type is Vec(_, n) where n is a power of 2
+    // (4) Domain type is Vec(_, n) where n is a power of 2
     let ATyp::Vec(_, n) = domain.typ() else {
         return Ok(None);
     };
@@ -461,15 +449,12 @@ where
     };
 
     if is_hypercube {
-        let shape = selected_eval_shape(poly, range);
-        if tail_num_vars == shape.input_num_vars.saturating_sub(range.len()) {
+        if tail_num_vars == poly_num_vars(poly).saturating_sub(range.len()) {
             // Fast path — evaluate the polynomial and fuse
             let p_val = eval_op_with_loop_params(poly, env, rng, loop_params, check_sink)?;
-            Ok(Some(p_val.value_hypercube_reduce_selected(
-                range.clone(),
-                tail_num_vars,
-                shape,
-            )))
+            Ok(Some(
+                p_val.value_sum_over_hypercube(range.start()..range.end()),
+            ))
         } else {
             // Fallback using already evaluated dom_val
             let results =
@@ -483,7 +468,7 @@ where
     }
 }
 
-fn is_vector_value<C: ArkConfig>(v: &Value<C>) -> bool {
+fn is_vector_value<C: Backend>(v: &Value<C>) -> bool {
     matches!(
         v,
         Value::VecIndex(_)
@@ -495,6 +480,34 @@ fn is_vector_value<C: ArkConfig>(v: &Value<C>) -> bool {
             | Value::VecG2Affine(_)
             | Value::Vec(_)
     )
+}
+
+/// Where `Op::Random` (and, outside a run, `Op::Challenge`) draws from: any RNG,
+/// or [`PureBody`] where nothing may sample.
+pub trait Sampler<C: Backend> {
+    /// A uniformly random value of type `typ`, resampled while `exclusion`
+    /// excludes it.
+    fn sample(&mut self, typ: &ATyp, exclusion: Option<&Exclusion<Value<C>, usize>>) -> Value<C>;
+}
+
+impl<C: Backend, R: RngCore> Sampler<C> for R {
+    fn sample(&mut self, typ: &ATyp, exclusion: Option<&Exclusion<Value<C>, usize>>) -> Value<C> {
+        let mut value = Value::random(self, typ);
+        while exclusion.is_some_and(|x| value.is_excluded_by(x)) {
+            value = Value::random(self, typ);
+        }
+        value
+    }
+}
+
+/// The sampler of what never samples (a loop body, which lowering keeps pure;
+/// a challenge's exclusion, a lookup): drawing is a bug.
+pub(crate) struct PureBody;
+
+impl<C: Backend> Sampler<C> for PureBody {
+    fn sample(&mut self, _: &ATyp, _: Option<&Exclusion<Value<C>, usize>>) -> Value<C> {
+        unreachable!("a loop body or an exclusion samples")
+    }
 }
 
 /// Evaluate a closed `GOp` in `env`, drawing randomness from `rng`.
@@ -520,8 +533,8 @@ pub fn eval_op<C, R>(
     check_sink: &mut Vec<bool>,
 ) -> Result<Value<C>, EvalError>
 where
-    C: ArkConfig,
-    R: RngCore,
+    C: Backend,
+    R: Sampler<C>,
 {
     eval_op_with_loop_params(op, env, rng, &[], check_sink)
 }
@@ -537,8 +550,8 @@ pub fn eval_op_with_loop_params<C, R>(
     check_sink: &mut Vec<bool>,
 ) -> Result<Value<C>, EvalError>
 where
-    C: ArkConfig,
-    R: RngCore,
+    C: Backend,
+    R: Sampler<C>,
 {
     match op {
         Op::Value(v) => Ok(v.clone()),
@@ -602,15 +615,11 @@ where
                     })
                 })
                 .transpose()?;
-            let mut value = Value::random(rng, typ);
-            while exclusion.as_ref().is_some_and(|x| value.is_excluded_by(x)) {
-                value = Value::random(rng, typ);
-            }
-            Ok(value)
+            Ok(rng.sample(typ, exclusion.as_ref()))
         }
         Op::Evaluate(p, None, None) => {
             let p_val = eval_op_with_loop_params(p, env, rng, loop_params, check_sink)?;
-            Ok(p_val.value_fft())
+            Ok(p_val.value_fft(&p.typ()))
         }
         Op::Evaluate(p, None, Some(x)) => {
             let p_val = eval_op_with_loop_params(p, env, rng, loop_params, check_sink)?;
@@ -618,10 +627,9 @@ where
             Ok(p_val.value_eval(x_val))
         }
         Op::Evaluate(p, Some(range), Some(fixed)) => {
-            let shape = selected_eval_shape(p, range);
             let p_val = eval_op_with_loop_params(p, env, rng, loop_params, check_sink)?;
             let fixed_val = eval_op_with_loop_params(fixed, env, rng, loop_params, check_sink)?;
-            Ok(p_val.value_eval_selected(range.clone(), fixed_val, shape))
+            Ok(p_val.value_eval_selected(range, &fixed_val))
         }
         Op::Evaluate(_, Some(_), None) => {
             panic!("Op::Evaluate selected mode requires explicit points/fixed values")
@@ -663,13 +671,10 @@ where
             let results = eval_loop_body_each(body, env, dom.into_elements(), loop_params)?;
             Ok(Value::value_vec(results).value_reduce(*op)?)
         }
-        // Extract at the operand's declared type so a `Uni(m)` polynomial
-        // always yields exactly its promised `m + 1` coefficient slots,
-        // rather than the canonical Arkworks length with trailing zeros
-        // dropped.
+        // At the operand's declared type: a `Uni(m)` polynomial yields its `m + 1`
+        // coefficients, an `Mle(n)` its `2^n` evaluations.
         Op::Coef(a) => Ok(
-            eval_op_with_loop_params(a, env, rng, loop_params, check_sink)?
-                .value_coef_typed(&a.typ()),
+            eval_op_with_loop_params(a, env, rng, loop_params, check_sink)?.value_coef(&a.typ()),
         ),
         Op::Poly(a) => {
             Ok(eval_op_with_loop_params(a, env, rng, loop_params, check_sink)?.value_poly_owned())
@@ -683,8 +688,9 @@ where
             eval_op_with_loop_params(a, env, rng, loop_params, check_sink)?
                 .value_interpolate_owned(None)?,
         ),
+        // At the operand's declared type, like `Op::Coef`.
         Op::Fft(a) => {
-            Ok(eval_op_with_loop_params(a, env, rng, loop_params, check_sink)?.value_fft())
+            Ok(eval_op_with_loop_params(a, env, rng, loop_params, check_sink)?.value_fft(&a.typ()))
         }
         Op::Mle(a) => {
             // Consume the input via `value_mle_owned` to avoid a 500 MB
@@ -727,7 +733,7 @@ where
 /// Evaluate a pure loop body once per element, pushing the element onto the
 /// loop-parameter stack. Bodies are pure templates (no Random/Challenge), so
 /// the per-task rng is a throwaway; rayon parallelizes across elements.
-fn eval_loop_body_each<C: ArkConfig>(
+fn eval_loop_body_each<C: Backend>(
     body: &HOp<C>,
     env: &HashMap<Ref, Value<C>>,
     elems: Vec<Value<C>>,
@@ -738,11 +744,10 @@ fn eval_loop_body_each<C: ArkConfig>(
         .map(|elem| {
             let mut params: Vec<Value<C>> = loop_params.to_vec();
             params.push(elem);
-            let mut rng = StdRng::seed_from_u64(0);
-            // Loop bodies are pure templates — no Check nodes — so the
-            // check_sink is a throwaway.
+            // Loop bodies are pure templates — no samples, no Check nodes —
+            // so neither draws nor checks have anywhere to go.
             let mut check_sink = Vec::new();
-            eval_op_with_loop_params(body, env, &mut rng, &params, &mut check_sink)
+            eval_op_with_loop_params(body, env, &mut PureBody, &params, &mut check_sink)
         })
         .collect()
 }
@@ -750,13 +755,13 @@ fn eval_loop_body_each<C: ArkConfig>(
 /// Collect every `Op::Ref` leaf reachable from `op`, in DFS order with
 /// duplicates retained. Used by the runtime to snapshot referenced node
 /// values into the `eval_op` env before dispatch.
-pub fn collect_refs<C: ArkConfig>(op: &GOp<C>) -> Vec<Ref> {
+pub fn collect_refs<C: Backend>(op: &GOp<C>) -> Vec<Ref> {
     let mut acc = Vec::new();
     collect_refs_into(op, &mut acc);
     acc
 }
 
-fn collect_refs_into<C: ArkConfig>(op: &GOp<C>, acc: &mut Vec<Ref>) {
+fn collect_refs_into<C: Backend>(op: &GOp<C>, acc: &mut Vec<Ref>) {
     match op {
         Op::Random(_, x) | Op::Challenge(_, x) => {
             if let Some(v) = x.as_ref().and_then(Exclusion::values) {
@@ -812,10 +817,10 @@ mod graph_tests;
 mod tests {
     use super::*;
     use backend::ArkBn254;
-    use backend::op::mk;
+    use backend::ir::op::mk;
     use rand::rngs::ThreadRng;
 
-    type Fr = <ArkBn254 as ArkConfig>::F;
+    type Fr = <ArkBn254 as Backend>::F;
     type TestValue = Value<ArkBn254>;
 
     #[test]
@@ -828,13 +833,14 @@ mod tests {
         assert_eq!(result, TestValue::Scalar(Fr::from(42)));
     }
 
-    /// `==` on vectors evaluates to one `Bool` over all elements, nested or not.
+    /// `==` on vectors evaluates to one `Bool` over all elements, nested or not, and `!=` to
+    /// its negation.
     #[test]
     fn test_eval_vector_equality_is_single_bool() {
         let scalars = |xs: &[u64]| TestValue::vec_scalar(xs.iter().map(|&x| Fr::from(x)).collect());
-        let equ = |a: TestValue, b: TestValue| {
+        let compare = |bin: BinOp, a: TestValue, b: TestValue| {
             let op = mk::<ArkBn254>(Op::Bin(
-                BinOp::Equ,
+                bin,
                 mk::<ArkBn254>(Op::Value(a)),
                 mk::<ArkBn254>(Op::Value(b)),
                 ATyp::bool(),
@@ -843,6 +849,7 @@ mod tests {
             let env = HashMap::new();
             eval_op(&op, &env, &mut ThreadRng::default(), &mut check_sink).unwrap()
         };
+        let equ = |a, b| compare(BinOp::Equ, a, b);
 
         assert_eq!(
             equ(scalars(&[1, 2, 3]), scalars(&[1, 2, 3])),
@@ -856,6 +863,10 @@ mod tests {
         let nested = |last: u64| TestValue::Vec(vec![scalars(&[1, 2]), scalars(&[3, last])].into());
         assert_eq!(equ(nested(4), nested(4)), TestValue::Bool(true));
         assert_eq!(equ(nested(4), nested(5)), TestValue::Bool(false));
+
+        let neq = |a, b| compare(BinOp::Neq, a, b);
+        assert_eq!(neq(nested(4), nested(4)), TestValue::Bool(false));
+        assert_eq!(neq(nested(4), nested(5)), TestValue::Bool(true));
     }
 
     /// An rng whose first `zeros` words are zero and whose later words are one,
@@ -904,7 +915,9 @@ mod tests {
             )
             .unwrap()
         };
-        let zero = mk::<ArkBn254>(Op::Value(Value::VecScalar(vec![Zero::zero()].into())));
+        let zero = mk::<ArkBn254>(Op::Value(Value::VecScalar(
+            vec![<ArkBn254 as Backend>::F::zero()].into(),
+        )));
         for exclusion in [None, Some(Exclusion::Values(zero))] {
             for op in [
                 Op::Random(ATyp::scalar(), exclusion.clone()),

@@ -87,6 +87,8 @@ pub enum Token<'src> {
     FatArrow,
     /// `==` — equality comparison operator.
     EqEq,
+    /// `!=` — inequality comparison operator.
+    BangEq,
     /// `.` — record projection.
     Dot,
     /// `..` — range separator in `start..end` and `start, step..end` size
@@ -251,6 +253,7 @@ impl<'src> Token<'src> {
             Token::Arrow => Token::Arrow,
             Token::FatArrow => Token::FatArrow,
             Token::EqEq => Token::EqEq,
+            Token::BangEq => Token::BangEq,
             Token::Dot => Token::Dot,
             Token::DotDot => Token::DotDot,
             Token::LArrow => Token::LArrow,
@@ -327,6 +330,7 @@ impl<'src> std::fmt::Display for Token<'src> {
             Token::Arrow => write!(f, "->"),
             Token::FatArrow => write!(f, "=>"),
             Token::EqEq => write!(f, "=="),
+            Token::BangEq => write!(f, "!="),
             Token::Dot => write!(f, "."),
             Token::DotDot => write!(f, ".."),
             Token::LArrow => write!(f, "<-"),
@@ -418,6 +422,9 @@ enum RawToken {
 
     #[token("==")]
     EqEq,
+
+    #[token("!=")]
+    BangEq,
 
     #[token("=>")]
     FatArrow,
@@ -565,6 +572,7 @@ fn raw_to_token<'src>(raw: &RawToken, text: &'src str) -> Token<'src> {
         RawToken::PlusPlus => Token::PlusPlus,
         RawToken::AmpAmp => Token::AmpAmp,
         RawToken::EqEq => Token::EqEq,
+        RawToken::BangEq => Token::BangEq,
         RawToken::FatArrow => Token::FatArrow,
         RawToken::Arrow => Token::Arrow,
         RawToken::LArrow => Token::LArrow,
@@ -764,11 +772,13 @@ mod tests {
     #[test]
     fn lex_multi_char_punctuation() {
         assert_tokens(
-            "++ == -> <- .. {| |}",
+            "++ == != -> <- .. {| |}",
             &[
                 Token::PlusPlus,
                 Token::Whitespace,
                 Token::EqEq,
+                Token::Whitespace,
+                Token::BangEq,
                 Token::Whitespace,
                 Token::Arrow,
                 Token::Whitespace,

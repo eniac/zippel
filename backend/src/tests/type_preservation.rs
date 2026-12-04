@@ -24,9 +24,9 @@
 //! the user flagged (`value_ifft` returning `VecScalar` when the spec says
 //! `Poly(F, 1, n)`) is exactly this kind of variant mismatch.
 
-use crate::config::ArkBls12_381;
-use crate::op::{GOp, mk};
-use crate::{ABase, ATyp, ArkConfig, Op, Value};
+use crate::backends::ArkBls12_381;
+use crate::ir::op::{GOp, mk};
+use crate::{ABase, ATyp, Backend, Op, PolyVariant, Value};
 use arbitrary::{Arbitrary, Unstructured};
 use ark_std::test_rng;
 use lang::ast::BinOp;
@@ -44,7 +44,7 @@ type V = Value<TestConfig>;
 ///
 /// Strict on variant families (a `VecScalar` is not a polynomial), lenient on
 /// degree/var bounds (a degree-3 univariate inhabits `VPoly(1, 5)`).
-pub fn has_atyp<C: ArkConfig>(v: &Value<C>, t: &ATyp) -> bool {
+pub fn has_atyp<C: Backend>(v: &Value<C>, t: &ATyp) -> bool {
     match (v, t) {
         // --- bases ---
         (Value::Scalar(_), ATyp::Base(ABase::Scalar)) => true,
@@ -91,16 +91,20 @@ pub fn has_atyp<C: ArkConfig>(v: &Value<C>, t: &ATyp) -> bool {
 
         // --- polynomials (lenient on degree/vars upper bound) ---
         (Value::Poly(p), ATyp::Poly(PolyTyp::Uni { degree: n })) => {
-            p.is_univariate() && p.degree() <= *n
+            p.conforms_to(&ATyp::Poly(PolyTyp::Uni { degree: *n }))
         }
         (Value::Poly(p), ATyp::Poly(PolyTyp::Mle { vars: k })) => {
-            p.is_multilinear() && p.num_vars().map(|v| v == *k).unwrap_or(false)
+            p.num_vars() == *k && {
+                let q = p.normalize();
+                matches!(&*q, PolyVariant::DenseMle(_) | PolyVariant::SparseMle(_))
+                    || q.to_scalar().is_some()
+            }
         }
         (Value::Poly(p), ATyp::Poly(PolyTyp::General { vars: m, degree: n })) => {
             // Univariate polys are VPoly with vars=1.
             // Multilinear polys have degree 1 in each var.
-            let nv = p.num_vars().unwrap_or(1);
-            nv == *m && p.degree() <= *n
+            let nv = p.num_vars();
+            nv == *m && p.normalize().individual_degree_bound() <= *n
         }
 
         _ => false,
@@ -108,7 +112,7 @@ pub fn has_atyp<C: ArkConfig>(v: &Value<C>, t: &ATyp) -> bool {
 }
 
 /// Helper: format a value's discovered ATyp via `Value::typ()` for messages.
-fn vty<C: ArkConfig>(v: &Value<C>) -> ATyp {
+fn vty<C: Backend>(v: &Value<C>) -> ATyp {
     v.typ()
 }
 
@@ -584,8 +588,8 @@ mod cross_layer {
     // `value_fft`
     //
     // `Op::Fft::typ()` returns `Vec(F, m+1)` for `Uni(m)` (coefficient count).
-    // The runtime pads to `next_pow2(m+1)`. When `m+1` is already a power of
-    // two the declared size and the runtime size agree; otherwise they disagree.
+    // Typing admits only a power-of-two `m+1` (`EvaluateGridNotPow2`); the
+    // runtime rejects any other size.
     // -------------------------------------------------------------------------
 
     /// FFT on `Uni(m)` where `m+1` is a power of two — passes cleanly.
@@ -598,7 +602,7 @@ mod cross_layer {
             let v: V = Value::random(&mut rng, &ATyp::uni(m));
             let op = fft_op(&v);
             let expected = op.typ();
-            let actual = v.value_fft();
+            let actual = v.value_fft(&ATyp::uni(m));
             assert!(
                 has_atyp(&actual, &expected),
                 "value_fft(Uni({m})) -> {} fails has_atyp(_, {expected})",
@@ -608,10 +612,10 @@ mod cross_layer {
         });
     }
 
-    /// FFT on `Uni(m)` where `m+1` is NOT a power of two — runtime pads,
-    /// declared type disagrees. Gap pinned with `#[should_panic]`.
+    /// FFT on `Uni(m)` where `m+1` is NOT a power of two, which typing rules out:
+    /// the runtime panics on the domain size.
     #[test]
-    #[should_panic(expected = "value_fft(Uni(")]
+    #[should_panic(expected = "an FFT domain has a power-of-two size")]
     fn pbt_fft_non_pow2_coef_count() {
         arbtest::arbtest(|u| {
             let t: AnyNonPow2UniATyp = u.arbitrary()?;
@@ -620,7 +624,7 @@ mod cross_layer {
             let v: V = Value::random(&mut rng, &ATyp::uni(m));
             let op = fft_op(&v);
             let expected = op.typ();
-            let actual = v.value_fft();
+            let actual = v.value_fft(&ATyp::uni(m));
             assert!(
                 has_atyp(&actual, &expected),
                 "value_fft(Uni({m})) -> {} fails has_atyp(_, {expected})",
@@ -633,8 +637,8 @@ mod cross_layer {
     // -------------------------------------------------------------------------
     // `value_interpolate(None, _)` — unary IFFT / FFT-grid interpolation.
     // Input: `Vec(F, k)`. `Op::Ifft::typ()` returns `Uni(k-1)`.
-    // Same FFT-padding gap: when `k` is not a power of two the runtime pads
-    // to `next_pow2(k)` evaluations, producing a higher-degree poly than declared.
+    // Typing admits only a power-of-two `k` (`InterpolateUnaryNotPow2`); the
+    // runtime rejects any other size.
     // -------------------------------------------------------------------------
 
     /// IFFT on `Vec(F, k)` where `k` is a power of two — passes cleanly.
@@ -657,10 +661,10 @@ mod cross_layer {
         });
     }
 
-    /// IFFT on `Vec(F, k)` where `k` is NOT a power of two — runtime pads,
-    /// declaring type disagrees. Gap pinned with `#[should_panic]`.
+    /// IFFT on `Vec(F, k)` where `k` is NOT a power of two, which typing rules out:
+    /// the runtime panics on the domain size.
     #[test]
-    #[should_panic(expected = "value_interpolate(Vec(F,")]
+    #[should_panic(expected = "an FFT domain has a power-of-two size")]
     fn pbt_ifft_non_pow2() {
         arbtest::arbtest(|u| {
             // k ∈ {3, 5, 6, 7} — not powers of two
@@ -711,7 +715,7 @@ mod cross_layer {
     // `value_coef`
     // -------------------------------------------------------------------------
 
-    /// `value_coef_typed` on `Uni(m)` for arbitrary `m ∈ 0..=7`: the declared
+    /// `value_coef` on `Uni(m)` for arbitrary `m ∈ 0..=7`: the declared
     /// type is what fixes the coefficient count, so `has_atyp`'s exact-length
     /// `VecScalar` arm must accept the result for every `m`.
     #[test]
@@ -723,10 +727,10 @@ mod cross_layer {
             let v: V = Value::random(&mut rng, &ATyp::uni(m));
             let op = coef_op(&v);
             let expected = op.typ();
-            let actual = v.value_coef_typed(&ATyp::uni(m));
+            let actual = v.value_coef(&ATyp::uni(m));
             assert!(
                 has_atyp(&actual, &expected),
-                "value_coef_typed(Uni({m})) -> {} fails has_atyp(_, {expected})",
+                "value_coef(Uni({m})) -> {} fails has_atyp(_, {expected})",
                 vty(&actual)
             );
             Ok(())
@@ -737,14 +741,14 @@ mod cross_layer {
     /// declared type promises `m + 1` slots. Typed extraction zero-pads to
     /// exactly the declared width.
     #[test]
-    fn value_coef_typed_pads_declared_univariate() {
+    fn value_coef_pads_declared_univariate() {
         use ark_bls12_381::Fr;
         use ark_ff::Zero;
 
         let c = Fr::from(7u64);
         let constant: V = Value::vec_scalar(vec![c]).value_poly();
         assert_eq!(
-            constant.value_coef_typed(&ATyp::uni(4)),
+            constant.value_coef(&ATyp::uni(4)),
             Value::vec_scalar(vec![c, Fr::zero(), Fr::zero(), Fr::zero(), Fr::zero()]),
             "coef at declared Uni(4) must produce exactly five slots"
         );
@@ -754,11 +758,11 @@ mod cross_layer {
     /// bound is a bound violation and must fail loudly.
     #[test]
     #[should_panic(expected = "exceeds declared Uni(1) bound of 2")]
-    fn value_coef_typed_rejects_out_of_bound_univariate() {
+    fn value_coef_rejects_out_of_bound_univariate() {
         use ark_bls12_381::Fr;
 
         let wide: V = Value::vec_scalar(vec![Fr::from(1u64), Fr::from(2u64), Fr::from(3u64)]);
-        let _ = wide.value_coef_typed(&ATyp::uni(1));
+        let _ = wide.value_coef(&ATyp::uni(1));
     }
 
     /// `value_coef` on `Mle(n)` for `n ∈ 1..=4`.
@@ -777,8 +781,9 @@ mod cross_layer {
             }));
 
             let v_for_val = v.clone();
-            let actual_result =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| v_for_val.value_coef()));
+            let actual_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                v_for_val.value_coef(&ATyp::mle(n))
+            }));
 
             match (op_typ_result, actual_result) {
                 (Ok(expected), Ok(actual)) => {

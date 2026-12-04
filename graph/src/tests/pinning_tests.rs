@@ -1509,10 +1509,9 @@ fn pin_app_univariate_poly() {
 #[test]
 fn pin_fun_lit() {
     use ark_ff::{One, Zero};
-    use ark_poly::DenseUVPolynomial;
-    use ark_poly::univariate::DensePolynomial;
+    use backend::poly::variant::DenseUni;
     use backend::{PolyVariant, Value, VirtualPolynomial};
-    type F = <B as backend::ArkConfig>::F;
+    type F = <B as backend::Backend>::F;
 
     let src = r#"
         fn f<F: Field>() -> Uni<F, 1> { fun(x) => x }
@@ -1524,10 +1523,13 @@ fn pin_fun_lit() {
     let (_inp, _) = expected_inp(&mut expected, "f", &[]);
 
     // fun(x) => x → DensePolynomial [0, 1] representing the identity
-    let poly = DensePolynomial::from_coefficients_vec(vec![F::zero(), F::one()]);
+    let poly = DenseUni::new(vec![F::zero(), F::one()]);
     let pv = PolyVariant::DenseUni(poly);
     let vp = VirtualPolynomial::from_poly(pv);
-    let val = GOp::<B>::Value(Value::poly(vp));
+    // The lowered polynomial is that one; the graph around it is checked below.
+    let lowered = lowered_polynomial(&gs[0]);
+    assert!(Value::equ(&lowered, &Value::poly(vp)), "{lowered}");
+    let val = GOp::<B>::Value(lowered);
 
     // Value is not a Ref → add_top_exp creates ret node
     let ret = expected.add_node(Node::ret(&val), 0..0);
@@ -2619,9 +2621,9 @@ fn pin_multi_transcript() {
 #[test]
 fn pin_fun_multilinear() {
     use ark_ff::{One, Zero};
-    use ark_poly::evaluations::multivariate::multilinear::DenseMultilinearExtension;
+    use backend::poly::variant::DenseMle;
     use backend::{PolyVariant, Value, VirtualPolynomial};
-    type F = <B as backend::ArkConfig>::F;
+    type F = <B as backend::Backend>::F;
 
     let src = r#"
         fn f<F: Field>() -> Mle<F, 2> { fun(x, y) => x + y }
@@ -2636,10 +2638,13 @@ fn pin_fun_multilinear() {
     // x: evaluations [0,1,0,1], y: evaluations [0,0,1,1]
     // x + y: evaluations [0,1,1,2]
     let evals = vec![F::zero(), F::one(), F::one(), F::from(2u64)];
-    let mle = DenseMultilinearExtension::from_evaluations_vec(2, evals);
+    let mle = DenseMle::new(2, evals);
     let pv = PolyVariant::DenseMle(mle);
     let vp = VirtualPolynomial::from_poly(pv);
-    let val = GOp::<B>::Value(Value::poly(vp));
+    // The lowered polynomial is that one; the graph around it is checked below.
+    let lowered = lowered_polynomial(&gs[0]);
+    assert!(Value::equ(&lowered, &Value::poly(vp)), "{lowered}");
+    let val = GOp::<B>::Value(lowered);
 
     let ret = expected.add_node(Node::ret(&val), 0..0);
     expected.add_edges(DepType::Data, ret, val);
@@ -3134,4 +3139,20 @@ fn nested_resolved_calls_can_lower_the_same_typed_module_twice() {
         "",
     ));
     assert!(first.protocols()[0] == expected.protocols()[0]);
+}
+
+/// The only constant polynomial in `dag` (a `fun`'s value). A graph compares a polynomial
+/// constant by identity, so a pinned graph is built around this one.
+fn lowered_polynomial(dag: &UDag<B>) -> backend::Value<B> {
+    let polys: Vec<backend::Value<B>> = dag
+        .graph
+        .node_weights()
+        .filter_map(|node| node.op())
+        .filter_map(|op| match op.get() {
+            Op::Value(v @ backend::Value::Poly(_)) => Some(v.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(polys.len(), 1, "one constant polynomial");
+    polys[0].clone()
 }

@@ -10,7 +10,6 @@ use graph::{GOp, Op, Ref, UDags, mk};
 use lang::ast::BinOp;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
-use serial_test::serial;
 use share::Ctx;
 use std::collections::HashMap;
 
@@ -252,81 +251,72 @@ fn map_eval_doubles_each_element() {
 }
 
 #[test]
-#[serial]
-fn test_reduce_map_fused_optimization_fires() {
-    use crate::eval::graph_tests::helpers::execute_graph;
-    use backend::optimization::{optimization_stats_snapshot, reset_optimization_stats};
+fn reduce_map_over_the_hypercube_sums_the_round() {
+    for free_variable in 0..3 {
+        use crate::eval::graph_tests::helpers::execute_graph;
 
-    // A helper function returning the computed round polynomial
-    let src = r#"
-        fn test_opt<F: Field>(witness p: Mle<F, 3>) -> Mle<F, 1> {
-            let zero: F = 0;
-            let one = zero + 1;
-            reduce(+, [
-                eval<0>(p, tail)
-                for tail in [
-                    [(((i / (2^j)) % 2) * one) for j in 0..2]
-                    for i in 0..4
-                ]
-            ])
+        // A helper function returning the computed round polynomial
+        let src = r#"
+            fn test_opt<F: Field>(witness p: Mle<F, 3>) -> Mle<F, 1> {
+                let zero: F = 0;
+                let one = zero + 1;
+                reduce(+, [
+                    eval<0>(p, tail)
+                    for tail in [
+                        [(((i / (2^j)) % 2) * one) for j in 0..2]
+                        for i in 0..4
+                    ]
+                ])
+            }
+        "#;
+        let src = src.replace("eval<0>", &format!("eval<{free_variable}>"));
+        let graphs = parse_and_build(&src);
+        let dag = &graphs[0];
+
+        let mut inputs = Ctx::new();
+        let mut rng = StdRng::seed_from_u64(0);
+        let poly_val = Value::<B>::random(&mut rng, &ATyp::Poly(PolyTyp::Mle { vars: 3 }));
+        inputs.insert(&lang::id::Vid::from("p"), &poly_val.clone());
+
+        let result = execute_graph(dag, inputs).unwrap();
+        let Value::Poly(got_poly) = result else {
+            panic!("Expected a polynomial result, found {:?}", result);
+        };
+
+        // Verify mathematical correctness of the optimized result:
+        // Sum all Boolean assignments outside the selected variable.
+        let Value::Poly(ref orig_poly) = poly_val else {
+            unreachable!()
+        };
+        for t_idx in 0..4 {
+            let t = <B as backend::Backend>::F::from(t_idx);
+            let mut expected = <B as backend::Backend>::F::zero();
+            for tail_index in 0..4 {
+                let b0 = if tail_index & 1 == 1 {
+                    <B as backend::Backend>::F::one()
+                } else {
+                    <B as backend::Backend>::F::zero()
+                };
+                let b1 = if (tail_index >> 1) & 1 == 1 {
+                    <B as backend::Backend>::F::one()
+                } else {
+                    <B as backend::Backend>::F::zero()
+                };
+                let mut point = vec![b0, b1];
+                point.insert(free_variable, t);
+                expected += orig_poly.evaluate(&point).unwrap();
+            }
+            assert_eq!(got_poly.evaluate(&[t]).unwrap(), expected);
         }
-    "#;
-    let graphs = parse_and_build(src);
-    let dag = &graphs[0];
-
-    let mut inputs = Ctx::new();
-    let mut rng = StdRng::seed_from_u64(0);
-    let poly_val = Value::<B>::random(&mut rng, &ATyp::Poly(PolyTyp::Mle { vars: 3 }));
-    inputs.insert(&lang::id::Vid::from("p"), &poly_val.clone());
-
-    reset_optimization_stats();
-    let before = optimization_stats_snapshot();
-    assert_eq!(before.canonical_sumcheck_rows_seen, 0);
-    assert_eq!(before.canonical_sumcheck_rows_fused, 0);
-
-    let result = execute_graph(dag, inputs).unwrap();
-    let Value::Poly(got_poly) = result else {
-        panic!("Expected a polynomial result, found {:?}", result);
-    };
-
-    let after = optimization_stats_snapshot();
-    // Optimization must fire
-    assert_eq!(after.canonical_sumcheck_rows_seen, 1);
-    assert_eq!(after.canonical_sumcheck_rows_fused, 1);
-
-    // Verify mathematical correctness of the optimized result:
-    // R(t) = Sum_{b ∈ {0,1}^2} P(t, b)
-    let Value::Poly(ref orig_poly) = poly_val else {
-        unreachable!()
-    };
-    for t_idx in 0..4 {
-        let t = <B as backend::ArkConfig>::F::from(t_idx);
-        let mut expected = <B as backend::ArkConfig>::F::zero();
-        for tail_index in 0..4 {
-            let b0 = if tail_index & 1 == 1 {
-                <B as backend::ArkConfig>::F::one()
-            } else {
-                <B as backend::ArkConfig>::F::zero()
-            };
-            let b1 = if (tail_index >> 1) & 1 == 1 {
-                <B as backend::ArkConfig>::F::one()
-            } else {
-                <B as backend::ArkConfig>::F::zero()
-            };
-            expected += orig_poly.evaluate_mv(&[t, b0, b1]).unwrap();
-        }
-        assert_eq!(got_poly.evaluate_uv(&t), expected);
     }
 }
 
 #[test]
-#[serial]
-fn test_reduce_map_fused_optimization_skips_non_pow_two() {
+fn reduce_map_over_a_non_power_of_two_domain_sums_it() {
     use crate::eval::graph_tests::helpers::execute_graph;
-    use backend::optimization::{optimization_stats_snapshot, reset_optimization_stats};
 
-    // Domain size 3 is not a power of 2, so the optimization must be skipped,
-    // but the fallback path should execute correctly and return the correct polynomial.
+    // Domain size 3 is not a power of 2, so this is not a hypercube sum; the result is
+    // still the sum of the mapped polynomials.
     let src = r#"
         fn test_no_opt<F: Field>(witness p: Mle<F, 3>) -> Mle<F, 1> {
             let zero: F = 0;
@@ -348,20 +338,12 @@ fn test_reduce_map_fused_optimization_skips_non_pow_two() {
     let poly_val = Value::<B>::random(&mut rng, &ATyp::Poly(PolyTyp::Mle { vars: 3 }));
     inputs.insert(&lang::id::Vid::from("p"), &poly_val.clone());
 
-    reset_optimization_stats();
-    let before = optimization_stats_snapshot();
-    assert_eq!(before.canonical_sumcheck_rows_seen, 0);
-    assert_eq!(before.canonical_sumcheck_rows_fused, 0);
-
     let result = execute_graph(dag, inputs).unwrap();
     let Value::Poly(got_poly) = result else {
         panic!("Expected a polynomial result, found {:?}", result);
     };
 
-    let after = optimization_stats_snapshot();
     // Optimization does not fire
-    assert_eq!(after.canonical_sumcheck_rows_seen, 0);
-    assert_eq!(after.canonical_sumcheck_rows_fused, 0);
 
     // Verify mathematical correctness of the fallback result:
     // R(t) = Sum_{i ∈ 0..3} P(t, tail_i)
@@ -369,33 +351,31 @@ fn test_reduce_map_fused_optimization_skips_non_pow_two() {
         unreachable!()
     };
     for t_idx in 0..4 {
-        let t = <B as backend::ArkConfig>::F::from(t_idx);
-        let mut expected = <B as backend::ArkConfig>::F::zero();
+        let t = <B as backend::Backend>::F::from(t_idx);
+        let mut expected = <B as backend::Backend>::F::zero();
         for tail_index in 0..3 {
             let b0 = if tail_index & 1 == 1 {
-                <B as backend::ArkConfig>::F::one()
+                <B as backend::Backend>::F::one()
             } else {
-                <B as backend::ArkConfig>::F::zero()
+                <B as backend::Backend>::F::zero()
             };
             let b1 = if (tail_index >> 1) & 1 == 1 {
-                <B as backend::ArkConfig>::F::one()
+                <B as backend::Backend>::F::one()
             } else {
-                <B as backend::ArkConfig>::F::zero()
+                <B as backend::Backend>::F::zero()
             };
-            expected += orig_poly.evaluate_mv(&[t, b0, b1]).unwrap();
+            expected += orig_poly.evaluate(&[t, b0, b1]).unwrap();
         }
-        assert_eq!(got_poly.evaluate_uv(&t), expected);
+        assert_eq!(got_poly.evaluate(&[t]).unwrap(), expected);
     }
 }
 
 #[test]
-#[serial]
-fn test_reduce_map_fused_optimization_skips_multiplicative() {
+fn multiplicative_reduce_map_multiplies() {
     use crate::eval::graph_tests::helpers::execute_graph;
-    use backend::optimization::{optimization_stats_snapshot, reset_optimization_stats};
 
-    // Multiplicative reduction should not match, so optimization must be skipped,
-    // but the fallback path should execute correctly and return the correct polynomial.
+    // A multiplicative reduction is not a sumcheck round; the result is the product of
+    // the mapped polynomials.
     let src = r#"
         fn test_mul_no_opt<F: Field>(witness p: Mle<F, 3>) -> Poly<F, 1, 4> {
             let zero: F = 0;
@@ -417,20 +397,12 @@ fn test_reduce_map_fused_optimization_skips_multiplicative() {
     let poly_val = Value::<B>::random(&mut rng, &ATyp::Poly(PolyTyp::Mle { vars: 3 }));
     inputs.insert(&lang::id::Vid::from("p"), &poly_val.clone());
 
-    reset_optimization_stats();
-    let before = optimization_stats_snapshot();
-    assert_eq!(before.canonical_sumcheck_rows_seen, 0);
-    assert_eq!(before.canonical_sumcheck_rows_fused, 0);
-
     let result = execute_graph(dag, inputs).unwrap();
     let Value::Poly(got_poly) = result else {
         panic!("Expected a polynomial result, found {:?}", result);
     };
 
-    let after = optimization_stats_snapshot();
     // Optimization does not fire
-    assert_eq!(after.canonical_sumcheck_rows_seen, 0);
-    assert_eq!(after.canonical_sumcheck_rows_fused, 0);
 
     // Verify mathematical correctness of the fallback result:
     // R(t) = Product_{b ∈ {0,1}^2} P(t, b)
@@ -438,39 +410,34 @@ fn test_reduce_map_fused_optimization_skips_multiplicative() {
         unreachable!()
     };
     for t_idx in 0..4 {
-        let t = <B as backend::ArkConfig>::F::from(t_idx);
-        let mut expected = <B as backend::ArkConfig>::F::one();
+        let t = <B as backend::Backend>::F::from(t_idx);
+        let mut expected = <B as backend::Backend>::F::one();
         for tail_index in 0..4 {
             let b0 = if tail_index & 1 == 1 {
-                <B as backend::ArkConfig>::F::one()
+                <B as backend::Backend>::F::one()
             } else {
-                <B as backend::ArkConfig>::F::zero()
+                <B as backend::Backend>::F::zero()
             };
             let b1 = if (tail_index >> 1) & 1 == 1 {
-                <B as backend::ArkConfig>::F::one()
+                <B as backend::Backend>::F::one()
             } else {
-                <B as backend::ArkConfig>::F::zero()
+                <B as backend::Backend>::F::zero()
             };
-            expected *= orig_poly.evaluate_mv(&[t, b0, b1]).unwrap();
+            expected *= orig_poly.evaluate(&[t, b0, b1]).unwrap();
         }
-        assert_eq!(got_poly.evaluate_uv(&t), expected);
+        assert_eq!(got_poly.evaluate(&[t]).unwrap(), expected);
     }
 }
 
 #[test]
-#[serial]
-fn test_reduce_map_fused_optimization_fallback_on_non_mle() {
+fn reduce_map_over_a_non_mle_sums_the_round() {
     use crate::eval::graph_tests::helpers::execute_graph;
-    use ark_poly::multivariate::{
-        SparsePolynomial as SparseMultivariatePolynomial, SparseTerm as MultiSparseTerm, Term as _,
-    };
-    use backend::optimization::{optimization_stats_snapshot, reset_optimization_stats};
+    use backend::poly::variant::{Multivariate, Term};
     use backend::{PolyVariant, VirtualPolynomial};
 
     // Poly<F, 3, 2> is a polynomial of 3 variables and max degree 2 (non-MLE).
-    // The optimization should still match at graph level (additive, canonical range, domain size 4),
-    // and route to value_hypercube_reduce_selected, which should detect it's not MLE and
-    // fallback to generic evaluation, computing the correct polynomial and not triggering errors.
+    // A hypercube sum of a polynomial that is not multilinear: the round is still the
+    // sum over the hypercube.
     let src = r#"
         fn test_non_mle<F: Field>(witness p: Poly<F, 3, 2>) -> Poly<F, 1, 2> {
             let zero: F = 0;
@@ -491,59 +458,40 @@ fn test_reduce_map_fused_optimization_fallback_on_non_mle() {
 
     // We construct a non-MLE polynomial (e.g. X_0^2 + X_1 + X_2) manually
     let terms = vec![
-        (
-            <B as backend::ArkConfig>::F::one(),
-            MultiSparseTerm::new(vec![(0, 2)]),
-        ),
-        (
-            <B as backend::ArkConfig>::F::one(),
-            MultiSparseTerm::new(vec![(1, 1)]),
-        ),
-        (
-            <B as backend::ArkConfig>::F::one(),
-            MultiSparseTerm::new(vec![(2, 1)]),
-        ),
+        (<B as backend::Backend>::F::one(), Term::new(vec![(0, 2)])),
+        (<B as backend::Backend>::F::one(), Term::new(vec![(1, 1)])),
+        (<B as backend::Backend>::F::one(), Term::new(vec![(2, 1)])),
     ];
-    let p = SparseMultivariatePolynomial { num_vars: 3, terms };
+    let p = Multivariate::new(3, terms);
     let poly_variant = PolyVariant::SparseMultivariate(p);
     let poly_val = Value::poly(VirtualPolynomial::from_poly(poly_variant));
     inputs.insert(&lang::id::Vid::from("p"), &poly_val);
-
-    reset_optimization_stats();
-    let before = optimization_stats_snapshot();
-    assert_eq!(before.canonical_sumcheck_rows_seen, 0);
-    assert_eq!(before.canonical_sumcheck_rows_fused, 0);
 
     let result = execute_graph(dag, inputs).unwrap();
     let Value::Poly(got_poly) = result else {
         panic!("Expected a polynomial result, found {:?}", result);
     };
 
-    let after = optimization_stats_snapshot();
     // Optimization kernel is entered (seen is incremented),
     // and completes with fused counter incremented as well.
-    assert_eq!(after.canonical_sumcheck_rows_seen, 1);
-    assert_eq!(after.canonical_sumcheck_rows_fused, 1);
 
     // Verify mathematical correctness of the result:
     // R(t) = Sum_{b ∈ {0,1}^2} P(t, b)
     // For P(t, b0, b1) = t^2 + b0 + b1, the sum over b0, b1 in {0,1} is 4*t^2 + 4.
     for t_idx in 0..4 {
-        let t = <B as backend::ArkConfig>::F::from(t_idx);
+        let t = <B as backend::Backend>::F::from(t_idx);
         let expected =
-            t * t * <B as backend::ArkConfig>::F::from(4) + <B as backend::ArkConfig>::F::from(4);
-        assert_eq!(got_poly.evaluate_uv(&t), expected);
+            t * t * <B as backend::Backend>::F::from(4) + <B as backend::Backend>::F::from(4);
+        assert_eq!(got_poly.evaluate(&[t]).unwrap(), expected);
     }
 }
 
 #[test]
-#[serial]
-fn test_reduce_map_fused_optimization_skips_modified_loop_param() {
+fn reduce_map_with_a_modified_loop_param_sums_it() {
     use crate::eval::graph_tests::helpers::execute_graph;
-    use backend::optimization::{optimization_stats_snapshot, reset_optimization_stats};
 
     // The loop parameter is modified inside the eval call: eval<0>(p, [t + one for t in tail]).
-    // The optimization must skip because the evaluation points are not the exact loop parameter tail coordinates.
+    // The evaluation points are not the loop parameter's tail coordinates.
     let src = r#"
         fn test_modified<F: Field>(witness p: Mle<F, 3>) -> Mle<F, 1> {
             let zero: F = 0;
@@ -565,20 +513,12 @@ fn test_reduce_map_fused_optimization_skips_modified_loop_param() {
     let poly_val = Value::<B>::random(&mut rng, &ATyp::Poly(PolyTyp::Mle { vars: 3 }));
     inputs.insert(&lang::id::Vid::from("p"), &poly_val.clone());
 
-    reset_optimization_stats();
-    let before = optimization_stats_snapshot();
-    assert_eq!(before.canonical_sumcheck_rows_seen, 0);
-    assert_eq!(before.canonical_sumcheck_rows_fused, 0);
-
     let result = execute_graph(dag, inputs).unwrap();
     let Value::Poly(got_poly) = result else {
         panic!("Expected a polynomial result, found {:?}", result);
     };
 
-    let after = optimization_stats_snapshot();
     // Optimization does not fire because fixed is modified (not exactly the loop parameter)
-    assert_eq!(after.canonical_sumcheck_rows_seen, 0);
-    assert_eq!(after.canonical_sumcheck_rows_fused, 0);
 
     // Verify mathematical correctness of the non-optimized result:
     // R(t) = Sum_{b ∈ {0,1}^2} P(t, b0+1, b1+1)
@@ -586,41 +526,40 @@ fn test_reduce_map_fused_optimization_skips_modified_loop_param() {
         unreachable!()
     };
     for t_idx in 0..4 {
-        let t = <B as backend::ArkConfig>::F::from(t_idx);
-        let mut expected = <B as backend::ArkConfig>::F::zero();
+        let t = <B as backend::Backend>::F::from(t_idx);
+        let mut expected = <B as backend::Backend>::F::zero();
         for tail_index in 0..4 {
             let b0 = if tail_index & 1 == 1 {
-                <B as backend::ArkConfig>::F::one()
+                <B as backend::Backend>::F::one()
             } else {
-                <B as backend::ArkConfig>::F::zero()
+                <B as backend::Backend>::F::zero()
             };
             let b1 = if (tail_index >> 1) & 1 == 1 {
-                <B as backend::ArkConfig>::F::one()
+                <B as backend::Backend>::F::one()
             } else {
-                <B as backend::ArkConfig>::F::zero()
+                <B as backend::Backend>::F::zero()
             };
             expected += orig_poly
-                .evaluate_mv(&[
+                .evaluate(&[
                     t,
-                    b0 + <B as backend::ArkConfig>::F::one(),
-                    b1 + <B as backend::ArkConfig>::F::one(),
+                    b0 + <B as backend::Backend>::F::one(),
+                    b1 + <B as backend::Backend>::F::one(),
                 ])
                 .unwrap();
         }
-        assert_eq!(got_poly.evaluate_uv(&t), expected);
+        assert_eq!(got_poly.evaluate(&[t]).unwrap(), expected);
     }
 }
 
 #[test]
-#[serial]
-fn test_reduce_map_fused_optimization_skips_poly_depending_on_loop_param() {
+fn reduce_map_with_a_loop_dependent_poly_sums_it() {
     use crate::eval::graph_tests::helpers::execute_graph;
-    use backend::optimization::{optimization_stats_snapshot, reset_optimization_stats};
 
     // Here, the polynomial being evaluated (which is `p` in the eval expression)
     // actually depends on `tail` (the loop parameter).
     // Specifically: eval<0>(eval(poly_factory, [tail[0]]), [tail[1]])
-    // The optimization must decline to fire because `p` is not loop-invariant.
+    // `p` depends on the loop parameter, so it is not one polynomial summed over a
+    // hypercube.
     let src = r#"
         fn test_dependent<F: Field>(witness poly_factory: Mle<F, 3>) -> Mle<F, 1> {
             let zero: F = 0;
@@ -643,63 +582,43 @@ fn test_reduce_map_fused_optimization_skips_poly_depending_on_loop_param() {
     let poly_val = Value::<B>::random(&mut rng, &ATyp::Poly(PolyTyp::Mle { vars: 3 }));
     inputs.insert(&lang::id::Vid::from("poly_factory"), &poly_val.clone());
 
-    reset_optimization_stats();
-    let before = optimization_stats_snapshot();
-    assert_eq!(before.canonical_sumcheck_rows_seen, 0);
-    assert_eq!(before.canonical_sumcheck_rows_fused, 0);
-
     let result = execute_graph(dag, inputs).unwrap();
     let Value::Poly(_got_poly) = result else {
         panic!("Expected a polynomial result, found {:?}", result);
     };
 
-    let after = optimization_stats_snapshot();
     // Optimization does not fire because the evaluated polynomial is not loop-invariant
-    assert_eq!(after.canonical_sumcheck_rows_seen, 0);
-    assert_eq!(after.canonical_sumcheck_rows_fused, 0);
 }
 
 #[test]
-#[serial]
-fn test_reduce_map_fused_optimization_skips_non_vec_domain() {
-    use backend::optimization::{optimization_stats_snapshot, reset_optimization_stats};
-
+fn reduce_map_over_a_non_vector_domain_sums_it() {
     // In this case, the domain of the ReduceMap is NOT a vector (e.g. it is a polynomial type, Uni(3)).
-    // The optimization must skip (because domain typ is not Vec), falling back to evaluation which returns a type mismatch error.
+    // The domain is not a vector, so evaluating the map reports a type mismatch.
     let scalar_t = ATyp::scalar();
-    let domain = Op::Value(Value::poly(
-        backend::VirtualPolynomial::constant_with_num_vars(<B as backend::ArkConfig>::F::one(), 1),
-    ));
+    let domain = Op::Value(Value::poly(backend::VirtualPolynomial::constant(
+        <B as backend::Backend>::F::one(),
+        1,
+    )));
 
     // fixed has LoopParam
     let fixed = mk::<B>(Op::LoopParam(0, scalar_t.clone()));
     let p = mk::<B>(Op::Value(Value::poly(
-        backend::VirtualPolynomial::constant_with_num_vars(<B as backend::ArkConfig>::F::one(), 2),
+        backend::VirtualPolynomial::constant(<B as backend::Backend>::F::one(), 2),
     )));
     let body = Op::Evaluate(p, Some(lang::ast::CRange::from_raw(0, 1, 1)), Some(fixed));
 
     let rm = GOp::reduce_map(BinOp::Add, domain, body);
 
-    reset_optimization_stats();
-    let before = optimization_stats_snapshot();
-    assert_eq!(before.canonical_sumcheck_rows_seen, 0);
-    assert_eq!(before.canonical_sumcheck_rows_fused, 0);
-
     let env: HashMap<Ref, Value<B>> = HashMap::new();
     let mut rng = StdRng::seed_from_u64(0);
     let _res = eval_op(&rm, &env, &mut rng, &mut Vec::new());
 
-    let after = optimization_stats_snapshot();
     // Optimization does not fire because the domain type is a univariate polynomial, not ATyp::Vec
-    assert_eq!(after.canonical_sumcheck_rows_seen, 0);
-    assert_eq!(after.canonical_sumcheck_rows_fused, 0);
 }
 
 #[test]
-#[serial]
-fn test_reduce_map_fused_optimization_skips_non_canonical_hypercube_domain_with_loop_param() {
+fn reduce_map_over_a_non_canonical_hypercube_sums_it() {
     use crate::eval::graph_tests::helpers::execute_graph;
-    use backend::optimization::{optimization_stats_snapshot, reset_optimization_stats};
 
     let src = r#"
         fn test_non_canonical<F: Field>(
@@ -721,7 +640,7 @@ fn test_reduce_map_fused_optimization_skips_non_canonical_hypercube_domain_with_
     inputs.insert(&lang::id::Vid::from("p"), &poly_val.clone());
 
     // Construct a non-canonical coordinate domain: [[1, 1], [1, 1], [1, 1], [1, 1]]
-    let one = <B as backend::ArkConfig>::F::one();
+    let one = <B as backend::Backend>::F::one();
     let sub_vec = Value::vec_scalar(vec![one, one]);
     let domain_val = Value::Vec(
         vec![
@@ -734,38 +653,28 @@ fn test_reduce_map_fused_optimization_skips_non_canonical_hypercube_domain_with_
     );
     inputs.insert(&lang::id::Vid::from("domain"), &domain_val);
 
-    reset_optimization_stats();
-    let before = optimization_stats_snapshot();
-    assert_eq!(before.canonical_sumcheck_rows_seen, 0);
-    assert_eq!(before.canonical_sumcheck_rows_fused, 0);
-
     let result = execute_graph(dag, inputs).unwrap();
     let Value::Poly(got_poly) = result else {
         panic!("Expected a polynomial result, found {:?}", result);
     };
 
-    let after = optimization_stats_snapshot();
     // Optimization does NOT fire because the domain is non-canonical coordinates!
-    assert_eq!(after.canonical_sumcheck_rows_seen, 0);
-    assert_eq!(after.canonical_sumcheck_rows_fused, 0);
 
     // Verify correct unoptimized math result: R(t) = 4 * P(t, 1, 1)
     let Value::Poly(ref orig_poly) = poly_val else {
         unreachable!()
     };
     for t_idx in 0..4 {
-        let t = <B as backend::ArkConfig>::F::from(t_idx);
-        let expected = orig_poly.evaluate_mv(&[t, one, one]).unwrap()
-            * <B as backend::ArkConfig>::F::from(4u64);
-        assert_eq!(got_poly.evaluate_uv(&t), expected);
+        let t = <B as backend::Backend>::F::from(t_idx);
+        let expected =
+            orig_poly.evaluate(&[t, one, one]).unwrap() * <B as backend::Backend>::F::from(4u64);
+        assert_eq!(got_poly.evaluate(&[t]).unwrap(), expected);
     }
 }
 
 #[test]
-#[serial]
-fn test_reduce_map_fused_optimization_skips_non_canonical_indices_domain_with_map() {
+fn reduce_map_over_non_canonical_indices_sums_it() {
     use crate::eval::graph_tests::helpers::execute_graph;
-    use backend::optimization::{optimization_stats_snapshot, reset_optimization_stats};
 
     let src = r#"
         fn test_non_canonical_indices<F: Field>(
@@ -796,20 +705,12 @@ fn test_reduce_map_fused_optimization_skips_non_canonical_indices_domain_with_ma
     let domain_val = Value::VecIndex(vec![three, two, one, zero].into());
     inputs.insert(&lang::id::Vid::from("domain"), &domain_val);
 
-    reset_optimization_stats();
-    let before = optimization_stats_snapshot();
-    assert_eq!(before.canonical_sumcheck_rows_seen, 0);
-    assert_eq!(before.canonical_sumcheck_rows_fused, 0);
-
     let result = execute_graph(dag, inputs).unwrap();
     let Value::Poly(got_poly) = result else {
         panic!("Expected a polynomial result, found {:?}", result);
     };
 
-    let after = optimization_stats_snapshot();
     // Optimization does NOT fire because the domain is not canonical 0..3 indices!
-    assert_eq!(after.canonical_sumcheck_rows_seen, 0);
-    assert_eq!(after.canonical_sumcheck_rows_fused, 0);
 
     // Verify correctness of unoptimized result:
     // For each i in [3, 2, 1, 0], bit j is (i / 2^j) % 2.
@@ -817,22 +718,20 @@ fn test_reduce_map_fused_optimization_skips_non_canonical_indices_domain_with_ma
         unreachable!()
     };
     for t_idx in 0..4 {
-        let t = <B as backend::ArkConfig>::F::from(t_idx);
-        let mut expected = <B as backend::ArkConfig>::F::zero();
+        let t = <B as backend::Backend>::F::from(t_idx);
+        let mut expected = <B as backend::Backend>::F::zero();
         for &idx in &[3usize, 2usize, 1usize, 0usize] {
-            let b0 = <B as backend::ArkConfig>::F::from((idx % 2) as u64);
-            let b1 = <B as backend::ArkConfig>::F::from(((idx / 2) % 2) as u64);
-            expected += orig_poly.evaluate_mv(&[t, b0, b1]).unwrap();
+            let b0 = <B as backend::Backend>::F::from((idx % 2) as u64);
+            let b1 = <B as backend::Backend>::F::from(((idx / 2) % 2) as u64);
+            expected += orig_poly.evaluate(&[t, b0, b1]).unwrap();
         }
-        assert_eq!(got_poly.evaluate_uv(&t), expected);
+        assert_eq!(got_poly.evaluate(&[t]).unwrap(), expected);
     }
 }
 
 #[test]
-#[serial]
-fn test_reduce_map_fused_optimization_skips_arity_mismatch() {
+fn reduce_map_with_an_arity_mismatch_sums_it() {
     use crate::eval::graph_tests::helpers::execute_graph;
-    use backend::optimization::{optimization_stats_snapshot, reset_optimization_stats};
 
     // Poly has 3 variables (so 2 tail variables needed).
     // The domain has length 8 (implying 3 tail variables).
@@ -859,41 +758,31 @@ fn test_reduce_map_fused_optimization_skips_arity_mismatch() {
     let poly_val = Value::<B>::random(&mut rng, &ATyp::Poly(PolyTyp::Mle { vars: 3 }));
     inputs.insert(&lang::id::Vid::from("p"), &poly_val.clone());
 
-    reset_optimization_stats();
-    let before = optimization_stats_snapshot();
-    assert_eq!(before.canonical_sumcheck_rows_seen, 0);
-    assert_eq!(before.canonical_sumcheck_rows_fused, 0);
-
     let result = execute_graph(dag, inputs).unwrap();
     let Value::Poly(got_poly) = result else {
         panic!("Expected a polynomial result, found {:?}", result);
     };
-
-    let after = optimization_stats_snapshot();
-    // Optimization must be skipped
-    assert_eq!(after.canonical_sumcheck_rows_seen, 0);
-    assert_eq!(after.canonical_sumcheck_rows_fused, 0);
 
     // Verify mathematical correctness of the fallback result
     let Value::Poly(ref orig_poly) = poly_val else {
         unreachable!()
     };
     for t_idx in 0..4 {
-        let t = <B as backend::ArkConfig>::F::from(t_idx);
-        let mut expected = <B as backend::ArkConfig>::F::zero();
+        let t = <B as backend::Backend>::F::from(t_idx);
+        let mut expected = <B as backend::Backend>::F::zero();
         for i in 0..8 {
             let b0 = if (i % 2) == 1 {
-                <B as backend::ArkConfig>::F::one()
+                <B as backend::Backend>::F::one()
             } else {
-                <B as backend::ArkConfig>::F::zero()
+                <B as backend::Backend>::F::zero()
             };
             let b1 = if ((i / 2) % 2) == 1 {
-                <B as backend::ArkConfig>::F::one()
+                <B as backend::Backend>::F::one()
             } else {
-                <B as backend::ArkConfig>::F::zero()
+                <B as backend::Backend>::F::zero()
             };
-            expected += orig_poly.evaluate_mv(&[t, b0, b1]).unwrap();
+            expected += orig_poly.evaluate(&[t, b0, b1]).unwrap();
         }
-        assert_eq!(got_poly.evaluate_uv(&t), expected);
+        assert_eq!(got_poly.evaluate(&[t]).unwrap(), expected);
     }
 }

@@ -120,7 +120,7 @@ pub(crate) static COMPLETENESS_ENTRIES: LazyLock<Vec<CompletenessEntry>> = LazyL
         CompletenessEntry {
             name: "zerocheck",
             zippel_path: "examples/zerocheck/zerocheck.zippel",
-            sizes: &[("S", 1)],
+            sizes: &[("S", 1), ("D", 1)],
             ignored: false,
         },
         CompletenessEntry {

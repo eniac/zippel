@@ -1,8 +1,6 @@
-use crate::config::ArkBls12_381;
-use crate::{ABase, ATyp, ArkConfig, PolyVariant, Value};
+use crate::backends::ArkBls12_381;
+use crate::{ABase, ATyp, Backend, Field, G1Affine, Group, PolyVariant, Value};
 use ark_bls12_381::Fr;
-use ark_ec::{AffineRepr, CurveGroup, PrimeGroup};
-use ark_ff::Zero;
 use ark_std::test_rng;
 use lang::typ::CRange;
 use lang::typ::PolyTyp;
@@ -82,26 +80,44 @@ fn test_mul_comm() {
     assert_deq!(b1, a);
 }
 
+/// FFT runs over the coefficient count the type promises: a `Uni(3)` whose top
+/// coefficients are zero is stored without them, and used to transform over a
+/// two-point domain.
+#[test]
+fn fft_of_a_polynomial_with_zero_top_coefficients_uses_its_declared_domain() {
+    let coeffs = [Fr::from(1u64), Fr::from(2u64), Fr::zero(), Fr::zero()];
+    let poly = Value::<TestConfig>::vec_scalar(coeffs.to_vec()).value_poly();
+    let Value::VecScalar(evals) = poly.value_fft(&ATyp::uni(3)) else {
+        panic!("fft gives a scalar vector");
+    };
+    let mut expected = coeffs.to_vec();
+    <TestConfig as Backend>::F::fft(&mut expected);
+    assert_eq!(evals.to_vec(), expected);
+}
+
 #[test]
 fn coef_eval_test() {
     let mut rng = test_rng();
     let coeffs = Value::<TestConfig>::random(&mut rng, &ATyp::vec_scalar(8));
     let poly = coeffs.value_poly();
-    let recovered_poly = poly.value_fft().value_interpolate(None).unwrap();
-    assert_deq!(&recovered_poly, &poly);
+    let recovered_poly = poly
+        .value_fft(&ATyp::uni(7))
+        .value_interpolate(None)
+        .unwrap();
+    assert_same(&recovered_poly, &poly);
 
     // Vec(F, 8) -[ifft]-> Poly(F, 1, 8) -[fft]-> Vec(F, 8) round-trips.
     let a = Value::<TestConfig>::random(&mut rng, &ATyp::vec_scalar(8));
-    let c = a.value_interpolate(None).unwrap().value_fft();
-    assert_deq!(&c, &a);
+    let c = a.value_interpolate(None).unwrap().value_fft(&ATyp::uni(7));
+    assert_same(&c, &a);
 
     // Poly(F, 1, 7) -[fft]-> Vec(F, 8) -[ifft]-> Poly(F, 1, 7) round-trips.
     // Use max_degree 7 so the coefficient count (m+1 = 8) is already a power
     // of two — FFT then produces 8 evaluations and IFFT recovers exactly 8
     // coefficients without padding.
     let p = Value::<TestConfig>::random(&mut rng, &ATyp::uni(7));
-    let p2 = p.value_fft().value_interpolate(None).unwrap();
-    assert_deq!(&p2.value_coef(), &p.value_coef());
+    let p2 = p.value_fft(&ATyp::uni(7)).value_interpolate(None).unwrap();
+    assert_same(p2.value_coef(&ATyp::uni(7)), p.value_coef(&ATyp::uni(7)));
 }
 
 #[test]
@@ -136,7 +152,7 @@ fn interpolate_with_points_uses_general_interpolation() {
     );
 
     let recovered_poly = evals.value_interpolate(Some(&points)).unwrap();
-    assert_deq!(&recovered_poly, &poly);
+    assert_same(&recovered_poly, &poly);
 }
 
 // Equivalence relation tests for value_equ
@@ -284,57 +300,57 @@ fn inverse_test() {
     let a = Value::<TestConfig>::random(&mut rng, &ATyp::scalar());
     let b = Value::<TestConfig>::random(&mut rng, &ATyp::scalar());
     let c = (&a * &b) / b;
-    assert_deq!(&a, &c);
+    assert_same(&a, &c);
 
     let a = Value::<TestConfig>::random(&mut rng, &ATyp::vec_g1(10));
     let b = Value::<TestConfig>::random(&mut rng, &ATyp::scalar());
     let c = (&a * &b) / b;
-    assert_deq!(&a, &c);
+    assert_same(&a, &c);
 
     let a = Value::<TestConfig>::random(&mut rng, &ATyp::vec_g2(10));
     let b = Value::<TestConfig>::random(&mut rng, &ATyp::scalar());
     let c = (&a * &b) / b;
-    assert_deq!(&a, &c);
+    assert_same(&a, &c);
 
     let a = Value::<TestConfig>::random(&mut rng, &ATyp::g1());
     let b = Value::<TestConfig>::random(&mut rng, &ATyp::scalar());
     let c = (&a * &b) / b;
-    assert_deq!(&a, &c);
+    assert_same(&a, &c);
 
     let a = Value::<TestConfig>::random(&mut rng, &ATyp::g2());
     let b = Value::<TestConfig>::random(&mut rng, &ATyp::scalar());
     let c = (&a * &b) / b;
-    assert_deq!(&a, &c);
+    assert_same(&a, &c);
 
     let a = Value::<TestConfig>::random(&mut rng, &ATyp::vec_scalar(10));
     let b = Value::<TestConfig>::random(&mut rng, &ATyp::vec_scalar(10));
     let c = &(&b.clone() / &b.clone()) * &a;
-    assert_deq!(&a, &c);
-    assert_deq!(
+    assert_same(&a, &c);
+    assert_same(
         &a * &(&b.clone() / &b.clone()),
-        &(&b.clone() / &b.clone()) * &a
+        &(&b.clone() / &b.clone()) * &a,
     );
-    assert_deq!((&a * &b.clone()) / b.clone(), a);
+    assert_same((&a * &b.clone()) / b.clone(), a);
 
     let a = Value::<TestConfig>::random(&mut rng, &ATyp::vec_g1(10));
     let b = Value::<TestConfig>::random(&mut rng, &ATyp::vec_scalar(10));
     let c = &(&b.clone() / &b.clone()) * &a;
-    assert_deq!(&a, &c);
+    assert_same(&a, &c);
 
     let a = Value::<TestConfig>::random(&mut rng, &ATyp::vec_g2(10));
     let b = Value::<TestConfig>::random(&mut rng, &ATyp::vec_scalar(10));
     let c = &(&b.clone() / &b.clone()) * &a;
-    assert_deq!(&a, &c);
+    assert_same(&a, &c);
 
     let a = Value::<TestConfig>::scalar_from_usize(1);
     let b = Value::<TestConfig>::random(&mut rng, &ATyp::vec_scalar(10));
     let c = (&a / &b).dot(b.clone());
-    assert_deq!(&c, &Value::<TestConfig>::scalar_from_usize(10));
+    assert_same(&c, Value::<TestConfig>::scalar_from_usize(10));
 
     let a = Value::<TestConfig>::random(&mut rng, &ATyp::Poly(PolyTyp::Uni { degree: 1 }));
     let b = a.clone() * a.clone();
     let c = b.clone() / a.clone();
-    assert_deq!(&a, &c);
+    assert_same(&a, &c);
 }
 
 // Existing tests below
@@ -361,7 +377,7 @@ fn test_zero_scalar() {
 fn test_zero_g1() {
     let val = Value::<TestConfig>::zero(&ATyp::g1());
     match val {
-        Value::G1(g) => assert!(g.into_affine().is_zero()),
+        Value::G1(g) => assert!(g.is_zero()),
         _ => panic!("Expected G1"),
     }
 }
@@ -486,7 +502,7 @@ fn test_into_scalar() {
 #[test]
 fn test_into_index() {
     let val = Value::<TestConfig>::Index(7);
-    let idx = val.into_index();
+    let idx = val.to_index();
     assert_eq!(idx, 7);
 }
 
@@ -498,13 +514,13 @@ fn test_typ_scalar() {
 
 #[test]
 fn test_typ_g1() {
-    let val = Value::<TestConfig>::G1(Arc::new(<TestConfig as ArkConfig>::G1::generator()));
+    let val = Value::<TestConfig>::G1(Arc::new(<TestConfig as Backend>::G1::generator()));
     assert_eq!(val.typ(), ATyp::g1());
 }
 
 #[test]
 fn test_typ_g2() {
-    let val = Value::<TestConfig>::G2(<TestConfig as ArkConfig>::G2::generator().into());
+    let val = Value::<TestConfig>::G2(<TestConfig as Backend>::G2::generator().into());
     assert_eq!(val.typ(), ATyp::g2());
 }
 
@@ -570,7 +586,7 @@ fn test_value_concat() {
 fn test_discriminant_order() {
     // Just verify it returns something consistent
     let scalar = Value::<TestConfig>::Scalar(Fr::zero());
-    let g1 = Value::<TestConfig>::G1(Arc::new(<TestConfig as ArkConfig>::G1::generator()));
+    let g1 = Value::<TestConfig>::G1(Arc::new(<TestConfig as Backend>::G1::generator()));
     let vec = Value::<TestConfig>::Vec(vec![].into());
 
     assert!(scalar.discriminant_order() < 20);
@@ -760,8 +776,11 @@ fn test_mle_operations() {
     let mle = a.value_mle();
     match mle {
         Value::Poly(p) => {
-            assert!(p.is_multilinear());
-            assert_eq!(p.num_vars(), Some(3));
+            assert!(matches!(
+                &*p.normalize(),
+                PolyVariant::DenseMle(_) | PolyVariant::SparseMle(_)
+            ));
+            assert_eq!(p.num_vars(), 3);
         }
         _ => panic!("Expected Poly(MLE)"),
     }
@@ -867,8 +886,8 @@ fn test_value_concat_extended() {
 #[test]
 fn test_elliptic_curve_pairing() {
     // value_pair and pair() perform pairing operations G1 x G2 -> GT
-    let g1 = Value::<TestConfig>::G1(Arc::new(<TestConfig as ArkConfig>::G1::generator()));
-    let g2 = Value::<TestConfig>::G2(<TestConfig as ArkConfig>::G2::generator().into());
+    let g1 = Value::<TestConfig>::G1(Arc::new(<TestConfig as Backend>::G1::generator()));
+    let g2 = Value::<TestConfig>::G2(<TestConfig as Backend>::G2::generator().into());
 
     let gt_result = g1.pair(g2);
     match gt_result {
@@ -939,26 +958,23 @@ fn test_typ_method() {
 
 #[test]
 fn test_serialize_value() {
-    use crate::values::value_to_bytes;
+    use crate::value::value_to_bytes;
 
     let scalar = Value::<TestConfig>::scalar_from_usize(42);
-    let bytes = value_to_bytes(&scalar);
-    assert!(bytes.is_ok());
+    assert_eq!(value_to_bytes(&scalar).len(), 32);
 
     let idx = Value::<TestConfig>::Index(10);
-    let bytes = value_to_bytes(&idx);
-    assert!(bytes.is_ok());
+    assert_eq!(value_to_bytes(&idx).len(), 8);
 }
 
 #[test]
 fn test_value_eval() {
     use crate::VirtualPolynomial;
+    use crate::poly::variant::DenseUni;
     // Create a polynomial from coefficients [1, 2, 3]
     // This represents 1 + 2x + 3x^2
     let coeffs_vec = vec![Fr::from(1u64), Fr::from(2u64), Fr::from(3u64)];
-    let poly_variant = PolyVariant::DenseUni(ark_poly::DenseUVPolynomial::from_coefficients_vec(
-        coeffs_vec,
-    ));
+    let poly_variant = PolyVariant::DenseUni(DenseUni::new(coeffs_vec));
     let poly = Value::<TestConfig>::Poly(Arc::new(VirtualPolynomial::from_poly(poly_variant)));
 
     // Evaluate at a single scalar point x = 2: 1 + 2·2 + 3·4 = 17.
@@ -1006,23 +1022,24 @@ fn test_scalar_multiplication_variants() {
     let scalar = Value::<TestConfig>::scalar_from_usize(5);
 
     // Scalar * G1
-    let g1 = Value::<TestConfig>::G1(Arc::new(<TestConfig as ArkConfig>::G1::generator()));
+    let g1 = Value::<TestConfig>::G1(Arc::new(<TestConfig as Backend>::G1::generator()));
     let _result = &scalar * &g1;
     let _result = &g1 * &scalar;
 
     // Scalar * G2
-    let g2 = Value::<TestConfig>::G2(<TestConfig as ArkConfig>::G2::generator().into());
+    let g2 = Value::<TestConfig>::G2(<TestConfig as Backend>::G2::generator().into());
     let _result = &scalar * &g2;
     let _result = &g2 * &scalar;
 
     // Scalar * G1Affine
-    let g1_affine =
-        Value::<TestConfig>::G1Affine(Arc::new(<TestConfig as ArkConfig>::G1Affine::generator()));
+    let g1_affine = Value::<TestConfig>::G1Affine(Arc::new(
+        <TestConfig as Backend>::G1::generator().normalize(),
+    ));
     let _result = &scalar * &g1_affine;
 
     // Scalar * G2Affine
     let g2_affine =
-        Value::<TestConfig>::G2Affine(<TestConfig as ArkConfig>::G2Affine::generator().into());
+        Value::<TestConfig>::G2Affine(<TestConfig as Backend>::G2::generator().normalize().into());
     let _result = &scalar * &g2_affine;
 }
 
@@ -1074,7 +1091,7 @@ fn test_div_by_constant_poly() {
 
     // Test Index / constant polynomial
     let index_val = Value::<TestConfig>::Index(20);
-    let const_poly = VirtualPolynomial::<Fr>::from_scalar(Fr::from(5u64));
+    let const_poly = VirtualPolynomial::<Fr>::constant(Fr::from(5u64), 1);
     let poly_val = Value::<TestConfig>::Poly(Arc::new(const_poly));
 
     let result = &index_val / &poly_val;
@@ -1083,7 +1100,7 @@ fn test_div_by_constant_poly() {
 
     // Test Scalar / constant polynomial
     let scalar_val = Value::<TestConfig>::Scalar(Fr::from(100u64));
-    let const_poly = VirtualPolynomial::<Fr>::from_scalar(Fr::from(4u64));
+    let const_poly = VirtualPolynomial::<Fr>::constant(Fr::from(4u64), 1);
     let poly_val = Value::<TestConfig>::Poly(Arc::new(const_poly));
 
     let result = &scalar_val / &poly_val;
@@ -1097,10 +1114,9 @@ fn test_div_by_product_of_constants() {
     use std::sync::Arc;
 
     // Create a virtual polynomial that is a product of constants: 2 * 3 * 4 = 24
-    let mut vp = VirtualPolynomial::<Fr>::new();
-    let c1 = Arc::new(PolyVariant::<Fr>::from_scalar(Fr::from(3u64)));
-    let c2 = Arc::new(PolyVariant::<Fr>::from_scalar(Fr::from(4u64)));
-    vp.add_poly_list(vec![c1, c2], Fr::from(2u64));
+    let c1 = VirtualPolynomial::from_poly(PolyVariant::<Fr>::constant(Fr::from(3u64), 1));
+    let c2 = VirtualPolynomial::from_poly(PolyVariant::<Fr>::constant(Fr::from(4u64), 1));
+    let vp = c1.poly_mul(&c2).poly_mul_scalar(Fr::from(2u64));
 
     // Verify the polynomial is indeed constant with value 24
     assert_eq!(vp.clone().to_scalar(), Some(Fr::from(24u64)));
@@ -1117,13 +1133,10 @@ fn test_div_by_product_of_constants() {
 #[should_panic(expected = "Cannot divide by non-constant polynomial")]
 fn test_div_by_non_constant_poly_panics() {
     use crate::VirtualPolynomial;
-    use ark_poly::{DenseUVPolynomial, univariate::DensePolynomial};
+    use crate::poly::variant::DenseUni;
 
     // Create a non-constant polynomial: 1 + 2x
-    let poly = PolyVariant::DenseUni(DensePolynomial::from_coefficients_vec(vec![
-        Fr::from(1u64),
-        Fr::from(2u64),
-    ]));
+    let poly = PolyVariant::DenseUni(DenseUni::new(vec![Fr::from(1u64), Fr::from(2u64)]));
     let vp = VirtualPolynomial::from_poly(poly);
 
     // Verify it's not constant
@@ -1135,82 +1148,50 @@ fn test_div_by_non_constant_poly_panics() {
     let _result = &scalar_val / &poly_val;
 }
 
-// Regression: `serialize_value(Value::Poly)` must use `VirtualPolynomial`'s
-// `CanonicalSerialize` encoding (same as transcript hashing / `value_to_bytes`).
+// A product of MLE factors in two variables is a true multivariate polynomial (a
+// `General<2, 2>`): it is absorbed by its monomials, whatever the order of its factors.
 #[test]
-fn sumcheck_style_vp_serializes() {
+fn a_product_of_tables_is_absorbed_by_its_monomials() {
     use crate::VirtualPolynomial;
-    use crate::values::{serialize_value, value_to_bytes};
-    use ark_poly::DenseMultilinearExtension;
-    use ark_serialize::CanonicalSerialize;
-    use ark_std::UniformRand;
+    use crate::value::value_to_bytes_at;
 
-    type F = Fr;
-    let num_vars = 10usize;
-    let max_degree = 10usize;
-    let eval_count = 1usize << num_vars;
-    let mut rng = test_rng();
-    let base_evals: Vec<F> = (0..eval_count).map(|_| F::rand(&mut rng)).collect();
-
-    let mle = DenseMultilinearExtension::from_evaluations_vec(num_vars, base_evals.clone());
-    let base = VirtualPolynomial::from_poly(PolyVariant::DenseMle(mle.clone()));
-
-    let mut full_poly = base.clone();
-    for _ in 1..max_degree {
-        full_poly = full_poly.poly_mul(&base);
-    }
-
-    let mut buf = Vec::new();
-    assert!(full_poly.serialize_compressed(&mut buf).is_ok());
-
-    let mut buf2 = Vec::new();
-    assert!(
-        serialize_value(
-            &Value::<TestConfig>::Poly(Arc::new(full_poly.clone())),
-            &mut buf2
-        )
-        .is_ok()
-    );
-    assert!(value_to_bytes(&Value::<TestConfig>::Poly(Arc::new(full_poly))).is_ok());
+    let table = |values: [u64; 4]| VirtualPolynomial::dense_mle(2, values.map(Fr::from).to_vec());
+    let (f, g) = (table([1, 2, 3, 4]), table([5, 6, 7, 9]));
+    let typ = ATyp::vpoly(2, 2);
+    let bytes =
+        |p: VirtualPolynomial<Fr>| value_to_bytes_at(&Value::<TestConfig>::Poly(Arc::new(p)), &typ);
+    let expanded =
+        VirtualPolynomial::from_poly(PolyVariant::SparseMultivariate(f.poly_mul(&g).expand()));
+    assert_eq!(bytes(f.poly_mul(&g)), bytes(g.poly_mul(&f)));
+    assert_eq!(bytes(f.poly_mul(&g)), bytes(expanded));
 }
 
 #[cfg(test)]
 mod test_into_scalar {
+    use crate::poly::variant::{DenseMle, DenseUni};
     use ark_bls12_381::Fr;
     use ark_ff::Zero;
-    use ark_poly::{DenseMultilinearExtension, DenseUVPolynomial, univariate::DensePolynomial};
-    use std::sync::Arc;
 
     #[test]
     fn test_poly_variant_into_scalar() {
         use crate::PolyVariant;
 
         // Constant univariate
-        let const_uni =
-            PolyVariant::<Fr>::DenseUni(DensePolynomial::from_coefficients_vec(vec![Fr::from(
-                42u64,
-            )]));
+        let const_uni = PolyVariant::<Fr>::DenseUni(DenseUni::new(vec![Fr::from(42u64)]));
         assert_eq!(const_uni.to_scalar(), Some(Fr::from(42u64)));
 
         // Non-constant univariate
-        let non_const = PolyVariant::<Fr>::DenseUni(DensePolynomial::from_coefficients_vec(vec![
-            Fr::from(1u64),
-            Fr::from(2u64),
-        ]));
+        let non_const =
+            PolyVariant::<Fr>::DenseUni(DenseUni::new(vec![Fr::from(1u64), Fr::from(2u64)]));
         assert_eq!(non_const.to_scalar(), None);
 
         // Constant MLE (0 vars)
-        let const_mle = PolyVariant::<Fr>::DenseMle(
-            DenseMultilinearExtension::from_evaluations_vec(0, vec![Fr::from(7u64)]),
-        );
+        let const_mle = PolyVariant::<Fr>::DenseMle(DenseMle::new(0, vec![Fr::from(7u64)]));
         assert_eq!(const_mle.to_scalar(), Some(Fr::from(7u64)));
 
         // Non-constant MLE
         let non_const_mle =
-            PolyVariant::<Fr>::DenseMle(DenseMultilinearExtension::from_evaluations_vec(
-                1,
-                vec![Fr::from(1u64), Fr::from(2u64)],
-            ));
+            PolyVariant::<Fr>::DenseMle(DenseMle::new(1, vec![Fr::from(1u64), Fr::from(2u64)]));
         assert_eq!(non_const_mle.to_scalar(), None);
     }
 
@@ -1219,33 +1200,31 @@ mod test_into_scalar {
         use crate::{PolyVariant, VirtualPolynomial};
 
         // Scalar virtual polynomial
-        let vp_scalar = VirtualPolynomial::<Fr>::from_scalar(Fr::from(100u64));
+        let vp_scalar = VirtualPolynomial::<Fr>::constant(Fr::from(100u64), 1);
         assert_eq!(vp_scalar.to_scalar(), Some(Fr::from(100u64)));
 
         // Product of constants: 2 * 3 * 4 = 24
-        let mut vp_product = VirtualPolynomial::<Fr>::new();
-        let c1 = Arc::new(PolyVariant::<Fr>::from_scalar(Fr::from(3u64)));
-        let c2 = Arc::new(PolyVariant::<Fr>::from_scalar(Fr::from(4u64)));
-        vp_product.add_poly_list(vec![c1, c2], Fr::from(2u64));
+        let c1 = VirtualPolynomial::from_poly(PolyVariant::<Fr>::constant(Fr::from(3u64), 1));
+        let c2 = VirtualPolynomial::from_poly(PolyVariant::<Fr>::constant(Fr::from(4u64), 1));
+        let vp_product = c1.poly_mul(&c2).poly_mul_scalar(Fr::from(2u64));
         assert_eq!(vp_product.to_scalar(), Some(Fr::from(24u64)));
 
         // Sum of constants: 5 + 7 = 12
-        let mut vp_sum = VirtualPolynomial::<Fr>::new();
-        vp_sum.add_poly_list(vec![], Fr::from(5u64));
-        vp_sum.add_poly_list(vec![], Fr::from(7u64));
+        let vp_sum =
+            VirtualPolynomial::<Fr>::constant(Fr::from(5u64), 1).add_constant(Fr::from(7u64));
         assert_eq!(vp_sum.to_scalar(), Some(Fr::from(12u64)));
 
         // Mixed with non-constant
-        let mut vp_mixed = VirtualPolynomial::<Fr>::new();
-        let c = Arc::new(PolyVariant::<Fr>::from_scalar(Fr::from(5u64)));
-        let nc = Arc::new(PolyVariant::<Fr>::DenseUni(
-            DensePolynomial::from_coefficients_vec(vec![Fr::from(1u64), Fr::from(2u64)]),
-        ));
-        vp_mixed.add_poly_list(vec![c, nc], Fr::from(1u64));
+        let c = VirtualPolynomial::from_poly(PolyVariant::<Fr>::constant(Fr::from(5u64), 1));
+        let nc = VirtualPolynomial::from_poly(PolyVariant::<Fr>::DenseUni(DenseUni::new(vec![
+            Fr::from(1u64),
+            Fr::from(2u64),
+        ])));
+        let vp_mixed = c.poly_mul(&nc);
         assert_eq!(vp_mixed.to_scalar(), None);
 
         // Empty polynomial (zero)
-        let vp_empty = VirtualPolynomial::<Fr>::new();
+        let vp_empty = VirtualPolynomial::<Fr>::constant(Fr::zero(), 1);
         assert_eq!(vp_empty.to_scalar(), Some(Fr::zero()));
     }
 }
@@ -1448,22 +1427,22 @@ fn test_value_concat_pbt() {
 
         let make_op = |elems: Vec<Value<TestConfig>>,
                        format: u8|
-         -> crate::op::Op<TestConfig, crate::op::Ref> {
+         -> crate::ir::op::Op<TestConfig, crate::ir::op::Ref> {
             match format {
                 0 => {
                     let val = make_value(elems, format);
-                    crate::op::Op::Value(val)
+                    crate::ir::op::Op::Value(val)
                 }
                 1 => {
-                    let ops: Vec<crate::op::HOp<TestConfig>> = elems
+                    let ops: Vec<crate::ir::op::HOp<TestConfig>> = elems
                         .into_iter()
-                        .map(|e| crate::op::mk::<TestConfig>(crate::op::Op::Value(e)))
+                        .map(|e| crate::ir::op::mk::<TestConfig>(crate::ir::op::Op::Value(e)))
                         .collect();
-                    crate::op::Op::Vec(ops)
+                    crate::ir::op::Op::Vec(ops)
                 }
                 _ => {
                     assert_eq!(elems.len(), 1);
-                    crate::op::Op::Value(elems[0].clone())
+                    crate::ir::op::Op::Value(elems[0].clone())
                 }
             }
         };
@@ -1471,19 +1450,21 @@ fn test_value_concat_pbt() {
         let op_left = make_op(elems1, format1);
         let op_right = make_op(elems2, format2);
 
-        let op_res = crate::op::Op::concat(op_left, op_right, expected_typ);
+        let op_res = crate::ir::op::Op::concat(op_left, op_right, expected_typ);
 
-        fn eval_op_local(op: &crate::op::Op<TestConfig, crate::op::Ref>) -> Value<TestConfig> {
+        fn eval_op_local(
+            op: &crate::ir::op::Op<TestConfig, crate::ir::op::Ref>,
+        ) -> Value<TestConfig> {
             match op {
-                crate::op::Op::Value(val) => val.clone(),
-                crate::op::Op::Vec(ops) => {
+                crate::ir::op::Op::Value(val) => val.clone(),
+                crate::ir::op::Op::Vec(ops) => {
                     let vals: Vec<Value<TestConfig>> = ops
                         .iter()
                         .map(|op_ref| eval_op_local(op_ref.get()))
                         .collect();
                     Value::Vec(vals.into())
                 }
-                crate::op::Op::Bin(lang::ast::BinOp::Concat, op1, op2, _) => {
+                crate::ir::op::Op::Bin(lang::ast::BinOp::Concat, op1, op2, _) => {
                     let val1 = eval_op_local(op1.get());
                     let val2 = eval_op_local(op2.get());
                     val1.value_concat(val2)
@@ -1505,12 +1486,10 @@ fn test_value_concat_pbt() {
 // equal, and with the same transcript bytes.
 #[test]
 fn ram_ref_slice_matches_the_gathered_copy() {
-    use crate::values::value_to_bytes;
-    use ark_std::UniformRand;
-    type G1Affine = <TestConfig as ArkConfig>::G1Affine;
+    use crate::value::value_to_bytes;
     let mut rng = test_rng();
-    let points: Vec<G1Affine> = (0..8)
-        .map(|_| <TestConfig as ArkConfig>::G1::rand(&mut rng).into_affine())
+    let points: Vec<G1Affine<TestConfig>> = (0..8)
+        .map(|_| <TestConfig as Backend>::G1::rand(&mut rng).normalize())
         .collect();
     let scalars: Vec<Fr> = (0..8u64).map(Fr::from).collect();
     let run = Value::<TestConfig>::VecIndex((2..6).collect());
@@ -1526,34 +1505,36 @@ fn ram_ref_slice_matches_the_gathered_copy() {
     ] {
         let view = v.ram_ref(&run);
         assert_eq!(view, copy);
-        assert_eq!(
-            value_to_bytes(&view).unwrap(),
-            value_to_bytes(&copy).unwrap()
-        );
+        assert_eq!(value_to_bytes(&view), value_to_bytes(&copy));
     }
 }
 
-// Slicing a prepared G2 vector is a view of both its points and their
-// preparations, equal (and serialized identically) to the gathered copy.
+// Slicing a G2 key is a view of both its points and the backend's precomputations for
+// them: equal (and serialized identically) to a key of the copied points, and its
+// keyed multi-pairing over the view is the plain one.
 #[test]
-fn ram_ref_slice_of_prepared_g2_matches_the_copy() {
-    use crate::values::{PreparedG2Vec, value_to_bytes};
-    use ark_std::UniformRand;
-    type G2 = <TestConfig as ArkConfig>::G2;
+fn ram_ref_slice_of_a_g2_key_matches_the_copy() {
+    use crate::value::value_to_bytes;
+    type G2 = <TestConfig as Backend>::G2;
     let mut rng = test_rng();
-    let points: Vec<_> = (0..6).map(|_| G2::rand(&mut rng).into_affine()).collect();
-    let v = Value::<TestConfig>::VecG2Prepared(PreparedG2Vec::new(points.clone()));
+    let points: Vec<_> = (0..6).map(|_| G2::rand(&mut rng).normalize()).collect();
+    let v = Value::<TestConfig>::vec_g2_key(points.clone());
     let view = v.ram_ref(&Value::VecIndex((1..4).collect()));
-    let copy = Value::<TestConfig>::VecG2Prepared(PreparedG2Vec::new(points[1..4].to_vec()));
+    let copy = Value::<TestConfig>::vec_g2_key(points[1..4].to_vec());
     assert_eq!(view, copy);
-    assert_eq!(
-        value_to_bytes(&view).unwrap(),
-        value_to_bytes(&copy).unwrap()
-    );
-    let Value::VecG2Prepared(p) = &view else {
+    assert_eq!(value_to_bytes(&view), value_to_bytes(&copy));
+    let Value::VecG2Affine(p) = &view else {
         unreachable!()
     };
-    assert_eq!(p.prepared().len(), 3);
+    let g1: Vec<_> = (0..3)
+        .map(|_| <TestConfig as Backend>::G1::rand(&mut rng))
+        .collect();
+    let g2: Vec<G2> = points[1..4].iter().map(|&p| p.into()).collect();
+    let keyed = p.key().map(|_| TestConfig::multi_pairing(&g1, p));
+    assert_eq!(
+        keyed,
+        Some(<<TestConfig as Backend>::P as crate::Pairing>::multi_pairing(&g1, &g2))
+    );
 }
 
 /// The address of a value's heap payload, if it has one. Exhaustive on
@@ -1569,7 +1550,6 @@ fn heap_payload(v: &Value<ArkBls12_381>) -> Option<*const u8> {
         Value::VecGT(x) => Some(x.as_ptr().cast()),
         Value::VecG1Affine(x) => Some(x.as_ptr().cast()),
         Value::VecG2Affine(x) => Some(x.as_ptr().cast()),
-        Value::VecG2Prepared(x) => Some(x.prepared().as_ptr().cast()),
         Value::Vec(x) => Some(x.as_ptr().cast()),
         Value::G2(x) => Some(Arc::as_ptr(x).cast()),
         Value::GT(x) => Some(Arc::as_ptr(x).cast()),
@@ -1593,17 +1573,17 @@ fn heap_payload(v: &Value<ArkBls12_381>) -> Option<*const u8> {
 #[test]
 fn cloning_a_value_shares_its_heap_payload() {
     type C = ArkBls12_381;
-    let g2 = <C as ArkConfig>::G2::zero();
-    let g2a = g2.into_affine();
+    let g2 = <C as Backend>::G2::zero();
+    let g2a = g2.normalize();
     let values: Vec<Value<C>> = vec![
         Value::VecIndex(vec![1, 2, 3].into()),
         Value::vec_scalar(vec![Fr::from(1u64); 3]),
-        Value::vec_g1(vec![<C as ArkConfig>::G1::zero(); 3]),
+        Value::vec_g1(vec![<C as Backend>::G1::zero(); 3]),
         Value::vec_g2(vec![g2; 3]),
         Value::vec_gt(vec![Default::default(); 3]),
-        Value::vec_g1_affine(vec![<C as ArkConfig>::G1Affine::zero(); 3]),
+        Value::vec_g1_affine(vec![<C as Backend>::G1::zero().normalize(); 3]),
         Value::vec_g2_affine(vec![g2a; 3]),
-        Value::VecG2Prepared(crate::PreparedG2Vec::new(vec![g2a; 3])),
+        Value::vec_g2_key(vec![g2a; 3]),
         Value::Vec(vec![Value::Index(1), Value::Index(2)].into()),
         Value::g2(g2),
         Value::gt(Default::default()),
@@ -1627,12 +1607,10 @@ fn a_value_is_forty_bytes() {
 
 #[test]
 fn conforms_to_accepts_every_representation_of_a_type() {
-    use crate::values::PreparedG2Vec;
-    use ark_std::UniformRand;
     use share::Ctx;
     type V = Value<TestConfig>;
-    type G1 = <TestConfig as ArkConfig>::G1;
-    type G2 = <TestConfig as ArkConfig>::G2;
+    type G1 = <TestConfig as Backend>::G1;
+    type G2 = <TestConfig as Backend>::G2;
     let mut rng = test_rng();
     let g1 = G1::rand(&mut rng);
     let g2 = G2::rand(&mut rng);
@@ -1644,8 +1622,8 @@ fn conforms_to_accepts_every_representation_of_a_type() {
         (V::Index(3), ATyp::scalar()),
         (V::Index(6), ATyp::fin(evens.clone())),
         (V::g1(g1), ATyp::g1()),
-        (V::g1_affine(g1.into_affine()), ATyp::g1()),
-        (V::g2_affine(g2.into_affine()), ATyp::g2()),
+        (V::g1_affine(g1.normalize()), ATyp::g1()),
+        (V::g2_affine(g2.normalize()), ATyp::g2()),
         (V::Bool(true), ATyp::bool()),
         (V::vec_scalar(vec![Fr::from(1u64); 3]), ATyp::vec_scalar(3)),
         (
@@ -1653,13 +1631,10 @@ fn conforms_to_accepts_every_representation_of_a_type() {
             vec(ATyp::fin(evens.clone()), 3),
         ),
         (V::vec_g1(vec![g1; 2]), ATyp::vec_g1(2)),
-        (V::vec_g1_affine(vec![g1.into_affine(); 2]), ATyp::vec_g1(2)),
+        (V::vec_g1_affine(vec![g1.normalize(); 2]), ATyp::vec_g1(2)),
+        (V::vec_g2_key(vec![g2.normalize(); 2]), ATyp::vec_g2(2)),
         (
-            V::VecG2Prepared(PreparedG2Vec::new(vec![g2.into_affine(); 2])),
-            ATyp::vec_g2(2),
-        ),
-        (
-            V::VecG2Prepared(PreparedG2Vec::new(vec![g2.into_affine(); 3]).select(&[0, 1])),
+            V::vec_g2_key(vec![g2.normalize(); 3]).ram_ref(&V::VecIndex(vec![0, 1].into())),
             ATyp::vec_g2(2),
         ),
         (
@@ -1686,7 +1661,7 @@ fn conforms_to_accepts_every_representation_of_a_type() {
         (V::Scalar(Fr::from(3u64)), ATyp::fin(evens.clone())),
         (V::Index(3), ATyp::fin(evens.clone())),
         (V::Index(8), ATyp::fin(evens.clone())),
-        (V::g2_affine(g2.into_affine()), ATyp::g1()),
+        (V::g2_affine(g2.normalize()), ATyp::g1()),
         (V::vec_scalar(vec![Fr::from(1u64); 3]), ATyp::vec_scalar(4)),
         (V::vec_scalar(vec![Fr::from(1u64); 3]), ATyp::scalar()),
         (V::Scalar(Fr::from(1u64)), ATyp::vec_scalar(1)),
@@ -1696,7 +1671,7 @@ fn conforms_to_accepts_every_representation_of_a_type() {
         ),
         (V::vec_g1(vec![g1; 2]), ATyp::vec_g2(2)),
         (
-            V::VecG2Prepared(PreparedG2Vec::new(vec![g2.into_affine(); 3]).select(&[0, 1])),
+            V::vec_g2_key(vec![g2.normalize(); 3]).ram_ref(&V::VecIndex(vec![0, 1].into())),
             ATyp::vec_g2(3),
         ),
         (
@@ -1722,20 +1697,13 @@ fn conforms_to_accepts_every_representation_of_a_type() {
 
 #[test]
 fn conforms_to_bounds_a_polynomial_by_its_type() {
-    use crate::virtual_polynomial::VirtualPolynomial;
-    use ark_poly::DenseMultilinearExtension;
+    use crate::poly::virtual_polynomial::VirtualPolynomial;
     type V = Value<TestConfig>;
     let fr = |xs: &[u64]| xs.iter().map(|&x| Fr::from(x)).collect::<Vec<_>>();
     let cubic = VirtualPolynomial::univariate(fr(&[1, 2, 3, 4]));
     let m = VirtualPolynomial::dense_mle(2, fr(&[1, 2, 3, 4]));
     let sparse = VirtualPolynomial::sparse_mle(2, vec![(1, Fr::from(2)), (3, Fr::from(4))]);
     let product = &m * &sparse;
-    // Two variables, three evaluations.
-    let short_mle =
-        VirtualPolynomial::from_poly(PolyVariant::DenseMle(DenseMultilinearExtension {
-            evaluations: fr(&[1, 2, 3]),
-            num_vars: 2,
-        }));
 
     let cases = [
         (cubic.clone(), ATyp::Poly(PolyTyp::Uni { degree: 3 }), true),
@@ -1747,7 +1715,6 @@ fn conforms_to_bounds_a_polynomial_by_its_type() {
         (sparse.clone(), ATyp::Poly(PolyTyp::Mle { vars: 2 }), true),
         // A sum of multilinear polynomials stays multilinear.
         (&m + &sparse, ATyp::Poly(PolyTyp::Mle { vars: 2 }), true),
-        (short_mle, ATyp::Poly(PolyTyp::Mle { vars: 2 }), false),
         (product.clone(), ATyp::Poly(PolyTyp::Mle { vars: 2 }), false),
         // Two 2-variable multilinear factors: degree up to 2 in each variable.
         (
@@ -1769,9 +1736,9 @@ fn conforms_to_bounds_a_polynomial_by_its_type() {
 
 #[test]
 fn mle_constructors_index_the_table_lsb_first() {
-    use crate::virtual_polynomial::VirtualPolynomial;
+    use crate::poly::virtual_polynomial::VirtualPolynomial;
     let fr = |xs: &[u64]| xs.iter().map(|&x| Fr::from(x)).collect::<Vec<_>>();
-    let at = |p: &VirtualPolynomial<Fr>, point: &[u64]| p.evaluate_mv(&fr(point)).unwrap();
+    let at = |p: &VirtualPolynomial<Fr>, point: &[u64]| p.evaluate(&fr(point)).unwrap();
     let dense = VirtualPolynomial::dense_mle(2, fr(&[1, 2, 3, 4]));
     assert_eq!(at(&dense, &[1, 0]), Fr::from(2));
     assert_eq!(at(&dense, &[0, 1]), Fr::from(3));
@@ -1796,7 +1763,7 @@ fn sparse_mle_rejects_an_index_outside_the_table() {
 /// table, or a univariate and a one-variable MLE, holding the same polynomial are equal.
 #[test]
 fn polynomial_equality_ignores_storage() {
-    use crate::virtual_polynomial::VirtualPolynomial;
+    use crate::poly::virtual_polynomial::VirtualPolynomial;
     type V = Value<TestConfig>;
     let fr = |xs: &[u64]| xs.iter().map(|&x| Fr::from(x)).collect::<Vec<_>>();
     let poly = |p: VirtualPolynomial<Fr>| V::poly(p);
@@ -1822,17 +1789,84 @@ fn polynomial_equality_ignores_storage() {
     ));
 }
 
-/// Products of MLE factors do not normalize: the same product is equal to itself, and two
-/// different products are undecided rather than reported unequal.
+/// Products of MLE factors in several variables do not normalize, yet equality is always
+/// decided: the same products are equal, different ones are compared multiplied out (equal
+/// when distributivity makes them so, unequal otherwise), and in one variable they normalize
+/// to univariate coefficients.
 #[test]
-fn polynomial_equality_of_mle_products_is_decided_or_refused() {
-    use crate::virtual_polynomial::VirtualPolynomial;
+fn polynomial_equality_of_mle_products_is_decided() {
+    use crate::poly::virtual_polynomial::VirtualPolynomial;
     let fr = |xs: &[u64]| xs.iter().map(|&x| Fr::from(x)).collect::<Vec<_>>();
-    let f = VirtualPolynomial::dense_mle(1, fr(&[1, 2]));
-    let g = VirtualPolynomial::dense_mle(1, fr(&[3, 4]));
-    assert_eq!(
-        f.poly_mul(&g).same_polynomial(&g.poly_mul(&f)).ok(),
-        Some(true)
-    );
-    assert!(f.poly_mul(&g).same_polynomial(&f.poly_mul(&f)).is_err());
+    for n in [1, 2, 3] {
+        let len = 1 << n;
+        let f = VirtualPolynomial::dense_mle(n, fr(&(1..=len as u64).collect::<Vec<_>>()));
+        let g = VirtualPolynomial::dense_mle(
+            n,
+            fr(&(1..=len as u64).map(|x| x * x + 3).collect::<Vec<_>>()),
+        );
+        assert!(f.poly_mul(&g).same_polynomial(&g.poly_mul(&f)), "n = {n}");
+        assert!(!f.poly_mul(&g).same_polynomial(&f.poly_mul(&f)), "n = {n}");
+        let distributed = f.poly_mul(&g).poly_add(&f.poly_mul(&f));
+        assert!(
+            distributed.same_polynomial(&f.poly_mul(&g.poly_add(&f))),
+            "n = {n}"
+        );
+        assert!(
+            !distributed.same_polynomial(&f.poly_mul(&g.poly_add(&g))),
+            "n = {n}"
+        );
+    }
+}
+
+/// A G1 vector declared as MSM bases multiplies scalars as its plain points do, on a
+/// group with a preparation (ArkFrRistretto) and one without (BLS12-381), in either
+/// operand order; a slice, arithmetic and the encoding see only the points.
+#[test]
+fn msm_bases_act_as_their_points() {
+    fn check<C: Backend>() {
+        use crate::value::value_to_bytes;
+        let mut rng = test_rng();
+        let points: Vec<G1Affine<C>> = (0..40)
+            .map(|_| <C as Backend>::G1::rand(&mut rng).normalize())
+            .collect();
+        let bases = Value::<C>::vec_g1_key(points.clone());
+        let plain = Value::<C>::vec_g1_affine(points.clone());
+        for _ in 0..3 {
+            let scalars: Vec<C::F> = (0..40).map(|_| C::F::rand(&mut rng)).collect();
+            let want = Value::g1(<C as Backend>::G1::msm(&points, &scalars));
+            let mut dot = Value::vec_scalar(scalars.clone());
+            bases.value_dot(&mut dot);
+            assert_eq!(dot, want);
+            let mut swapped = bases.clone();
+            Value::vec_scalar(scalars).value_dot(&mut swapped);
+            assert_eq!(swapped, want);
+        }
+        let range = Value::VecIndex((2..9).collect());
+        let scalars: Vec<C::F> = (0..7).map(|_| C::F::rand(&mut rng)).collect();
+        let mut sliced = Value::vec_scalar(scalars.clone());
+        bases.ram_ref(&range).value_dot(&mut sliced);
+        assert_eq!(
+            sliced,
+            Value::g1(<C as Backend>::G1::msm(&points[2..9], &scalars))
+        );
+        assert_eq!(value_to_bytes(&bases), value_to_bytes(&plain));
+        let mut sum = plain.clone();
+        bases.value_add(&mut sum);
+        let mut want = plain.clone();
+        plain.value_add(&mut want);
+        assert_eq!(sum, want);
+    }
+    check::<crate::ArkFrRistretto>();
+    check::<TestConfig>();
+}
+
+/// Asserts the language's equality (`==` in a protocol), which compares polynomials as
+/// polynomials; Rust's `==` on values compares a polynomial by identity.
+#[track_caller]
+fn assert_same<C: crate::Backend>(
+    a: impl std::borrow::Borrow<crate::Value<C>>,
+    b: impl std::borrow::Borrow<crate::Value<C>>,
+) {
+    let (a, b) = (a.borrow(), b.borrow());
+    assert!(crate::Value::equ(a, b), "{a} != {b}");
 }

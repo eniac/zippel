@@ -1042,6 +1042,7 @@ where
             // Every operator binds at its row of `Precedence`, which gives the order and why.
             bin_op(BinOp::And, Token::AmpAmp),
             bin_op(BinOp::Equ, Token::EqEq),
+            bin_op(BinOp::Neq, Token::BangEq),
             bin_op(BinOp::Concat, Token::PlusPlus),
             // `start..end`; see `range`.
             pratt::infix(
@@ -1587,6 +1588,7 @@ mod tests {
             ("0..M ++ x", BinOp::Concat, true),
             ("x ++ 0..M", BinOp::Concat, false),
             ("x == 0..M", BinOp::Equ, false),
+            ("x != 0..M", BinOp::Neq, false),
         ] {
             let tree = body(exp);
             let UExp::Bin(found, l, r) = tree.node() else {
