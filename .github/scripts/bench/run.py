@@ -21,6 +21,14 @@ from untrusted import dump, load
 SUITE = json.loads(Path(__file__).with_name("suite.json").read_bytes())
 
 
+def target_directory(output, side):
+    """The side's own Cargo target directory. In a shared one, Cargo keys a workspace crate
+    by its path relative to the workspace root, so both checkouts map to one build unit, and
+    judges it fresh by mtime: head's checkout, older than base's build, would reuse base's
+    crates (a head that changed `lang`'s API failed to compile against base's `lang`)."""
+    return output.parent / f"{output.name}-target-{side}"
+
+
 def build(tree, directory, target_directory, timeout):
     """Build the revision's own CI harness, which matches its library API."""
     directory.mkdir(parents=True, exist_ok=True)
@@ -38,7 +46,7 @@ def build(tree, directory, target_directory, timeout):
                    and message.get("target", {}).get("name") == "ci" and message.get("executable")}
     if len(executables) != 1:
         raise ValueError("Cargo did not identify one benchmark executable")
-    # Both revisions share the target directory, so keep this one's copy.
+    # Keep the harness beside this side's build log, out of the target directory.
     binary = directory / "ci"
     shutil.copy2(executables.pop(), binary)
     return Harness(str(binary), tree), time.monotonic() - start
@@ -179,7 +187,7 @@ def main():
     harnesses, build_seconds = {}, {}
     for side, tree in trees.items():
         harnesses[side], build_seconds[side] = build(tree, output.parent / f"{output.name}-build-{side}",
-                                                     output.parent / f"{output.name}-target",
+                                                     target_directory(output, side),
                                                      deadline - time.monotonic())
     results = Comparison(request, harnesses, output, deadline).run()
     results.build_seconds = build_seconds

@@ -22,7 +22,7 @@ from harness import Harness
 from model import Counts, Results
 from process import execute
 from report import change, publish, render
-from run import Comparison, build, workload
+from run import Comparison, build, target_directory, workload
 from untrusted import dump, load
 
 RUN_URL = "https://github.com/eniac/zippel/actions/runs/500"
@@ -370,10 +370,14 @@ class Measurements(unittest.TestCase):
             with patch("run.execute", side_effect=compile_revision):
                 base, _ = build(directory / "base", directory / "base-build", shared, 10)
                 head, _ = build(directory / "head", directory / "head-build", shared, 10)
-            # The shared target directory is rebuilt per side; each keeps its copy.
+            # Each keeps its own copy of the harness, whatever later builds write.
             self.assertEqual(Path(base.binary).read_text(), "base")
             self.assertEqual(Path(head.binary).read_text(), "head")
             self.assertEqual(calls, [("base", ["--bench", "ci"]), ("head", ["--bench", "ci"])])
+
+    def test_each_revision_builds_into_its_own_target_directory(self):
+        output = Path("/runner/control/results")
+        self.assertNotEqual(target_directory(output, "base"), target_directory(output, "head"))
 
     def test_workload_hashes_the_revisions_own_harness(self):
         with tempfile.TemporaryDirectory() as root:
