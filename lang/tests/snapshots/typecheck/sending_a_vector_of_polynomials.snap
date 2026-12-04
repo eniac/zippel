@@ -1,0 +1,12 @@
+---
+source: lang/tests/typecheck.rs
+---
+error: A polynomial cannot be sent with `<-`, but this has type [Uni<F, 1>; 2] (F: Field)
+   ╭─[ test.zippel:3:11 ]
+   │
+ 3 │     qs <- [poly(c), poly(c)];
+   │           ─────────┬────────  
+   │                    ╰────────── has type [Uni<F, 1>; 2] (F: Field)
+   │                    │          
+   │                    ╰────────── note: send `coef(p)` and rebuild the polynomial with `poly(...)`, or send evaluations such as `p(r)`
+───╯

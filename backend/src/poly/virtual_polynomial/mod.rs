@@ -2,140 +2,86 @@
 //! [`PolyVariant`] factors, the form sumcheck rounds work on without expanding it.
 
 use crate::Field;
+use crate::poly::variant::{DenseUni, Kind, Table, mle_sum};
 use crate::{PolyError, PolyVariant};
 use lang::typ::PolyTyp;
 use rayon::prelude::*;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;
-use std::hash::{Hash, Hasher};
 use std::ops::{Add, Mul, Sub};
 use std::sync::Arc;
 
 /// Partial evaluation and sumcheck round sums.
-mod rounds;
+mod partial;
 
-pub(crate) use rounds::interpolate_univariate_from_points;
+/// A product `c · Π f`: its coefficient and its factors.
+type Product<F> = (F, Vec<Arc<PolyVariant<F>>>);
 
-/// Wrapper around `Arc<PolyVariant<F>>` that hashes and compares by
-/// **pointer identity** instead of by content. The default derived
-/// `Hash` on `PolyVariant` walks the entire `DenseMle.evaluations`
-/// vector, which is O(N²) work for our R1CS matrices (a 16M-entry
-/// MLE hashes 16M field elements — ~1.7s at M=12 per `from_poly` call).
-/// In practice, `flattened_polys` is deduped by identity: zippel reuses
-/// the same `Arc` via clone when the same poly appears in multiple
-/// products, never by re-constructing identical content. So pointer
-/// hashing gives the same dedupe behavior for all realistic cases at
-/// near-zero cost.
-struct ArcPtr<F: Field>(Arc<PolyVariant<F>>);
-
-impl<F: Field> Clone for ArcPtr<F> {
-    fn clone(&self) -> Self {
-        ArcPtr(Arc::clone(&self.0))
-    }
-}
-
-impl<F: Field> PartialEq for ArcPtr<F> {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
-}
-
-impl<F: Field> Eq for ArcPtr<F> {}
-
-impl<F: Field> Hash for ArcPtr<F> {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        (Arc::as_ptr(&self.0) as usize).hash(state);
-    }
-}
-
-impl<F: Field> fmt::Debug for ArcPtr<F> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "ArcPtr({:p})", Arc::as_ptr(&self.0))
-    }
-}
-
-/// Static selected-evaluation shape carried by typed graph/runtime code.
-/// Runtime values can lose arity when they are constants or typed zeroes, so
-/// selected eval validates against this shape instead of guessing from the
-/// polynomial payload.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SelectedEvalShape {
-    /// Arity of the polynomial the selected evaluation is applied to.
-    pub input_num_vars: usize,
-    /// Arity of the residual polynomial left after the non-selected variables
-    /// are fixed; equals the length of the free range.
-    pub output_num_vars: usize,
-    /// Degree bound used to size the interpolation used when the free range
-    /// is a single variable.
-    pub max_degree: usize,
-}
-
-impl SelectedEvalShape {
-    /// Build a selected-evaluation shape from the statically known arities and
-    /// degree bound.
-    pub fn new(input_num_vars: usize, output_num_vars: usize, max_degree: usize) -> Self {
-        SelectedEvalShape {
-            input_num_vars,
-            output_num_vars,
-            max_degree,
-        }
-    }
-}
-
-/// Virtual Polynomial - represents a polynomial as a sum of products of base polynomials.
-/// This is useful for sum-check protocols and allows flexible representation
-/// of polynomial products without explicitly computing the full expansion.
-///
-/// Based on HyperPlonk's virtual polynomial implementation but adapted to use PolyVariant
-/// instead of DenseMultilinearExtension.
-///
-/// A virtual polynomial is a sum of products:
-/// $$ \sum_{i=0}^{n} c_i \cdot \prod_{j=0}^{m_i} P_{ij} $$
-///
-/// Example: f = c0 * f0 * f1 * f2 + c1 * f3 * f4
-/// - products stores: [(c0, [0, 1, 2]), (c1, [3, 4])]
-/// - flattened_polys stores: [f0, f1, f2, f3, f4]
+/// A polynomial in `num_vars` variables kept as a sum of products of [`PolyVariant`]
+/// factors, `Σ c_i · Π_j f_ij`, the form sumcheck rounds work on without expanding it (after
+/// HyperPlonk's virtual polynomial). Every factor is in the polynomial's variables. A factor
+/// shared by several products is the same `Arc`, and operations on factors
+/// ([`Self::restrict`], the round kernel) visit it once. No product has a zero coefficient.
 #[derive(Debug, Clone)]
 pub struct VirtualPolynomial<F: Field> {
-    /// List of products as (coefficient, indices into flattened_polys)
+    products: Vec<Product<F>>,
+    num_vars: usize,
+}
+
+/// What a [`VirtualPolynomial`] is, read from its factors without expanding it
+/// ([`VirtualPolynomial::shape`]); normalizing, typing and round sums each match on it.
+pub(crate) enum Shape<'a, F: Field> {
+    /// No variables, or no factors: a constant, with its value.
+    Constant(F),
+    /// One variable, every factor univariate.
+    Univariate,
+    /// Every factor multilinear, each product a constant or one factor: one table, the
+    /// constant plus the scaled factors.
+    MleSum {
+        /// The sum of the factor-free products.
+        constant: F,
+        /// Each single-factor product's coefficient and table.
+        terms: Vec<(F, Table<'a, F>)>,
+    },
+    /// Every factor multilinear, some product of several.
+    MleProducts,
+    /// Factors of different kinds, or multivariate ones.
+    Mixed,
+}
+
+/// A polynomial's distinct factors, in order of first use, and each product as indices into
+/// them.
+struct IndexedProducts<'a, F: Field> {
+    factors: Vec<&'a Arc<PolyVariant<F>>>,
     products: Vec<(F, Vec<usize>)>,
-    /// Flattened list of all unique polynomials referenced by products
-    flattened_polys: Vec<Arc<PolyVariant<F>>>,
-    /// Lookup table mapping polynomial Arc to their indices.
-    /// Hashed by Arc pointer (see `ArcPtr`) — content hashing on the
-    /// DenseMle variant would walk the full 2^n-entry evaluation vector
-    /// every insert/lookup, blowing up for matrix-sized MLEs.
-    poly_pointers_lookup: HashMap<ArcPtr<F>, usize>,
-    /// Number of variables (for multivariate polynomials)
-    num_variables: Option<usize>,
 }
 
 impl<F: Field> VirtualPolynomial<F> {
-    /// The constant `scalar` (no products when it is zero) with the given
-    /// declared arity.
-    fn constant(scalar: F, num_variables: Option<usize>) -> Self {
+    /// The constant `scalar` as a polynomial in `num_vars` variables.
+    pub fn constant(scalar: F, num_vars: usize) -> Self {
         VirtualPolynomial {
             products: if scalar.is_zero() {
                 Vec::new()
             } else {
-                vec![(scalar, vec![])]
+                vec![(scalar, Vec::new())]
             },
-            flattened_polys: Vec::new(),
-            poly_pointers_lookup: HashMap::new(),
-            num_variables,
+            num_vars,
         }
     }
 
-    /// Create a new empty virtual polynomial
-    pub fn new() -> Self {
-        Self::constant(F::zero(), None)
+    /// `poly` alone, in its variables.
+    pub fn from_poly(poly: PolyVariant<F>) -> Self {
+        VirtualPolynomial {
+            num_vars: poly.num_vars(),
+            products: vec![(F::one(), vec![Arc::new(poly)])],
+        }
     }
 
-    /// Create a virtual polynomial from a single polynomial with coefficient 1
-    pub fn from_poly(poly: PolyVariant<F>) -> Self {
-        let mut result = Self::new();
-        result.add_poly_list([Arc::new(poly)], F::one());
-        result
+    /// The univariate polynomial with coefficients `coeffs`, constant term first.
+    #[must_use]
+    pub fn univariate(coeffs: Vec<F>) -> Self {
+        Self::from_poly(PolyVariant::DenseUni(DenseUni::new(coeffs)))
     }
 
     /// [`PolyVariant::dense_mle`]: a value of source type `Mle<F, num_vars>`.
@@ -159,199 +105,142 @@ impl<F: Field> VirtualPolynomial<F> {
         Self::from_poly(PolyVariant::sparse_mle(num_vars, entries))
     }
 
-    /// Create a virtual polynomial from a scalar constant
-    pub fn from_scalar(scalar: F) -> Self {
-        Self::constant(scalar, None)
-    }
-
-    /// Create a typed zero polynomial that preserves the declared arity.
-    pub fn zero_with_num_vars(num_vars: usize) -> Self {
-        Self::constant(F::zero(), Some(num_vars))
-    }
-
-    /// Create a typed constant polynomial that preserves the declared arity.
-    pub fn constant_with_num_vars(scalar: F, num_vars: usize) -> Self {
-        Self::constant(scalar, Some(num_vars))
-    }
-
-    /// Index of `poly` in `flattened_polys`, adding it if this exact `Arc` is
-    /// not there yet.
-    fn intern(&mut self, poly: Arc<PolyVariant<F>>) -> usize {
-        let next = self.flattened_polys.len();
-        let index = *self
-            .poly_pointers_lookup
-            .entry(ArcPtr(Arc::clone(&poly)))
-            .or_insert(next);
-        if index == next {
-            self.flattened_polys.push(poly);
-        }
-        index
-    }
-
-    /// The factors referenced by some product, once per reference.
-    fn factors(&self) -> impl Iterator<Item = &PolyVariant<F>> {
-        self.products
+    /// The distinct factors (by `Arc`) and the products over them.
+    fn indexed(&self) -> IndexedProducts<'_, F> {
+        let mut index: HashMap<*const PolyVariant<F>, usize> = HashMap::new();
+        let mut factors = Vec::new();
+        let products = self
+            .products
             .iter()
-            .flat_map(|(_, indices)| indices)
-            .map(|&idx| self.flattened_polys[idx].as_ref())
+            .map(|(coeff, product)| {
+                let indices = product
+                    .iter()
+                    .map(|f| {
+                        *index.entry(Arc::as_ptr(f)).or_insert_with(|| {
+                            factors.push(f);
+                            factors.len() - 1
+                        })
+                    })
+                    .collect();
+                (*coeff, indices)
+            })
+            .collect();
+        IndexedProducts { factors, products }
     }
 
-    /// The same products over factors replaced one-for-one by `f`.
+    /// The same products over factors replaced one-for-one by `f` (each distinct factor once,
+    /// in parallel), in `num_vars` variables.
     fn map_factors(
         &self,
-        f: impl Fn(&PolyVariant<F>) -> Result<PolyVariant<F>, PolyError<F>> + Sync + Send,
-        num_variables: Option<usize>,
-    ) -> Result<Self, PolyError<F>> {
-        let flattened_polys: Vec<Arc<PolyVariant<F>>> = self
-            .flattened_polys
+        f: impl Fn(&PolyVariant<F>) -> Result<PolyVariant<F>, PolyError> + Sync + Send,
+        num_vars: usize,
+    ) -> Result<Self, PolyError> {
+        let indexed = self.indexed();
+        let mapped: Vec<Arc<PolyVariant<F>>> = indexed
+            .factors
             .par_iter()
             .map(|poly| f(poly).map(Arc::new))
             .collect::<Result<_, _>>()?;
-        let poly_pointers_lookup = flattened_polys
-            .iter()
-            .enumerate()
-            .map(|(idx, poly)| (ArcPtr(Arc::clone(poly)), idx))
-            .collect();
-        Ok(VirtualPolynomial {
-            products: self.products.clone(),
-            flattened_polys,
-            poly_pointers_lookup,
-            num_variables,
-        })
-    }
-
-    /// Add the product `coefficient · Π poly_list` (the constant
-    /// `coefficient` when the list is empty).
-    pub fn add_poly_list(
-        &mut self,
-        poly_list: impl IntoIterator<Item = Arc<PolyVariant<F>>>,
-        coefficient: F,
-    ) {
-        let indices = poly_list
+        let products = indexed
+            .products
             .into_iter()
-            .map(|poly| self.intern(poly))
+            .map(|(coeff, indices)| {
+                (
+                    coeff,
+                    indices.iter().map(|&i| Arc::clone(&mapped[i])).collect(),
+                )
+            })
             .collect();
-        self.products.push((coefficient, indices));
+        Ok(VirtualPolynomial { products, num_vars })
     }
 
     /// Add `scale · other`, product by product.
-    fn add_scaled(&mut self, other: &Self, scale: F) {
-        for (coeff, indices) in &other.products {
-            let factors = indices
-                .iter()
-                .map(|&idx| Arc::clone(&other.flattened_polys[idx]));
-            self.add_poly_list(factors, *coeff * scale);
-        }
-    }
-
-    /// Evaluate a univariate virtual polynomial at a point.
     ///
     /// # Panics
-    /// Panics if any factor is a multivariate encoding, since a single-point
-    /// univariate evaluation is then the wrong shape.
-    pub fn evaluate_uv(&self, point: &F) -> F {
-        let point = std::slice::from_ref(point);
-        self.products
-            .iter()
-            .map(|(coeff, indices)| {
-                indices.iter().fold(*coeff, |acc, &idx| {
-                    acc * self.flattened_polys[idx].evaluate(point)
-                })
-            })
-            .sum()
+    /// Panics if the two have different numbers of variables.
+    fn add_scaled(&mut self, other: &Self, scale: F) {
+        self.assert_same_vars(other);
+        self.products.extend(
+            other
+                .products
+                .iter()
+                .map(|(coeff, factors)| (*coeff * scale, factors.clone())),
+        );
     }
 
-    /// Whether a point of `len` coordinates evaluates this polynomial fully,
-    /// that is, whether [`Self::evaluate_mv`] accepts it: the declared arity,
-    /// if any, and every factor's arity are `len`.
-    #[must_use]
-    pub fn is_full_point(&self, len: usize) -> bool {
-        self.num_variables.is_none_or(|n| n == len) && self.factors().all(|p| p.num_vars() == len)
+    fn assert_same_vars(&self, other: &Self) {
+        assert_eq!(
+            self.num_vars, other.num_vars,
+            "combining polynomials in different numbers of variables"
+        );
     }
 
-    /// Evaluate multivariate - the virtual polynomial at a multidimensional point
+    /// The value at `point`, one coordinate per variable.
     ///
     /// # Errors
-    /// Returns [`PolyError::DimensionMismatch`] if `point` disagrees with the
-    /// declared arity, and propagates per-factor evaluation failures.
-    pub fn evaluate_mv(&self, point: &[F]) -> Result<F, PolyError<F>> {
-        if let Some(num_vars) = self.num_variables
-            && point.len() != num_vars
-        {
+    /// Returns [`PolyError::DimensionMismatch`] unless `point` has [`Self::num_vars`]
+    /// coordinates.
+    pub fn evaluate(&self, point: &[F]) -> Result<F, PolyError> {
+        if point.len() != self.num_vars {
             return Err(PolyError::DimensionMismatch {
-                expected: num_vars,
+                expected: self.num_vars,
                 actual: point.len(),
             });
         }
         let mut result = F::zero();
-        for (coeff, indices) in &self.products {
+        for (coeff, factors) in &self.products {
             let mut prod = *coeff;
-            for &idx in indices {
-                prod *= self.flattened_polys[idx].evaluate_mv(point)?;
+            for factor in factors {
+                prod *= factor.evaluate(point)?;
             }
             result += prod;
         }
         Ok(result)
     }
 
-    /// Check if the virtual polynomial is zero
+    /// Whether this has no products: zero by its form (`x - x` is not recognized;
+    /// [`Self::same_polynomial`] compares polynomials).
     pub fn is_zero(&self) -> bool {
-        self.products.iter().all(|(coeff, _)| coeff.is_zero())
+        self.products.is_empty()
     }
 
     /// Whether `self` and `other` are the same polynomial, whatever their storage (dense or
-    /// sparse tables, coefficient or evaluation form): their difference normalizes to zero.
-    /// The language's `==` on polynomials; Rust's `==` compares structure.
+    /// sparse tables, coefficient or evaluation form): their difference normalizes to zero,
+    /// or they are the same sum of products. The language's `==` on polynomials.
     ///
     /// # Errors
     /// When the difference does not normalize (a product of MLE factors) and the two are not
     /// the same sum of products, equality is undecided here: the normalization error.
-    pub fn same_polynomial(&self, other: &Self) -> Result<bool, PolyError<F>> {
+    pub fn same_polynomial(&self, other: &Self) -> Result<bool, PolyError> {
+        if self.num_vars != other.num_vars {
+            return Ok(false);
+        }
         match self.poly_sub(other).normalize() {
             Ok(difference) => Ok(difference.is_zero()),
-            Err(_) if self == other => Ok(true),
+            Err(_) if self.same_products(other) => Ok(true),
             Err(e) => Err(e),
         }
     }
 
-    /// Simplify by removing zero terms
-    pub fn simplify(&mut self) {
-        self.products.retain(|(coeff, _)| !coeff.is_zero());
-    }
-
-    /// The constant this is, when every stored polynomial is a constant.
+    /// The constant this is, when every factor is a constant.
     pub fn to_scalar(&self) -> Option<F> {
-        let constants = self
-            .flattened_polys
+        self.products
             .iter()
-            .map(|poly| poly.to_scalar())
-            .collect::<Option<Vec<F>>>()?;
-        Some(
-            self.products
-                .iter()
-                .map(|(coeff, indices)| {
-                    indices
-                        .iter()
-                        .fold(*coeff, |acc, &idx| acc * constants[idx])
-                })
-                .sum(),
-        )
+            .map(|(coeff, factors)| {
+                factors
+                    .iter()
+                    .try_fold(*coeff, |acc, factor| Some(acc * factor.to_scalar()?))
+            })
+            .sum()
     }
 
-    /// Try to convert to vector (non-consuming)
-    pub fn to_vec(&self) -> Option<Vec<F>> {
-        match self.products.as_slice() {
-            [(coeff, indices)] if indices.len() == 1 && coeff.is_one() => {
-                self.flattened_polys[indices[0]].to_vec()
-            }
-            _ => None,
-        }
-    }
-
-    /// Add a scalar to the polynomial
-    pub fn poly_add_scalar(&self, scalar: F) -> Self {
+    /// `self + c`; adding zero adds nothing.
+    #[must_use]
+    pub fn add_constant(&self, c: F) -> Self {
         let mut result = self.clone();
-        result.add_poly_list([], scalar);
+        if !c.is_zero() {
+            result.products.push((c, Vec::new()));
+        }
         result
     }
 
@@ -362,9 +251,38 @@ impl<F: Field> VirtualPolynomial<F> {
         result
     }
 
-    /// Subtract a scalar from the polynomial
-    pub fn poly_sub_scalar(&self, scalar: F) -> Self {
-        self.poly_add_scalar(-scalar)
+    /// The sum of `polys`, all in the same variables: their products gathered, and a
+    /// one-variable sum that is not a sum of multilinear extensions collapsed to one
+    /// polynomial in one pass ([`Self::normalize`]).
+    ///
+    /// # Panics
+    /// Panics if `polys` is empty or the polynomials have different numbers of variables.
+    #[must_use]
+    pub(crate) fn sum(polys: &[&Self]) -> Self {
+        let num_vars = polys
+            .first()
+            .expect("a sum of at least one polynomial")
+            .num_vars;
+        assert!(
+            polys.iter().all(|p| p.num_vars == num_vars),
+            "summing polynomials in different numbers of variables"
+        );
+        let gathered = VirtualPolynomial {
+            products: polys
+                .iter()
+                .flat_map(|p| p.products.iter().cloned())
+                .collect(),
+            num_vars,
+        };
+        if num_vars == 1 && !matches!(gathered.shape(), Shape::Constant(_) | Shape::MleSum { .. }) {
+            return Self::from_poly(
+                gathered
+                    .normalize()
+                    .expect("a one-variable polynomial normalizes")
+                    .into_owned(),
+            );
+        }
+        gathered
     }
 
     /// Subtract two polynomials, merging their sums of products.
@@ -387,130 +305,152 @@ impl<F: Field> VirtualPolynomial<F> {
         result
     }
 
-    /// This polynomial as one multilinear table, when every product is a constant or a
-    /// single multilinear factor of one arity: all terms summed together, the table
-    /// encoded by the sum's density.
-    fn multilinear_sum(&self) -> Option<PolyVariant<F>> {
+    /// What this sum of products is, read from its factors without expanding it.
+    pub(crate) fn shape(&self) -> Shape<'_, F> {
+        if self.num_vars == 0 {
+            return Shape::Constant(self.evaluate(&[]).expect("no variables, no coordinates"));
+        }
+        if self.products.iter().all(|(_, factors)| factors.is_empty()) {
+            return Shape::Constant(self.products.iter().map(|(c, _)| *c).sum());
+        }
         let mut constant = F::zero();
         let mut terms = Vec::new();
-        let mut num_vars = None;
-        for (c, indices) in &self.products {
-            match indices.as_slice() {
-                [] => constant += *c,
-                [i] => {
-                    let p = self.flattened_polys[*i].as_ref();
-                    if !matches!(p, PolyVariant::DenseMle(_) | PolyVariant::SparseMle { .. })
-                        || *num_vars.get_or_insert(p.num_vars()) != p.num_vars()
-                    {
-                        return None;
+        // Whether some product has several factors, and which kinds the factors have.
+        let (mut several, mut multilinear, mut univariate, mut multivariate) =
+            (false, false, false, false);
+        for (c, factors) in &self.products {
+            several |= factors.len() > 1;
+            if factors.is_empty() {
+                constant += *c;
+            }
+            for factor in factors {
+                match factor.kind() {
+                    Kind::Mle(_, table) => {
+                        multilinear = true;
+                        if let [_] = factors.as_slice() {
+                            terms.push((*c, table));
+                        }
                     }
-                    terms.push((*c, p));
+                    Kind::Uni(_) => univariate = true,
+                    Kind::Multivariate(_) => multivariate = true,
                 }
-                _ => return None,
             }
         }
-        PolyVariant::multilinear_sum(num_vars?, constant, &terms)
+        match (multilinear, univariate, multivariate) {
+            (_, false, false) if several => Shape::MleProducts,
+            (_, false, false) => Shape::MleSum { constant, terms },
+            (false, true, false) if self.num_vars == 1 => Shape::Univariate,
+            _ => Shape::Mixed,
+        }
     }
 
     /// Multiply two polynomials by distributing their sums of products.
+    ///
+    /// # Panics
+    /// Panics if the two have different numbers of variables.
     pub fn poly_mul(&self, other: &Self) -> Self {
-        let mut result = VirtualPolynomial::new();
-        result.num_variables = self.num_variables.or(other.num_variables);
-        for (coeff1, indices1) in &self.products {
-            for (coeff2, indices2) in &other.products {
-                let factors = indices1
-                    .iter()
-                    .map(|&idx| &self.flattened_polys[idx])
-                    .chain(indices2.iter().map(|&idx| &other.flattened_polys[idx]))
-                    .cloned();
-                result.add_poly_list(factors, *coeff1 * *coeff2);
-            }
+        self.assert_same_vars(other);
+        let products = self
+            .products
+            .iter()
+            .flat_map(|(coeff1, factors1)| {
+                other.products.iter().map(move |(coeff2, factors2)| {
+                    (
+                        *coeff1 * *coeff2,
+                        factors1.iter().chain(factors2).cloned().collect(),
+                    )
+                })
+            })
+            .collect();
+        VirtualPolynomial {
+            products,
+            num_vars: self.num_vars,
         }
-        result
     }
 
-    /// Subtract polynomial from scalar (scalar - poly)
-    pub fn scalar_sub_poly(scalar: F, poly: &Self) -> Self {
-        VirtualPolynomial::from_scalar(scalar).poly_sub(poly)
-    }
-
-    /// Normalize the virtual polynomial to a single PolyVariant
-    /// This expands the sum-of-products into a single polynomial
+    /// This polynomial as one [`PolyVariant`], by what its products are:
+    /// - a lone factor is itself, borrowed;
+    /// - with no factor, or in no variables, it is its value as a constant;
+    /// - a sum of multilinear extensions ([`Shape::MleSum`]) is one table;
+    /// - in one variable, it is univariate coefficients ([`Self::to_univariate`]);
+    /// - otherwise its factors are multilinear or multivariate, which do not multiply, so it is
+    ///   the sum of its single-factor products and constants.
     ///
     /// # Errors
-    /// Returns [`PolyError::MleMultiplication`] when a product contains two
-    /// multilinear factors (their product is not multilinear, so the virtual
-    /// form cannot be collapsed), plus any other
-    /// [`PolyVariant::poly_mul`]/[`PolyVariant::poly_add`] failure such as
-    /// [`PolyError::UnsupportedOperation`] between incompatible encodings.
-    pub fn normalize(&self) -> Result<PolyVariant<F>, PolyError<F>> {
-        if let Some(table) = self.multilinear_sum() {
-            return Ok(table);
+    /// Returns [`PolyError::Unexpanded`] for a product of several factors (multilinear or
+    /// multivariate ones do not multiply into one stored polynomial), and
+    /// [`PolyVariant::poly_add`]'s error for terms of different kinds.
+    pub fn normalize(&self) -> Result<Cow<'_, PolyVariant<F>>, PolyError> {
+        if let [(coeff, factors)] = self.products.as_slice()
+            && coeff.is_one()
+            && let [factor] = factors.as_slice()
+        {
+            return Ok(Cow::Borrowed(factor.as_ref()));
         }
-        let mut result: Option<PolyVariant<F>> = None;
-        for (coeff, indices) in &self.products {
-            let mut factors = indices
-                .iter()
-                .map(|&idx| self.flattened_polys[idx].as_ref());
-            let term = match factors.next() {
-                None => PolyVariant::from_scalar(*coeff),
-                Some(first) => {
-                    let product = factors.try_fold(first.clone(), |acc, p| acc.poly_mul(p))?;
-                    if coeff.is_one() {
-                        product
-                    } else {
-                        product.poly_mul_scalar(*coeff)
-                    }
-                }
-            };
-            result = Some(match result {
-                None => term,
-                Some(acc) => acc.poly_add(&term)?,
+        match self.shape() {
+            Shape::Constant(value) => Ok(Cow::Owned(PolyVariant::constant(value, self.num_vars))),
+            Shape::MleSum { constant, terms } => {
+                Ok(Cow::Owned(mle_sum(self.num_vars, constant, &terms)))
+            }
+            Shape::Univariate | Shape::MleProducts | Shape::Mixed if self.num_vars == 1 => {
+                Ok(Cow::Owned(PolyVariant::DenseUni(self.to_univariate())))
+            }
+            Shape::Univariate | Shape::MleProducts => Err(PolyError::Unexpanded {
+                num_vars: self.num_vars,
+            }),
+            Shape::Mixed => self.sum_of_single_factors().map(Cow::Owned),
+        }
+    }
+
+    /// The sum of the products in two or more variables when each is a constant or one
+    /// factor; a product of several factors does not collapse.
+    fn sum_of_single_factors(&self) -> Result<PolyVariant<F>, PolyError> {
+        let mut terms = self
+            .products
+            .iter()
+            .map(|(coeff, factors)| match factors.as_slice() {
+                [] => Ok(PolyVariant::constant(*coeff, self.num_vars)),
+                [f] => Ok(f.poly_mul_scalar(*coeff)),
+                [_, _, ..] => Err(PolyError::Unexpanded {
+                    num_vars: self.num_vars,
+                }),
             });
-        }
-        Ok(result.unwrap_or_else(|| PolyVariant::from_scalar(F::zero())))
+        let first = terms
+            .next()
+            .expect("a polynomial with a factor has a product")?;
+        terms.try_fold(first, |sum, term| sum.poly_add(&term?))
     }
 
-    /// Whether the normalized polynomial is univariate.
+    /// A one-variable polynomial as univariate coefficients: each distinct factor converted
+    /// once ([`PolyVariant::to_univariate`]), each product multiplied out once (long ones in
+    /// evaluation form, see [`DenseUni::sum_of_products`]).
     ///
-    /// Answers from the declared arity when one is recorded, then without
-    /// normalizing when every factor is univariate (products and sums of
-    /// univariates, and scalar-only terms, normalize to a univariate), and
-    /// otherwise normalizes; a normalization failure degrades to the arity
-    /// reported by [`Self::num_vars`].
-    pub fn is_univariate(&self) -> bool {
-        if let Some(num_vars) = self.num_variables {
-            return num_vars == 1;
-        }
-        self.factors().all(PolyVariant::is_univariate)
-            || self
-                .normalize()
-                .map(|p| p.is_univariate())
-                .unwrap_or_else(|_| self.num_vars() == Some(1))
+    /// # Panics
+    /// Panics unless this polynomial has one variable.
+    pub fn to_univariate(&self) -> DenseUni<F> {
+        assert_eq!(
+            self.num_vars, 1,
+            "a univariate form of a polynomial in one variable"
+        );
+        let indexed = self.indexed();
+        let factors: Vec<Cow<'_, DenseUni<F>>> =
+            indexed.factors.iter().map(|f| f.to_univariate()).collect();
+        DenseUni::sum_of_products(&factors, &indexed.products)
     }
 
-    /// Whether the normalized polynomial is multilinear.
-    ///
-    /// A declared arity together with a degree bound of at most one is
-    /// sufficient; otherwise the sum of products is normalized, and a
-    /// normalization failure answers `false`.
-    pub fn is_multilinear(&self) -> bool {
-        if self.num_variables.is_some() && self.degree_bound() <= 1 {
-            return true;
-        }
-        self.normalize().is_ok_and(|p| p.is_multilinear())
+    /// The number of variables.
+    pub fn num_vars(&self) -> usize {
+        self.num_vars
     }
 
-    /// Declared arity, falling back to the arity of the first factor when it
-    /// is multivariate. `None` means the arity is unknown (for instance a
-    /// purely scalar or univariate virtual polynomial).
-    pub fn num_vars(&self) -> Option<usize> {
-        self.num_variables.or_else(|| {
-            self.flattened_polys
-                .first()
-                .filter(|poly| poly.is_multivariate())
-                .map(|poly| poly.num_vars())
-        })
+    /// An upper bound on the degree in each variable: the largest sum, over a product, of its
+    /// factors' bounds ([`PolyVariant::individual_degree_bound`]).
+    pub(crate) fn degree_bound(&self) -> usize {
+        self.products
+            .iter()
+            .map(|(_, factors)| factors.iter().map(|f| f.individual_degree_bound()).sum())
+            .max()
+            .unwrap_or(0)
     }
 
     /// Whether this is a polynomial of type `typ`, judged from its structure
@@ -518,63 +458,27 @@ impl<F: Field> VirtualPolynomial<F> {
     /// bound may be refused, one above it never accepted):
     /// - `Uni(d)`: univariate factors only, each product of degree at most `d`;
     /// - `Mle(n)`: `n`-variable multilinear factors, at most one per product;
-    /// - `VPoly(n, d)`: `n`-variable multivariate factors, each product of
-    ///   degree at most `d` in each variable (the factors' bounds add; an
-    ///   MLE counts as 1).
+    /// - `General(n, d)`: `n`-variable factors (in one variable, univariate ones too), each
+    ///   product of degree at most `d` in each variable ([`Self::degree_bound`]).
     ///
-    /// Every factor must be well formed ([`PolyVariant::is_well_formed`]).
     /// Any other type gives `false`.
     pub fn conforms_to(&self, typ: &crate::ATyp) -> bool {
         use crate::ATyp;
-        let factors_ok = |ok: &dyn Fn(&PolyVariant<F>) -> bool| {
-            self.flattened_polys
-                .iter()
-                .all(|p| p.is_well_formed() && ok(p))
-        };
-        let max_product_degree = || {
-            self.products
-                .iter()
-                .map(|(_, indices)| {
-                    indices
-                        .iter()
-                        .map(|&i| self.flattened_polys[i].individual_degree_bound())
-                        .sum::<usize>()
-                })
-                .max()
-                .unwrap_or(0)
-        };
         match *typ {
             ATyp::Poly(PolyTyp::Uni { degree: d }) => {
-                self.num_variables.is_none_or(|n| n == 1)
-                    && factors_ok(&PolyVariant::is_univariate)
-                    && max_product_degree() <= d
+                self.num_vars == 1
+                    && matches!(self.shape(), Shape::Constant(_) | Shape::Univariate)
+                    && self.degree_bound() <= d
             }
             ATyp::Poly(PolyTyp::Mle { vars: n }) => {
-                self.num_vars() == Some(n)
-                    && factors_ok(&|p| {
-                        matches!(p, PolyVariant::DenseMle(_) | PolyVariant::SparseMle { .. })
-                            && p.num_vars() == n
-                    })
-                    && self.products.iter().all(|(_, indices)| indices.len() <= 1)
+                self.num_vars == n
+                    && matches!(self.shape(), Shape::Constant(_) | Shape::MleSum { .. })
             }
             ATyp::Poly(PolyTyp::General { vars: n, degree: d }) => {
-                self.num_vars() == Some(n)
-                    && factors_ok(&|p| p.is_multivariate() && p.num_vars() == n)
-                    && max_product_degree() <= d
+                self.num_vars == n && self.degree_bound() <= d
             }
             _ => false,
         }
-    }
-
-    /// Degree of the normalized polynomial, or `0` if it cannot be normalized.
-    pub fn degree(&self) -> usize {
-        self.normalize().map(|p| p.degree()).unwrap_or(0)
-    }
-
-    /// Coefficients of the normalized polynomial, or `None` if it does not
-    /// normalize to a univariate encoding.
-    pub fn to_coeffs(&self) -> Option<Vec<F>> {
-        self.normalize().ok().and_then(|p| p.to_coeffs())
     }
 
     /// Divide two virtual polynomials by normalizing both sides first.
@@ -582,63 +486,27 @@ impl<F: Field> VirtualPolynomial<F> {
     /// # Errors
     /// Propagates [`Self::normalize`] on either operand, and
     /// [`PolyVariant::poly_div`] failures such as
-    /// [`PolyError::DivisionByZero`] or [`PolyError::DivisionNotApplicable`].
-    pub fn poly_div(&self, other: &Self) -> Result<Self, PolyError<F>> {
-        let result = self.normalize()?.poly_div(&other.normalize()?)?;
+    /// [`PolyError::DivisionByZero`] or [`PolyError::Unsupported`].
+    pub fn poly_div(&self, other: &Self) -> Result<Self, PolyError> {
+        let result = self.normalize()?.poly_div(&*other.normalize()?)?;
         Ok(VirtualPolynomial::from_poly(result))
-    }
-
-    /// Divide by a scalar by multiplying with its inverse, which keeps the
-    /// sum-of-products form intact.
-    ///
-    /// # Errors
-    /// Returns [`PolyError::DivisionByZero`] if `scalar` has no inverse.
-    pub fn poly_div_scalar(&self, scalar: F) -> Result<Self, PolyError<F>> {
-        let inv = scalar.inverse().ok_or_else(|| PolyError::DivisionByZero {
-            v: PolyVariant::from_scalar(scalar),
-        })?;
-        Ok(self.poly_mul_scalar(inv))
     }
 }
 
 impl<F: Field> VirtualPolynomial<F> {
-    /// Appends the transcript encoding: tag 0 and the normalized polynomial when it
-    /// normalizes, else tag 1 and the explicit sum of products (products from `poly_mul`
-    /// may not collapse to one `PolyVariant`, and hashing a public `Poly` value must not
-    /// fail).
+    /// Appends the transcript encoding: that of the normalized polynomial
+    /// ([`PolyVariant::write_bytes`]). Only public protocol arguments are absorbed as
+    /// polynomials (a `<-` message cannot hold one), typing makes those univariate,
+    /// multilinear or in at most one variable (E0015), and those always normalize.
+    ///
+    /// # Panics
+    /// If the polynomial does not normalize (a product of several factors): it has no
+    /// canonical encoding short of expanding it.
     pub fn write_bytes(&self, out: &mut Vec<u8>) {
-        let u64_le = |out: &mut Vec<u8>, x: usize| out.extend((x as u64).to_le_bytes());
-        if let Ok(normalized) = self.normalize() {
-            out.push(0);
-            normalized.write_bytes(out);
-            return;
+        match self.normalize() {
+            Ok(normalized) => normalized.write_bytes(out),
+            Err(err) => panic!("a polynomial is absorbed in normalized form: {err}"),
         }
-        out.push(1);
-        match self.num_variables {
-            Some(n) => {
-                out.push(1);
-                u64_le(out, n);
-            }
-            None => out.push(0),
-        }
-        u64_le(out, self.products.len());
-        for (coeff, indices) in &self.products {
-            coeff.write_bytes(out);
-            u64_le(out, indices.len());
-            for &idx in indices {
-                u64_le(out, idx);
-            }
-        }
-        u64_le(out, self.flattened_polys.len());
-        for poly in &self.flattened_polys {
-            poly.write_bytes(out);
-        }
-    }
-}
-
-impl<F: Field> Default for VirtualPolynomial<F> {
-    fn default() -> Self {
-        VirtualPolynomial::new()
     }
 }
 
@@ -690,56 +558,28 @@ impl<F: Field> Mul for VirtualPolynomial<F> {
     }
 }
 
-impl<F: Field> PartialEq for VirtualPolynomial<F> {
-    fn eq(&self, other: &Self) -> bool {
-        // Normalize both and compare the result for semantic equality
-        match (self.normalize(), other.normalize()) {
-            (Ok(p1), Ok(p2)) => p1 == p2,
-            (Err(_), Err(_)) => {
-                // Both failed to normalize — canonicalize and compare structurally.
-                // Resolve indices to actual polynomials, sort factors within each
-                // product, merge like terms, remove zeros, then compare.
-                type CanonProduct<F> = (F, Vec<PolyVariant<F>>);
-
-                let canonicalize = |vp: &VirtualPolynomial<F>| -> Vec<CanonProduct<F>> {
-                    let mut prods: Vec<CanonProduct<F>> = vp
-                        .products
-                        .iter()
-                        .map(|(coeff, indices)| {
-                            let mut polys: Vec<PolyVariant<F>> = indices
-                                .iter()
-                                .map(|&idx| (*vp.flattened_polys[idx]).clone())
-                                .collect();
-                            polys.sort();
-                            (*coeff, polys)
-                        })
-                        .collect();
-                    // Sort by polynomial factors first so like terms are adjacent
-                    prods.sort_by(|(_, p1), (_, p2)| p1.cmp(p2));
-                    // Merge products with the same polynomial factors
-                    let mut merged: Vec<CanonProduct<F>> = Vec::new();
-                    for (coeff, polys) in prods {
-                        if let Some(last) = merged.last_mut()
-                            && last.1 == polys
-                        {
-                            last.0 += coeff;
-                            continue;
-                        }
-                        merged.push((coeff, polys));
-                    }
-                    // Remove zero-coefficient products
-                    merged.retain(|(c, _)| !c.is_zero());
-                    merged
-                };
-
-                canonicalize(self) == canonicalize(other)
-            }
-            _ => false, // One normalized, one didn't
-        }
+impl<F: Field> VirtualPolynomial<F> {
+    /// Whether the two are the same sum of products: every product (its factors as a
+    /// multiset, compared structurally) has the same total coefficient in both.
+    fn same_products(&self, other: &Self) -> bool {
+        let same_factors = |a: &[Arc<PolyVariant<F>>], b: &[Arc<PolyVariant<F>>]| {
+            let count = |fs: &[Arc<PolyVariant<F>>], f: &PolyVariant<F>| {
+                fs.iter().filter(|g| ***g == *f).count()
+            };
+            a.len() == b.len() && a.iter().all(|f| count(a, f) == count(b, f))
+        };
+        let total = |p: &Self, factors: &[Arc<PolyVariant<F>>]| {
+            p.products
+                .iter()
+                .filter(|(_, fs)| same_factors(fs, factors))
+                .fold(F::zero(), |sum, (c, _)| sum + *c)
+        };
+        self.products
+            .iter()
+            .chain(&other.products)
+            .all(|(_, factors)| total(self, factors) == total(other, factors))
     }
 }
-
-impl<F: Field> Eq for VirtualPolynomial<F> {}
 
 impl<F: Field> fmt::Display for VirtualPolynomial<F> {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
@@ -747,26 +587,13 @@ impl<F: Field> fmt::Display for VirtualPolynomial<F> {
             return write!(f, "0");
         }
 
-        let mut first = true;
-        for (coeff, indices) in &self.products {
-            if !first {
+        for (i, (coeff, factors)) in self.products.iter().enumerate() {
+            if i > 0 {
                 write!(f, " + ")?;
             }
-            first = false;
-
-            write!(f, "{:?}", coeff)?;
-            if !indices.is_empty() {
-                write!(f, "*")?;
-                for (i, &idx) in indices.iter().enumerate() {
-                    if i > 0 {
-                        write!(f, "*")?;
-                    }
-                    if let Some(poly) = self.flattened_polys.get(idx) {
-                        write!(f, "({})", poly)?;
-                    } else {
-                        write!(f, "(P{})", idx)?;
-                    }
-                }
+            write!(f, "{coeff:?}")?;
+            for factor in factors {
+                write!(f, "*({factor})")?;
             }
         }
         Ok(())

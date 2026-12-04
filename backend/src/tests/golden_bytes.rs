@@ -11,16 +11,12 @@ fn f<C: Backend>(i: u64) -> C::F {
     C::F::from(i)
 }
 
-/// One polynomial of each encoding, plus a product that does not normalize
-/// (the explicit sum-of-products encoding).
+/// One polynomial of each encoding.
 fn polys<C: Backend>() -> Vec<(&'static str, VirtualPolynomial<C::F>)> {
     let dense_uni = PolyVariant::DenseUni(DenseUni::new(vec![f::<C>(1), f::<C>(2), f::<C>(3)]));
     let sparse_uni = PolyVariant::SparseUni(SparseUni::new(vec![(0, f::<C>(1)), (5, f::<C>(2))]));
     let dense_mle = PolyVariant::DenseMle(DenseMle::new(2, (1..=4).map(f::<C>).collect()));
-    let sparse_mle = PolyVariant::SparseMle {
-        num_vars: 3,
-        evals: vec![(1, f::<C>(7)), (6, f::<C>(9))],
-    };
+    let sparse_mle = PolyVariant::sparse_mle(3, vec![(1, f::<C>(7)), (6, f::<C>(9))]);
     let multivariate = PolyVariant::SparseMultivariate(Multivariate::new(
         2,
         vec![
@@ -28,8 +24,7 @@ fn polys<C: Backend>() -> Vec<(&'static str, VirtualPolynomial<C::F>)> {
             (f::<C>(4), Term::new(vec![])),
         ],
     ));
-    let mle = VirtualPolynomial::from_poly(dense_mle.clone());
-    let product = mle.poly_mul(&mle);
+    let mle = VirtualPolynomial::from_poly(dense_mle);
     vec![
         ("poly_dense_uni", VirtualPolynomial::from_poly(dense_uni)),
         ("poly_sparse_uni", VirtualPolynomial::from_poly(sparse_uni)),
@@ -39,7 +34,6 @@ fn polys<C: Backend>() -> Vec<(&'static str, VirtualPolynomial<C::F>)> {
             "poly_multivariate",
             VirtualPolynomial::from_poly(multivariate),
         ),
-        ("poly_product", product),
     ]
 }
 
@@ -122,8 +116,7 @@ fn transcript_bytes_secp256k1() {
 }
 
 /// Sparse multivariate polynomials with the same terms over different
-/// variable counts are different polynomials: equality must agree with the
-/// hash and the order, which both read the variable count.
+/// variable counts are different polynomials.
 #[test]
 fn multivariates_over_different_variable_counts_differ() {
     type F = <ArkBls12_381 as Backend>::F;
@@ -131,5 +124,50 @@ fn multivariates_over_different_variable_counts_differ() {
     let two = PolyVariant::SparseMultivariate(Multivariate::new(2, terms.clone()));
     let three = PolyVariant::SparseMultivariate(Multivariate::new(3, terms));
     assert_ne!(two, three);
-    assert_ne!(two.cmp(&three), std::cmp::Ordering::Equal);
+}
+
+/// A polynomial's transcript bytes depend on the polynomial, not on how it is stored: each
+/// group holds one polynomial in several encodings.
+#[test]
+fn a_polynomial_has_one_transcript_encoding() {
+    type F = <ArkBls12_381 as Backend>::F;
+    let (z, four, five) = (F::from(0u64), F::from(4u64), F::from(5u64));
+    let bytes = |p: PolyVariant<F>| {
+        let mut out = Vec::new();
+        VirtualPolynomial::from_poly(p).write_bytes(&mut out);
+        out
+    };
+    let mle = PolyVariant::dense_mle(2, vec![z, z, z, four]);
+    let constant = PolyVariant::constant(five, 2);
+    let groups = [
+        // An MLE stored dense, stored sparse, and computed as a sum with zero.
+        vec![
+            mle.clone(),
+            PolyVariant::sparse_mle(2, vec![(3, four)]),
+            VirtualPolynomial::from_poly(mle)
+                .add_constant(z)
+                .normalize()
+                .unwrap()
+                .into_owned(),
+        ],
+        // `4 + 5x` as dense and sparse coefficients, and as a one-variable MLE.
+        vec![
+            PolyVariant::DenseUni(DenseUni::new(vec![four, five])),
+            PolyVariant::SparseUni(SparseUni::new(vec![(0, four), (1, five)])),
+            PolyVariant::dense_mle(1, vec![four, four + five]),
+        ],
+        // A constant in two variables as a monomial and as tables.
+        vec![
+            constant.clone(),
+            PolyVariant::dense_mle(2, vec![five; 4]),
+            PolyVariant::sparse_mle(2, (0..4).map(|i| (i, five)).collect()),
+        ],
+    ];
+    for group in groups {
+        let first = bytes(group[0].clone());
+        for p in &group[1..] {
+            assert_eq!(bytes(p.clone()), first, "{p} encodes like {}", group[0]);
+        }
+    }
+    assert_ne!(bytes(constant), bytes(PolyVariant::constant(five, 3)));
 }

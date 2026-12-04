@@ -275,7 +275,7 @@ fn compute_distribution_loops<C: AnalysisBackend>(
         }
         Op::Bin(BinOp::Rem, _, _, _)
         | Op::Bin(BinOp::Pow, _, _, _)
-        | Op::Bin(BinOp::Equ, _, _, _) => Some(Distribution::Nonuniform),
+        | Op::Bin(BinOp::Equ | BinOp::Neq, _, _, _) => Some(Distribution::Nonuniform),
         Op::Vec(vs) => {
             let mut distr = compute_distribution_loops(
                 vs.first().unwrap(),

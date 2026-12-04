@@ -552,9 +552,11 @@ fn polynomial_mix_source(helpers: &str, sent: &str, expected: &str) -> String {
     format!(
         "{helpers}
         proto mix<F: Field>(
-            instance a: Mle<F, 2>, instance b: Mle<F, 3>, instance q: Poly<F, 2, 2>,
-            instance p: Poly<F, 3, 2>, instance u: Uni<F, 2>, instance x: [F; 3],
+            instance a: Mle<F, 2>, instance b: Mle<F, 3>, instance u: Uni<F, 2>,
+            instance x: [F; 3],
         ) where x[0] == x[0] {{
+            let q = a * a;
+            let p = b * b;
             y <- {sent};
             verify(y == {expected})
         }}"
@@ -623,10 +625,8 @@ fn polynomials_over_the_same_variables_combine_in_analysis_and_runtime() {
     let a = backend::VirtualPolynomial::dense_mle(2, rand(4));
     let b = backend::VirtualPolynomial::dense_mle(3, rand(8));
     let inputs: TestInputs = HashMap::from([
-        ("a", Value::poly(a.clone())),
-        ("b", Value::poly(b.clone())),
-        ("q", Value::poly(a.poly_mul(&a))),
-        ("p", Value::poly(b.poly_mul(&b))),
+        ("a", Value::poly(a)),
+        ("b", Value::poly(b)),
         (
             "u",
             Value::poly(backend::VirtualPolynomial::univariate(rand(3))),
@@ -923,4 +923,100 @@ mod challenger {
             .unwrap();
         assert_eq!(proof, [Value::Scalar(F::from(5u64))]);
     }
+}
+
+/// A polynomial protocol, run on `w = x = 4`: honest proofs verify.
+fn proves_and_verifies(src: &str) {
+    let protocol = compile_src(src);
+    let inputs = HashMap::from([("w", scalar(4)), ("x", scalar(4))]);
+    let proof = protocol.project_prover().prove(inputs.clone()).unwrap();
+    let verifier = protocol.project_verifier().expect("project verifier");
+    assert!(matches!(verifier.verify(proof, inputs), Ok(true)));
+}
+
+/// A one-free-variable selected evaluation of an MLE is an MLE (`Mle<F, 1>`): its `coef`
+/// is its two evaluations.
+#[test]
+fn a_selected_evaluation_keeps_the_polynomial_encoding() {
+    proves_and_verifies(
+        "proto coef1<G: Group, F: Scalar<G>>(witness w: F, instance x: F) where x == w {
+            let m = mle([1, 2, 3, x]);
+            a <- coef(eval<0..1>(m, [0]));
+            verify(a[0] == 1 && a[1] == 2)
+        }",
+    );
+}
+
+/// A fun of no variables is a polynomial in none, so it adds to a zero-variable MLE.
+#[test]
+fn a_constant_fun_has_no_variables() {
+    proves_and_verifies(
+        "proto zero<G: Group, F: Scalar<G>>(witness w: F, instance x: F) where x == w {
+            a <- coef((fun() => 5) + mle([x]));
+            verify(a[0] == x + 5)
+        }",
+    );
+}
+
+/// A multilinear extension times zero is the zero `Mle<F, 2>`: its `coef` is its four
+/// evaluations.
+#[test]
+fn coef_of_a_constant_mle_is_its_whole_table() {
+    proves_and_verifies(
+        "proto zero_mle<G: Group, F: Scalar<G>>(witness w: F, instance x: F) where x == w {
+            a <- coef(mle([1, 2, 3, x]) * 0);
+            verify(a[3] == 0)
+        }",
+    );
+}
+
+/// A polynomial times zero keeps its declared type: `coef` gives the whole shape (the IR used
+/// to fold it to a constant typed by its value).
+#[test]
+fn coef_of_a_polynomial_times_zero_has_its_declared_shape() {
+    proves_and_verifies(
+        "proto uni_zero<G: Group, F: Scalar<G>>(witness w: F, instance x: F) where x == w {
+            a <- coef(poly([1, 2, 3, x]) * 0);
+            verify(a[3] == 0)
+        }",
+    );
+    proves_and_verifies(
+        "proto mle_zero<G: Group, F: Scalar<G>>(witness w: F, instance x: F) where x == w {
+            a <- coef(mle([1, x]) * 0);
+            verify(a[1] == 0)
+        }",
+    );
+}
+
+/// `ifft(a) + ifft(b)` of different lengths adds the polynomials, not the vectors.
+#[test]
+fn a_sum_of_interpolations_of_different_lengths_verifies() {
+    proves_and_verifies(
+        "proto mixed<G: Group, F: Scalar<G>>(witness w: F, instance x: F) where x == w {
+            let a = [1, 2, 3, x];
+            let b = [x, 1, 1, 1, 2, 2, 2, 2];
+            let q = interpolate(a);
+            let r = interpolate(b);
+            let ys = [eval(interpolate(a) + interpolate(b), x + i) for i in 0..2];
+            y <- ys[1];
+            verify(y == q(x + 1) + r(x + 1))
+        }",
+    );
+}
+
+/// A sum over the hypercube keeping two variables (`eval<0..2>` summed over the last one), of
+/// a table and of a product of tables, equals the definition at a challenge point.
+#[test]
+fn a_sum_over_the_hypercube_keeping_two_variables_verifies() {
+    proves_and_verifies(
+        "proto keep2<G: Group, F: Scalar<G>>(witness w: F, instance x: F) where x == w {
+            let m = mle([1, 2, 3, x, 5, 6, 7, 8]);
+            let p = m * m;
+            let s = reduce(+, [eval<0..2>(m, tail) for tail in [[i % 2] for i in 0..2]]);
+            let t = reduce(+, [eval<0..2>(p, tail) for tail in [[i % 2] for i in 0..2]]);
+            r <- challenge<F>;
+            verify(eval(s, [r, x]) == eval(m, [r, x, 0]) + eval(m, [r, x, 1])
+                && eval(t, [r, x]) == eval(p, [r, x, 0]) + eval(p, [r, x, 1]))
+        }",
+    );
 }

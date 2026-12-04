@@ -181,84 +181,47 @@ impl From<Ref> for NodeIndex {
     }
 }
 
-/// Shape helper: a polynomial-producing op that consumes a
-/// coefficient vector returns the corresponding polynomial type
-/// under the phase-14 degree convention (`Vec<F, k>` ↔ `Uni(k-1)`).
-///
-/// Used by `Op::Poly::typ()` and `Op::Ifft::typ()`.
+/// The type of `poly(v)` and of an inverse FFT of `v`: `k ≥ 1` values make a `Uni(k - 1)`.
 fn poly_typ_from_vec(t: ATyp) -> ATyp {
     match t {
         ATyp::Vec(_, k) if k >= 1 => ATyp::uni(k - 1),
-        ATyp::Poly(PolyTyp::Uni { degree: m }) => ATyp::uni(m), // already a poly; identity
-        other => other,                                         // defensive: preserve shape
+        other => panic!("a polynomial from a {other}: typing allows a non-empty vector only"),
     }
 }
 
-/// Shape helper: an op that consumes a polynomial and produces its
-/// coefficient vector. Length = `t.size()` — the canonical slot count
-/// (m+1 for Uni, 2^n for Mle, (m+1)^n for VPoly).
-///
-/// Used by `Op::Coef::typ()` and `Op::Fft::typ()`.
+/// The type of `coef(p)`: a `Uni(m)`'s `m + 1` coefficients, an `Mle(n)`'s `2^n` evaluations.
 fn coef_typ_from_poly(t: ATyp) -> ATyp {
     match t {
-        ATyp::Poly(PolyTyp::Uni { degree: m }) => ATyp::vec(&ATyp::scalar(), m + 1),
-        ATyp::Poly(PolyTyp::Mle { vars: n }) => ATyp::vec(&ATyp::scalar(), 1usize << n),
-        v @ ATyp::Poly(PolyTyp::General { .. }) => ATyp::vec(&ATyp::scalar(), v.physical_len()),
-        ATyp::Vec(deref!(elem), n) => ATyp::vec(&elem, n), // already a vec; identity
-        other => other,                                    // defensive
+        ATyp::Poly(PolyTyp::Uni { .. } | PolyTyp::Mle { .. }) => {
+            ATyp::vec(&ATyp::scalar(), t.physical_len())
+        }
+        other => panic!("coef of a {other}: typing allows it on Uni and Mle only"),
     }
 }
 
+/// The type of an FFT (the language's grid `eval(p)`) of a `Uni(m)`: its `m + 1` values, as
+/// many as its coefficients.
+fn fft_typ(t: ATyp) -> ATyp {
+    assert!(
+        matches!(t, ATyp::Poly(PolyTyp::Uni { .. })),
+        "an FFT of a {t}: typing allows it on Uni only"
+    );
+    coef_typ_from_poly(t)
+}
+
+/// The type of `eval<range>(p, ..)`: the free variables keep `p`'s encoding, as the
+/// language types it (`lang::typ::infer::poly`) and the runtime stores it.
 fn selected_eval_typ<C: Backend>(p: &HOp<C>, range: &CRange) -> ATyp {
     let free_len = range.len();
     match p.typ() {
-        ATyp::Poly(PolyTyp::Uni { degree: d }) => ATyp::vpoly(free_len, d),
-        ATyp::Poly(PolyTyp::Mle { .. }) => ATyp::vpoly(free_len, 1),
+        uni @ ATyp::Poly(PolyTyp::Uni { .. }) => uni,
+        ATyp::Poly(PolyTyp::Mle { .. }) => ATyp::mle(free_len),
         ATyp::Poly(PolyTyp::General { vars: _, degree: d }) => ATyp::vpoly(free_len, d),
-        other => other,
+        other => panic!("a selected evaluation of a {other}: typing allows it on polynomials only"),
     }
 }
 
 impl<C: Backend, R> Op<C, R> {
-    /// Assign a unique tag to each operation
-    pub fn discriminant_order(&self) -> usize {
-        match &self {
-            Op::Value(_) => 1,
-            Op::Ref(_, _) => 2,
-            Op::Bin(BinOp::Add, _, _, _) => 3,
-            Op::Bin(BinOp::Sub, _, _, _) => 4,
-            Op::Bin(BinOp::Mul, _, _, _) => 5,
-            Op::Bin(BinOp::Div, _, _, _) => 6,
-            Op::Bin(BinOp::Rem, _, _, _) => 7,
-            Op::Bin(BinOp::Dot, _, _, _) => 8,
-            Op::Bin(BinOp::Concat, _, _, _) => 9,
-            Op::Bin(BinOp::Pow, _, _, _) => 12,
-            Op::Bin(BinOp::Equ, _, _, _) => 33,
-            Op::Bin(BinOp::And, _, _, _) => 34,
-            Op::Pair(_, _, _) => 13,
-            Op::Ram(_, _) => 14,
-            Op::Vec(_) => 15,
-            Op::Record(_) => 16,
-            Op::Random(_, _) => 17,
-            Op::Challenge(_, _) => 18,
-            Op::Interpolate(_, _) => 19,
-            Op::Fft(_) => 20,
-            Op::Assert(_) => 21,
-            Op::Verify(_) => 24,
-            Op::Poly(_) => 22,
-            Op::Evaluate(_, _, _) => 23,
-            Op::Map(_, _) => 30,
-            Op::ReduceMap(_, _, _) => 31,
-            Op::LoopParam(_, _) => 32,
-            Op::Coef(_) => 25,
-            Op::Mle(_) => 26,
-            Op::Reduce(_, _) => 27,
-            Op::Proj(_, _, _) => 28,
-            Op::Ifft(_) => 29,
-            Op::ToScalar(_) => 35,
-        }
-    }
-
     /// Type inference for operations
     pub fn typ(&self) -> ATyp {
         match &self {
@@ -309,7 +272,7 @@ impl<C: Backend, R> Op<C, R> {
             // Under the degree convention, k coefficients = max degree k-1.
             Op::Ifft(op) => poly_typ_from_vec(op.typ()),
             // Op::Fft(p): p : Uni(m) → Vec<F, m + 1>.
-            Op::Fft(op) => coef_typ_from_poly(op.typ()),
+            Op::Fft(op) => fft_typ(op.typ()),
             Op::Assert(op) | Op::Verify(op) => {
                 // Assert/Verify are side-effects; their type is Unit.
                 // The operand must be Bool (not Vec<Bool>).
@@ -328,7 +291,7 @@ impl<C: Backend, R> Op<C, R> {
             Op::Poly(op) => poly_typ_from_vec(op.typ()),
             Op::Evaluate(p, selector, points) => match (selector, points) {
                 // Grid evaluation: polynomial coefficients → evaluations on the FFT grid.
-                (None, None) => coef_typ_from_poly(p.typ()),
+                (None, None) => fft_typ(p.typ()),
                 // Ordinary evaluation at scalar/vector points.
                 (None, Some(x)) => {
                     // Compute the result type of evaluating polynomial `p` at
@@ -529,8 +492,7 @@ impl<C: Backend> GOp<C> {
             BinOp::Pow => Self::pow(a, b, typ),
             BinOp::Dot => Self::dot(a, b, typ),
             BinOp::Concat => Self::concat(a, b, typ),
-            BinOp::Equ => Op::Bin(BinOp::Equ, mk::<C>(a), mk::<C>(b), typ),
-            BinOp::And => Op::Bin(BinOp::And, mk::<C>(a), mk::<C>(b), typ),
+            BinOp::Equ | BinOp::Neq | BinOp::And => Op::Bin(op, mk::<C>(a), mk::<C>(b), typ),
         }
     }
 
@@ -683,19 +645,32 @@ impl<C: Backend> GOp<C> {
                         .collect(),
                 )
             }
-            // Commuting conversion (fft a + fft b) = fft (a + b)
-            (Op::Fft(l), Op::Fft(r)) => {
-                Op::Fft(mk::<C>(Op::add(l.get().clone(), r.get().clone(), typ)))
+            (v1, v2) => Op::linear_conversion(BinOp::Add, v1, v2, typ),
+        }
+    }
+
+    /// `v1 op v2` for `op` one of `+` and `-`, through the linear operation both sides apply
+    /// when they apply the same one: `fft a ± fft b = fft (a ± b)`, likewise for an inverse FFT
+    /// of vectors of one length (a shorter vector's sum keeps the longer one's tail, which is
+    /// not the sum of the polynomials) and for interpolation at the same points. The inner sum
+    /// has the operation's input type: a polynomial for an FFT, a vector for the others.
+    fn linear_conversion(op: BinOp, v1: Self, v2: Self, typ: ATyp) -> Self {
+        let combine = |l: &HOp<C>, r: &HOp<C>, inner: ATyp| {
+            let (l, r) = (l.get().clone(), r.get().clone());
+            mk::<C>(match op {
+                BinOp::Add => Op::add(l, r, inner),
+                _ => Op::sub(l, r, inner),
+            })
+        };
+        match (v1, v2) {
+            (Op::Fft(l), Op::Fft(r)) => Op::Fft(combine(&l, &r, poly_typ_from_vec(typ))),
+            (Op::Ifft(l), Op::Ifft(r)) if l.typ() == r.typ() => {
+                Op::Ifft(combine(&l, &r, fft_typ(typ)))
             }
-            // Commuting conversion (ifft a + ifft b) = ifft (a + b)
-            (Op::Ifft(l), Op::Ifft(r)) => {
-                Op::Ifft(mk::<C>(Op::add(l.get().clone(), r.get().clone(), typ)))
-            }
-            // Commuting conversion (interpolate p a + interpolate p b) = interpolate p (a + b)
             (Op::Interpolate(lp, l), Op::Interpolate(rp, r)) if lp == rp => {
-                Op::Interpolate(lp, mk::<C>(Op::add(l.get().clone(), r.get().clone(), typ)))
+                Op::Interpolate(lp, combine(&l, &r, fft_typ(typ)))
             }
-            (v1, v2) => Op::Bin(BinOp::Add, mk::<C>(v1), mk::<C>(v2), typ),
+            (v1, v2) => Op::Bin(op, mk::<C>(v1), mk::<C>(v2), typ),
         }
     }
 
@@ -745,19 +720,7 @@ impl<C: Backend> GOp<C> {
                         .collect(),
                 )
             }
-            // Commuting conversion (fft a - fft b) = fft (a - b)
-            (Op::Fft(l), Op::Fft(r)) => {
-                Op::Fft(mk::<C>(Op::sub(l.get().clone(), r.get().clone(), typ)))
-            }
-            // Commuting conversion (ifft a - ifft b) = ifft (a - b)
-            (Op::Ifft(l), Op::Ifft(r)) => {
-                Op::Ifft(mk::<C>(Op::sub(l.get().clone(), r.get().clone(), typ)))
-            }
-            // Commuting conversion (interpolate p a - interpolate p b) = interpolate p (a - b)
-            (Op::Interpolate(lp, l), Op::Interpolate(rp, r)) if lp == rp => {
-                Op::Interpolate(lp, mk::<C>(Op::sub(l.get().clone(), r.get().clone(), typ)))
-            }
-            (v1, v2) => Op::Bin(BinOp::Sub, mk::<C>(v1), mk::<C>(v2), typ),
+            (v1, v2) => Op::linear_conversion(BinOp::Sub, v1, v2, typ),
         }
     }
 
@@ -770,8 +733,13 @@ impl<C: Backend> GOp<C> {
     /// Panics if `typ` is not a vector type while either operand is a vector.
     pub fn mul(v1: Self, v2: Self, typ: ATyp) -> Self {
         match (v1, v2) {
-            // 0 * v = v * 0 = 0
-            (Op::Value(a), _) | (_, Op::Value(a)) if a.is_zero() => Op::zero(&typ),
+            // 0 * v = v * 0 = 0, except for a polynomial: a constant `Op::Value` is typed by
+            // its value, which would lose the declared polynomial type.
+            (Op::Value(a), _) | (_, Op::Value(a))
+                if a.is_zero() && !matches!(typ, ATyp::Poly(_)) =>
+            {
+                Op::zero(&typ)
+            }
             // 1 * v = v * 1 = v, only when `v` already has the result type.
             (Op::Value(a), b) | (b, Op::Value(a)) if a.is_one() && b.typ() == typ => b,
             // v1 * v2 = v1.mul(v2)

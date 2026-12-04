@@ -70,6 +70,13 @@ pub enum BinOp {
     ///     ```
     Equ,
 
+    ///     Inequality comparison: the negation of [`BinOp::Equ`].
+    ///     **Zippel Code:**
+    ///     ```zippel
+    ///     let b = x != y;
+    ///     ```
+    Neq,
+
     ///     Logical AND: both operands must be `Bool`, result is `Bool`.
     ///     In the GB encoding, `&&` is multiplication (`a * b`), since `Bool`
     ///     values are 0/1 field elements.
@@ -526,7 +533,7 @@ impl BinOp {
     pub const fn precedence(&self) -> Precedence {
         match self {
             BinOp::And => Precedence::And,
-            BinOp::Equ => Precedence::Equ,
+            BinOp::Equ | BinOp::Neq => Precedence::Equ,
             BinOp::Concat => Precedence::Concat,
             BinOp::Add | BinOp::Sub => Precedence::Additive,
             BinOp::Mul | BinOp::Div | BinOp::Rem => Precedence::Multiplicative,
@@ -592,6 +599,7 @@ impl fmt::Display for BinOp {
             BinOp::Concat => "++",
             BinOp::Rem => "%",
             BinOp::Equ => "==",
+            BinOp::Neq => "!=",
             BinOp::And => "&&",
         })
     }

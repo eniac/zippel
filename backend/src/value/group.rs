@@ -101,51 +101,21 @@ impl<C: Backend> Value<C> {
     /// iteration truncates to the shorter operand instead.
     #[inline]
     pub fn value_dot(&self, other: &mut Self) {
-        // A G2 vector with a key pairs through the backend, which may use the key; any
-        // other dot sees its points.
-        let keyed_pairing = match (self, &*other) {
-            (Value::VecG1(a), Value::VecG2Affine(b)) | (Value::VecG2Affine(b), Value::VecG1(a))
-                if b.key().is_some() =>
-            {
-                Some(C::multi_pairing(a, b))
+        match (&self, &other) {
+            // An affine G2 vector pairs through the backend, which may use its key.
+            (Value::VecG1(a), Value::VecG2Affine(b)) | (Value::VecG2Affine(b), Value::VecG1(a)) => {
+                *other = Value::GT(C::multi_pairing(a, b).into());
             }
             (Value::VecG1Affine(a), Value::VecG2Affine(b))
-            | (Value::VecG2Affine(b), Value::VecG1Affine(a))
-                if b.key().is_some() =>
-            {
+            | (Value::VecG2Affine(b), Value::VecG1Affine(a)) => {
                 let g1 = a.iter().map(|a| (*a).into()).collect::<Vec<_>>();
-                Some(C::multi_pairing(&g1, b))
+                *other = Value::GT(C::multi_pairing(&g1, b).into());
             }
-            _ => None,
-        };
-        if let Some(gt) = keyed_pairing {
-            *other = Value::GT(gt.into());
-            return;
-        }
-        match (&self, &other) {
             (Value::VecG1(a), Value::VecG2(b)) => {
                 *other = Value::GT(<C::P as Pairing>::multi_pairing(a, b).into())
             }
             (Value::VecG2(b), Value::VecG1(a)) => {
                 *other = Value::GT(<C::P as Pairing>::multi_pairing(a, b).into())
-            }
-            (Value::VecG1Affine(a), Value::VecG2Affine(b)) => {
-                let g1 = a.iter().map(|a| (*a).into()).collect::<Vec<_>>();
-                let g2 = b.iter().map(|b| (*b).into()).collect::<Vec<_>>();
-                *other = Value::GT(<C::P as Pairing>::multi_pairing(&g1, &g2).into())
-            }
-            (Value::VecG2Affine(b), Value::VecG1Affine(a)) => {
-                let g1 = a.iter().map(|a| (*a).into()).collect::<Vec<_>>();
-                let g2 = b.iter().map(|b| (*b).into()).collect::<Vec<_>>();
-                *other = Value::GT(<C::P as Pairing>::multi_pairing(&g1, &g2).into())
-            }
-            (Value::VecG1(a), Value::VecG2Affine(b)) => {
-                let g2 = b.iter().map(|b| (*b).into()).collect::<Vec<_>>();
-                *other = Value::GT(<C::P as Pairing>::multi_pairing(a, &g2).into())
-            }
-            (Value::VecG2Affine(b), Value::VecG1(a)) => {
-                let g2 = b.iter().map(|b| (*b).into()).collect::<Vec<_>>();
-                *other = Value::GT(<C::P as Pairing>::multi_pairing(a, &g2).into())
             }
             (Value::VecG1Affine(a), Value::VecG2(b)) => {
                 let g1 = a.iter().map(|a| (*a).into()).collect::<Vec<_>>();
@@ -161,7 +131,7 @@ impl<C: Backend> Value<C> {
                     .par_iter()
                     .map(|a| C::F::from_usize(*a))
                     .collect::<Vec<_>>();
-                *other = Value::g1(C::G1::msm(b, &vf));
+                *other = Value::g1(C::msm_g1(b, &vf));
             }
             (Value::VecIndex(a), Value::VecG2Affine(b))
             | (Value::VecG2Affine(b), Value::VecIndex(a)) => {
@@ -169,7 +139,7 @@ impl<C: Backend> Value<C> {
                     .par_iter()
                     .map(|a| C::F::from_usize(*a))
                     .collect::<Vec<_>>();
-                *other = Value::g2(C::G2::msm(b, &vf));
+                *other = Value::g2(C::msm_g2(b, &vf));
             }
             (Value::VecIndex(a), Value::VecGT(b)) | (Value::VecGT(b), Value::VecIndex(a)) => {
                 let vf: Vec<C::F> = a

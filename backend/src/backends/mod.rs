@@ -20,7 +20,7 @@ pub use arkworks::{
 };
 pub use ff_group::{DalekRistretto, PastaPallas};
 pub use hybrid::ArkFrRistretto;
-pub use keys::{Key, Keyed, NoKey};
+pub use keys::{Key, KeySide, Keyed, NoKey};
 
 use crate::value::points::Points;
 

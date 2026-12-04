@@ -1062,7 +1062,7 @@ impl<'a> Arbitrary<'a> for Mle2Poly {
     }
 }
 
-/// Non-zero scalar polynomial (for division tests)
+/// Non-zero constant univariate polynomial (for division tests)
 #[derive(Debug, Clone)]
 struct NonZeroScalarPoly(TestValue);
 
@@ -1070,17 +1070,28 @@ impl<'a> Arbitrary<'a> for NonZeroScalarPoly {
     fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
         let s = Fr::from(u.int_in_range(1u64..=100)?);
         Ok(NonZeroScalarPoly(TestValue::poly(
-            VirtualPolynomial::from_scalar(s),
+            VirtualPolynomial::constant(s, 1),
         )))
     }
 }
 
-fn zero_poly() -> TestValue {
-    TestValue::poly(VirtualPolynomial::from_scalar(Fr::from(0)))
+fn zero_poly(num_vars: usize) -> TestValue {
+    TestValue::poly(VirtualPolynomial::constant(Fr::from(0), num_vars))
 }
 
-fn one_poly() -> TestValue {
-    TestValue::poly(VirtualPolynomial::from_scalar(Fr::from(1)))
+fn one_poly(num_vars: usize) -> TestValue {
+    TestValue::poly(VirtualPolynomial::constant(Fr::from(1), num_vars))
+}
+
+/// A random one-variable MLE value, which univariate polynomials can be combined with.
+fn mle1(u: &mut Unstructured<'_>) -> arbitrary::Result<TestValue> {
+    let evals = vec![
+        Fr::from(u.int_in_range(1u64..=100)?),
+        Fr::from(u.int_in_range(1u64..=100)?),
+    ];
+    Ok(TestValue::poly(VirtualPolynomial::from_poly(
+        PolyVariant::dense_mle(1, evals),
+    )))
 }
 
 // --- Cross-type interaction: VPoly + Uni → Poly ---
@@ -1088,9 +1099,7 @@ fn one_poly() -> TestValue {
 #[test]
 fn pbt_vpoly_add_uni() {
     arbtest::arbtest(|u| {
-        let a: Mle2Poly = u.arbitrary()?;
-        let b: Mle2Poly = u.arbitrary()?;
-        let vpoly = a.0.clone() * b.0.clone();
+        let vpoly = mle1(u)? * mle1(u)?;
         let c: UniPoly = u.arbitrary()?;
         let result = vpoly + c.0;
         assert!(matches!(result, TestValue::Poly(_)));
@@ -1119,8 +1128,7 @@ fn pbt_vpoly_add_mle() {
 fn pbt_uni_add_mle() {
     arbtest::arbtest(|u| {
         let a: UniPoly = u.arbitrary()?;
-        let b: Mle2Poly = u.arbitrary()?;
-        let result = a.0 + b.0;
+        let result = a.0 + mle1(u)?;
         assert!(matches!(result, TestValue::Poly(_)));
         Ok(())
     });
@@ -1133,7 +1141,7 @@ fn pbt_uni_add_commutativity() {
     arbtest::arbtest(|u| {
         let a: UniPoly = u.arbitrary()?;
         let b: UniPoly = u.arbitrary()?;
-        assert_eq!(a.0.clone() + b.0.clone(), b.0 + a.0);
+        assert_same(a.0.clone() + b.0.clone(), b.0 + a.0);
         Ok(())
     });
 }
@@ -1146,7 +1154,7 @@ fn pbt_uni_add_associativity() {
         let a: UniPoly = u.arbitrary()?;
         let b: UniPoly = u.arbitrary()?;
         let c: UniPoly = u.arbitrary()?;
-        assert_eq!((a.0.clone() + b.0.clone()) + c.0.clone(), a.0 + (b.0 + c.0));
+        assert_same((a.0.clone() + b.0.clone()) + c.0.clone(), a.0 + (b.0 + c.0));
         Ok(())
     });
 }
@@ -1157,9 +1165,9 @@ fn pbt_uni_add_associativity() {
 fn pbt_uni_add_identity() {
     arbtest::arbtest(|u| {
         let a: UniPoly = u.arbitrary()?;
-        let z = zero_poly();
-        assert_eq!(a.0.clone() + z.clone(), a.0.clone());
-        assert_eq!(z + a.0.clone(), a.0);
+        let z = zero_poly(1);
+        assert_same(a.0.clone() + z.clone(), a.0.clone());
+        assert_same(z + a.0.clone(), a.0);
         Ok(())
     });
 }
@@ -1171,7 +1179,7 @@ fn pbt_uni_add_sub_inverse() {
     arbtest::arbtest(|u| {
         let a: UniPoly = u.arbitrary()?;
         let b: UniPoly = u.arbitrary()?;
-        assert_eq!((a.0.clone() + b.0.clone()) - b.0, a.0);
+        assert_same((a.0.clone() + b.0.clone()) - b.0, a.0);
         Ok(())
     });
 }
@@ -1183,7 +1191,7 @@ fn pbt_uni_mul_commutativity() {
     arbtest::arbtest(|u| {
         let a: UniPoly = u.arbitrary()?;
         let b: UniPoly = u.arbitrary()?;
-        assert_eq!(a.0.clone() * b.0.clone(), b.0 * a.0);
+        assert_same(a.0.clone() * b.0.clone(), b.0 * a.0);
         Ok(())
     });
 }
@@ -1196,7 +1204,7 @@ fn pbt_uni_mul_associativity() {
         let a: UniPoly = u.arbitrary()?;
         let b: UniPoly = u.arbitrary()?;
         let c: UniPoly = u.arbitrary()?;
-        assert_eq!((a.0.clone() * b.0.clone()) * c.0.clone(), a.0 * (b.0 * c.0));
+        assert_same((a.0.clone() * b.0.clone()) * c.0.clone(), a.0 * (b.0 * c.0));
         Ok(())
     });
 }
@@ -1207,9 +1215,9 @@ fn pbt_uni_mul_associativity() {
 fn pbt_uni_mul_identity() {
     arbtest::arbtest(|u| {
         let a: UniPoly = u.arbitrary()?;
-        let o = one_poly();
-        assert_eq!(a.0.clone() * o.clone(), a.0.clone());
-        assert_eq!(o * a.0.clone(), a.0);
+        let o = one_poly(1);
+        assert_same(a.0.clone() * o.clone(), a.0.clone());
+        assert_same(o * a.0.clone(), a.0);
         Ok(())
     });
 }
@@ -1222,7 +1230,7 @@ fn pbt_uni_mul_div_inverse() {
         let a: UniPoly = u.arbitrary()?;
         let b: NonZeroScalarPoly = u.arbitrary()?;
         let result = (a.0.clone() * b.0.clone()) / b.0;
-        assert_eq!(result, a.0);
+        assert_same(result, a.0);
         Ok(())
     });
 }
@@ -1234,7 +1242,7 @@ fn pbt_mle_add_commutativity() {
     arbtest::arbtest(|u| {
         let a: Mle2Poly = u.arbitrary()?;
         let b: Mle2Poly = u.arbitrary()?;
-        assert_eq!(a.0.clone() + b.0.clone(), b.0 + a.0);
+        assert_same(a.0.clone() + b.0.clone(), b.0 + a.0);
         Ok(())
     });
 }
@@ -1247,7 +1255,7 @@ fn pbt_mle_add_associativity() {
         let a: Mle2Poly = u.arbitrary()?;
         let b: Mle2Poly = u.arbitrary()?;
         let c: Mle2Poly = u.arbitrary()?;
-        assert_eq!((a.0.clone() + b.0.clone()) + c.0.clone(), a.0 + (b.0 + c.0));
+        assert_same((a.0.clone() + b.0.clone()) + c.0.clone(), a.0 + (b.0 + c.0));
         Ok(())
     });
 }
@@ -1258,9 +1266,9 @@ fn pbt_mle_add_associativity() {
 fn pbt_mle_add_identity() {
     arbtest::arbtest(|u| {
         let a: Mle2Poly = u.arbitrary()?;
-        let z = zero_poly();
-        assert_eq!(a.0.clone() + z.clone(), a.0.clone());
-        assert_eq!(z + a.0.clone(), a.0);
+        let z = zero_poly(2);
+        assert_same(a.0.clone() + z.clone(), a.0.clone());
+        assert_same(z + a.0.clone(), a.0);
         Ok(())
     });
 }
@@ -1272,7 +1280,7 @@ fn pbt_mle_add_sub_inverse() {
     arbtest::arbtest(|u| {
         let a: Mle2Poly = u.arbitrary()?;
         let b: Mle2Poly = u.arbitrary()?;
-        assert_eq!((a.0.clone() + b.0.clone()) - b.0, a.0);
+        assert_same((a.0.clone() + b.0.clone()) - b.0, a.0);
         Ok(())
     });
 }
@@ -1286,7 +1294,7 @@ fn pbt_mle_scalar_mul_div_inverse() {
         let s = Fr::from(u.int_in_range(1u64..=100)?);
         let sv = TestValue::Scalar(s);
         let result = (a.0.clone() * sv.clone()) / sv;
-        assert_eq!(result, a.0);
+        assert_same(result, a.0);
         Ok(())
     });
 }
@@ -1327,7 +1335,7 @@ fn pbt_uni_vpoly_add_commutativity() {
     arbtest::arbtest(|u| {
         let a: UniVPoly = u.arbitrary()?;
         let b: UniVPoly = u.arbitrary()?;
-        assert_eq!(a.0.clone() + b.0.clone(), b.0 + a.0);
+        assert_same(a.0.clone() + b.0.clone(), b.0 + a.0);
         Ok(())
     });
 }
@@ -1340,7 +1348,7 @@ fn pbt_uni_vpoly_add_associativity() {
         let a: UniVPoly = u.arbitrary()?;
         let b: UniVPoly = u.arbitrary()?;
         let c: UniVPoly = u.arbitrary()?;
-        assert_eq!((a.0.clone() + b.0.clone()) + c.0.clone(), a.0 + (b.0 + c.0));
+        assert_same((a.0.clone() + b.0.clone()) + c.0.clone(), a.0 + (b.0 + c.0));
         Ok(())
     });
 }
@@ -1351,9 +1359,9 @@ fn pbt_uni_vpoly_add_associativity() {
 fn pbt_uni_vpoly_add_identity() {
     arbtest::arbtest(|u| {
         let a: UniVPoly = u.arbitrary()?;
-        let z = zero_poly();
-        assert_eq!(a.0.clone() + z.clone(), a.0.clone());
-        assert_eq!(z + a.0.clone(), a.0);
+        let z = zero_poly(1);
+        assert_same(a.0.clone() + z.clone(), a.0.clone());
+        assert_same(z + a.0.clone(), a.0);
         Ok(())
     });
 }
@@ -1365,7 +1373,7 @@ fn pbt_uni_vpoly_add_sub_inverse() {
     arbtest::arbtest(|u| {
         let a: UniVPoly = u.arbitrary()?;
         let b: UniVPoly = u.arbitrary()?;
-        assert_eq!((a.0.clone() + b.0.clone()) - b.0, a.0);
+        assert_same((a.0.clone() + b.0.clone()) - b.0, a.0);
         Ok(())
     });
 }
@@ -1377,7 +1385,7 @@ fn pbt_uni_vpoly_mul_commutativity() {
     arbtest::arbtest(|u| {
         let a: UniVPoly = u.arbitrary()?;
         let b: UniVPoly = u.arbitrary()?;
-        assert_eq!(a.0.clone() * b.0.clone(), b.0 * a.0);
+        assert_same(a.0.clone() * b.0.clone(), b.0 * a.0);
         Ok(())
     });
 }
@@ -1390,7 +1398,7 @@ fn pbt_uni_vpoly_mul_associativity() {
         let a: UniVPoly = u.arbitrary()?;
         let b: UniVPoly = u.arbitrary()?;
         let c: UniVPoly = u.arbitrary()?;
-        assert_eq!((a.0.clone() * b.0.clone()) * c.0.clone(), a.0 * (b.0 * c.0));
+        assert_same((a.0.clone() * b.0.clone()) * c.0.clone(), a.0 * (b.0 * c.0));
         Ok(())
     });
 }
@@ -1401,9 +1409,9 @@ fn pbt_uni_vpoly_mul_associativity() {
 fn pbt_uni_vpoly_mul_identity() {
     arbtest::arbtest(|u| {
         let a: UniVPoly = u.arbitrary()?;
-        let o = one_poly();
-        assert_eq!(a.0.clone() * o.clone(), a.0.clone());
-        assert_eq!(o * a.0.clone(), a.0);
+        let o = one_poly(1);
+        assert_same(a.0.clone() * o.clone(), a.0.clone());
+        assert_same(o * a.0.clone(), a.0);
         Ok(())
     });
 }
@@ -1416,7 +1424,9 @@ fn pbt_uni_vpoly_scalar_mul_div_inverse() {
         let a: UniVPoly = u.arbitrary()?;
         let s: NonZeroScalarPoly = u.arbitrary()?;
         let result = (a.0.clone() * s.0.clone()) / s.0;
-        assert_eq!(result, a.0);
+        // Division normalizes, so the quotient is one factor where `a` is a product of two:
+        // the same polynomial, not the same structure.
+        assert!(TestValue::equ(&result, &a.0), "{result} != {}", a.0);
         Ok(())
     });
 }
@@ -1428,7 +1438,7 @@ fn pbt_mle_vpoly_add_commutativity() {
     arbtest::arbtest(|u| {
         let a: MleVPoly = u.arbitrary()?;
         let b: MleVPoly = u.arbitrary()?;
-        assert_eq!(a.0.clone() + b.0.clone(), b.0 + a.0);
+        assert_same(a.0.clone() + b.0.clone(), b.0 + a.0);
         Ok(())
     });
 }
@@ -1441,7 +1451,7 @@ fn pbt_mle_vpoly_add_associativity() {
         let a: MleVPoly = u.arbitrary()?;
         let b: MleVPoly = u.arbitrary()?;
         let c: MleVPoly = u.arbitrary()?;
-        assert_eq!((a.0.clone() + b.0.clone()) + c.0.clone(), a.0 + (b.0 + c.0));
+        assert_same((a.0.clone() + b.0.clone()) + c.0.clone(), a.0 + (b.0 + c.0));
         Ok(())
     });
 }
@@ -1452,9 +1462,9 @@ fn pbt_mle_vpoly_add_associativity() {
 fn pbt_mle_vpoly_add_identity() {
     arbtest::arbtest(|u| {
         let a: MleVPoly = u.arbitrary()?;
-        let z = zero_poly();
-        assert_eq!(a.0.clone() + z.clone(), a.0.clone());
-        assert_eq!(z + a.0.clone(), a.0);
+        let z = zero_poly(2);
+        assert_same(a.0.clone() + z.clone(), a.0.clone());
+        assert_same(z + a.0.clone(), a.0);
         Ok(())
     });
 }
@@ -1466,7 +1476,7 @@ fn pbt_mle_vpoly_add_sub_inverse() {
     arbtest::arbtest(|u| {
         let a: MleVPoly = u.arbitrary()?;
         let b: MleVPoly = u.arbitrary()?;
-        assert_eq!((a.0.clone() + b.0.clone()) - b.0, a.0);
+        assert_same((a.0.clone() + b.0.clone()) - b.0, a.0);
         Ok(())
     });
 }
@@ -1478,7 +1488,7 @@ fn pbt_mle_vpoly_mul_commutativity() {
     arbtest::arbtest(|u| {
         let a: MleVPoly = u.arbitrary()?;
         let b: MleVPoly = u.arbitrary()?;
-        assert_eq!(a.0.clone() * b.0.clone(), b.0 * a.0);
+        assert_same(a.0.clone() * b.0.clone(), b.0 * a.0);
         Ok(())
     });
 }
@@ -1491,7 +1501,7 @@ fn pbt_mle_vpoly_mul_associativity() {
         let a: MleVPoly = u.arbitrary()?;
         let b: MleVPoly = u.arbitrary()?;
         let c: MleVPoly = u.arbitrary()?;
-        assert_eq!((a.0.clone() * b.0.clone()) * c.0.clone(), a.0 * (b.0 * c.0));
+        assert_same((a.0.clone() * b.0.clone()) * c.0.clone(), a.0 * (b.0 * c.0));
         Ok(())
     });
 }
@@ -1502,9 +1512,9 @@ fn pbt_mle_vpoly_mul_associativity() {
 fn pbt_mle_vpoly_mul_identity() {
     arbtest::arbtest(|u| {
         let a: MleVPoly = u.arbitrary()?;
-        let o = one_poly();
-        assert_eq!(a.0.clone() * o.clone(), a.0.clone());
-        assert_eq!(o * a.0.clone(), a.0);
+        let o = one_poly(2);
+        assert_same(a.0.clone() * o.clone(), a.0.clone());
+        assert_same(o * a.0.clone(), a.0);
         Ok(())
     });
 }
@@ -1518,7 +1528,7 @@ fn pbt_mle_vpoly_scalar_mul_div_inverse() {
         let s = Fr::from(u.int_in_range(1u64..=100)?);
         let sv = TestValue::Scalar(s);
         let result = (a.0.clone() * sv.clone()) / sv;
-        assert_eq!(result, a.0);
+        assert_same(result, a.0);
         Ok(())
     });
 }
@@ -1526,15 +1536,15 @@ fn pbt_mle_vpoly_scalar_mul_div_inverse() {
 #[test]
 fn sparse_reduce_matches_generic() {
     // A single SparseMle factor forces the sparse fused path; the round poly
-    // must match the trusted generic per-(t, tail) evaluate_mv oracle.
+    // must match the trusted generic per-(t, tail) evaluate oracle.
     let evals = vec![
         (0, Fr::from(2u64)),
         (3, Fr::from(5u64)),
         (5, Fr::from(7u64)),
     ];
-    let vp = VirtualPolynomial::from_poly(PolyVariant::SparseMle { num_vars: 3, evals });
+    let vp = VirtualPolynomial::from_poly(PolyVariant::sparse_mle(3, evals));
     for free_variable in 0..3 {
-        let round = vp.sum_over_hypercube_except(free_variable, 2, 1);
+        let round = vp.sum_over_hypercube(free_variable..free_variable + 1);
         for t_u in [0u64, 1, 2, 3, 4] {
             let t = Fr::from(t_u);
             let mut expected = Fr::zero();
@@ -1547,9 +1557,13 @@ fn sparse_reduce_matches_generic() {
                 };
                 let mut point = vec![b0, b1];
                 point.insert(free_variable, t);
-                expected += vp.evaluate_mv(&point).unwrap();
+                expected += vp.evaluate(&point).unwrap();
             }
-            assert_eq!(round.evaluate_uv(&t), expected, "round mismatch at t={t_u}");
+            assert_eq!(
+                round.evaluate(&[t]).unwrap(),
+                expected,
+                "round mismatch at t={t_u}"
+            );
         }
     }
 }
@@ -1633,4 +1647,15 @@ fn test_interpolation_at_repeated_points_fails() {
         Err(DivisionByZero)
     );
     assert!(evals.value_interpolate(Some(&vec_scalar(&[3, 4]))).is_ok());
+}
+
+/// Asserts the language's equality (`==` in a protocol), which compares polynomials as
+/// polynomials; Rust's `==` on values compares a polynomial by identity.
+#[track_caller]
+fn assert_same<C: crate::Backend>(
+    a: impl std::borrow::Borrow<crate::Value<C>>,
+    b: impl std::borrow::Borrow<crate::Value<C>>,
+) {
+    let (a, b) = (a.borrow(), b.borrow());
+    assert!(crate::Value::equ(a, b), "{a} != {b}");
 }

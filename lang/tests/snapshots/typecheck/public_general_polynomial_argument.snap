@@ -1,0 +1,23 @@
+---
+source: lang/tests/typecheck.rs
+---
+error: public argument `a` holds a general polynomial
+   ╭─[ test.zippel:4:17 ]
+   │
+ 4 │     instance a: Poly<F, 2, 2>,
+   │                 ──────┬──────  
+   │                       ╰──────── absorbed into the transcript, which needs a `Uni` or `Mle` polynomial
+   │                       │        
+   │                       ╰──────── note: pass its multilinear factors (e.g. `[Mle<F, N>; D]`) and build it in the body with `reduce(*, factors)`
+───╯
+
+---
+error: public argument `b` holds a general polynomial
+   ╭─[ test.zippel:5:13 ]
+   │
+ 5 │     vkey b: [P; 2],
+   │             ───┬──  
+   │                ╰──── absorbed into the transcript, which needs a `Uni` or `Mle` polynomial
+   │                │    
+   │                ╰──── note: pass its multilinear factors (e.g. `[Mle<F, N>; D]`) and build it in the body with `reduce(*, factors)`
+───╯

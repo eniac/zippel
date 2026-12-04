@@ -1,36 +1,39 @@
-use ark_ff::{One, Zero};
-use backend::{ATyp, ArkBls12_381, Backend, Value};
+use ark_ff::{One, UniformRand, Zero};
+use backend::{ArkBls12_381, Backend, Value};
 use lang::id::Vid;
 use share::Ctx;
 
 use crate::common::{self, size};
 
+/// `v = X^D` (monic) and `p = v * q` for a random `q` of degree `S - D`.
 fn make_inputs(sizes: &Ctx<lang::id::Tid, usize>) -> Ctx<Vid, Value<ArkBls12_381>> {
+    type F = <ArkBls12_381 as Backend>::F;
     let mut rng = rand::rngs::OsRng;
+    let (n, d) = (size(sizes, "S"), size(sizes, "D"));
 
-    let zero = <ArkBls12_381 as Backend>::F::zero();
-    let one = <ArkBls12_381 as Backend>::F::one();
-
-    let mut v_coeffs = vec![zero; size(sizes, "S") + 1];
-    *v_coeffs.last_mut().unwrap() = one;
-    let v = Value::<ArkBls12_381>::vec_scalar(v_coeffs.clone()).value_poly();
-
-    let alpha_val: Value<ArkBls12_381> = Value::<ArkBls12_381>::random(&mut rng, &ATyp::scalar());
-    let alpha = alpha_val.into_scalar();
-    let p_coeffs: Vec<<ArkBls12_381 as Backend>::F> = v_coeffs.iter().map(|c| *c * alpha).collect();
-    let p = Value::<ArkBls12_381>::vec_scalar(p_coeffs).value_poly();
+    let mut v_coeffs = vec![F::zero(); d + 1];
+    v_coeffs[d] = F::one();
+    let q_coeffs: Vec<F> = (0..=n - d).map(|_| F::rand(&mut rng)).collect();
+    let mut p_coeffs = vec![F::zero(); d];
+    p_coeffs.extend(&q_coeffs);
 
     Ctx::<Vid, Value<ArkBls12_381>>::from_iter([
-        (Vid("p".to_string()), p),
-        (Vid("v".to_string()), v),
+        (
+            Vid("p".to_string()),
+            Value::vec_scalar(p_coeffs).value_poly(),
+        ),
+        (
+            Vid("v".to_string()),
+            Value::vec_scalar(v_coeffs).value_poly(),
+        ),
     ])
 }
 
 pub fn spec() -> common::ExampleSpec<ArkBls12_381> {
     common::ExampleSpec {
         source: "examples/zerocheck/zerocheck.zippel",
-        run_defaults: &[("S", 524_288)],
-        analysis_defaults: &[("S", 1)],
+        run_defaults: &[("S", 524_288), ("D", 524_288)],
+        analysis_defaults: &[("S", 1), ("D", 1)],
         validate: None,
         make_inputs,
         analyses: &[common::Analysis::Completeness],

@@ -46,8 +46,9 @@ impl<C: Backend> Value<C> {
                 Value::vec_gt((0..*n).map(|_| GT::<C>::rand(rng)).collect())
             }
             ATyp::Vec(deref!(t), n) => Value::Vec((0..*n).map(|_| Self::random(rng, t)).collect()),
-            // Univariate poly: m = max_degree, so m+1 coefficients.
-            ATyp::Poly(PolyTyp::Uni { degree: m }) => {
+            // A univariate of degree exactly m (m + 1 coefficients, the leading one non-zero),
+            // the shape of `Uni<F, m>` and of `General<1, m>`.
+            ATyp::Poly(PolyTyp::Uni { degree: m } | PolyTyp::General { vars: 1, degree: m }) => {
                 let mut coeffs: Vec<C::F> = vec_rand(rng, *m + 1);
                 if *m > 0 {
                     while coeffs[*m].is_zero() {
@@ -56,27 +57,15 @@ impl<C: Backend> Value<C> {
                 }
                 Value::poly(VirtualPolynomial::univariate(coeffs))
             }
-            // Multilinear extension on the {0,1}^n hypercube: 2^n evaluations.
-            ATyp::Poly(PolyTyp::Mle { vars: n }) => {
+            // `General<0, m>`: a constant.
+            ATyp::Poly(PolyTyp::General { vars: 0, .. }) => {
+                Value::poly(VirtualPolynomial::constant(C::F::rand(rng), 0))
+            }
+            // Multilinear extension on the {0,1}^n hypercube: 2^n evaluations; also the
+            // representative of `General<n, m>` for n >= 2.
+            ATyp::Poly(PolyTyp::Mle { vars: n } | PolyTyp::General { vars: n, .. }) => {
                 let evals = vec_rand(rng, 1usize << *n);
                 Value::poly(VirtualPolynomial::dense_mle(*n, evals))
-            }
-            // n-variate poly, degree at most m in each variable. For n <= 1 produce a
-            // univariate of degree m; otherwise a multilinear extension as
-            // a representative inhabitant of the type.
-            ATyp::Poly(PolyTyp::General { vars: n, degree: m }) => {
-                if *n <= 1 {
-                    let mut coeffs: Vec<C::F> = vec_rand(rng, *m + 1);
-                    if *m > 0 {
-                        while coeffs[*m].is_zero() {
-                            coeffs[*m] = C::F::rand(rng);
-                        }
-                    }
-                    Value::poly(VirtualPolynomial::univariate(coeffs))
-                } else {
-                    let evals = vec_rand(rng, 1usize << *n);
-                    Value::poly(VirtualPolynomial::dense_mle(*n, evals))
-                }
             }
             ATyp::Record(fields) => {
                 let mut record_fields = Ctx::new();

@@ -192,8 +192,9 @@ pub fn eval_to_poly_as<C: AnalysisBackend>(
 }
 
 /// Selected evaluation: keep variable `range.start` free and substitute
-/// `fixed` for the remaining variables. Returns the residual univariate
-/// coefficient polys, or `None` for unsupported shapes.
+/// `fixed` for the remaining variables. Returns the residual's slots in its
+/// type's encoding (`selected_eval_typ`): a general polynomial's coefficients,
+/// an MLE's evaluations at 0 and 1; `None` for unsupported shapes.
 pub fn selected_eval_to_poly<C: AnalysisBackend>(
     p: &GOp<C>,
     range: &lang::ast::CRange,
@@ -257,12 +258,7 @@ pub fn selected_eval_to_poly<C: AnalysisBackend>(
                     fixed_idx += 1;
                 }
                 let term = &p_polys[idx] * &w;
-                if b[free] == 0 {
-                    out[0] = &out[0] + &term;
-                    out[1] = &out[1] - &term;
-                } else {
-                    out[1] = &out[1] + &term;
-                }
+                out[b[free]] = &out[b[free]] + &term;
             }
             Some(out)
         }

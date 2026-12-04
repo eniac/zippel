@@ -174,6 +174,7 @@ impl<C: AnalysisBackend> IdealBuilder<C> {
             Op::Assert(ref a) => ops::check::assert_op(&mut ctx, &var, a),
             Op::Verify(ref a) => ops::check::verify_op(&mut ctx, &var, a),
             Op::Bin(BinOp::Equ, ref a, ref b, _) => ops::bool::equ_op(&mut ctx, &var, a, b),
+            Op::Bin(BinOp::Neq, ref a, ref b, _) => ops::bool::neq_op(&mut ctx, &var, a, b),
             Op::Challenge(_, ref x) | Op::Random(_, ref x) => {
                 ops::sample::sample_op(&mut ctx, &var, x.as_ref());
             }

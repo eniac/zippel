@@ -1,14 +1,68 @@
 //! Vectors: indexing and slicing, concatenation, and building or splitting vector values.
 
 use super::Value;
-use crate::backends::keys::{Key, Keyed};
 use crate::ir::types::Lub;
-use crate::value::points::Points;
 use crate::{ABase, ATyp, Backend, Field, Group};
 use lang::typ::Nothing;
 use lang::typ::PolyTyp;
 use rayon::prelude::*;
 use std::sync::Arc;
+
+/// Which group a value's points are in, for concatenating point vectors.
+enum PointGroup {
+    G1,
+    G2,
+    Other,
+}
+
+fn point_group<C: Backend>(v: &Value<C>) -> PointGroup {
+    match v {
+        Value::G1(_) | Value::G1Affine(_) | Value::VecG1(_) | Value::VecG1Affine(_) => {
+            PointGroup::G1
+        }
+        Value::G2(_) | Value::G2Affine(_) | Value::VecG2(_) | Value::VecG2Affine(_) => {
+            PointGroup::G2
+        }
+        _ => PointGroup::Other,
+    }
+}
+
+/// Whether `v` is a point vector with a key.
+fn has_key<C: Backend>(v: &Value<C>) -> bool {
+    match v {
+        Value::VecG1Affine(a) => a.key().is_some(),
+        Value::VecG2Affine(a) => a.key().is_some(),
+        _ => false,
+    }
+}
+
+/// The points of a G1 value or vector, as affine points.
+///
+/// # Panics
+/// Panics for any other value.
+fn g1_points<C: Backend>(v: &Value<C>) -> crate::G1Points<C> {
+    match v {
+        Value::VecG1Affine(a) => a.clone(),
+        Value::G1(a) => vec![a.normalize()].into(),
+        Value::G1Affine(a) => vec![**a].into(),
+        Value::VecG1(a) => C::G1::normalize_batch(a).into(),
+        other => panic!("{other} has no G1 points"),
+    }
+}
+
+/// The points of a G2 value or vector, as affine points.
+///
+/// # Panics
+/// Panics for any other value.
+fn g2_points<C: Backend>(v: &Value<C>) -> crate::G2Points<C> {
+    match v {
+        Value::VecG2Affine(a) => a.clone(),
+        Value::G2(a) => vec![a.normalize()].into(),
+        Value::G2Affine(a) => vec![**a].into(),
+        Value::VecG2(a) => C::G2::normalize_batch(a).into(),
+        other => panic!("{other} has no G2 points"),
+    }
+}
 
 impl<C: Backend> Value<C> {
     /// Owning form of [`Value::concat`]: returns the concatenation of `self` and
@@ -106,33 +160,20 @@ impl<C: Backend> Value<C> {
     /// Panics if `self` is a polynomial, record, unit or bool (no concatenation
     /// rule), or if `r` cannot be re-shaped to match `self`.
     pub fn concat(self, r: &mut Self) {
-        if let Value::VecG2Affine(b) = &r
-            && let Some(right) = b.key()
-        {
-            // A right side with a key keeps what of it follows the concatenation; the
-            // left side brings its own key or the backend's for its points.
-            let left_points = match &self {
-                Value::VecG2Affine(a) => a.to_vec(),
-                Value::G2(a) => vec![a.normalize()],
-                Value::G2Affine(a) => vec![**a],
-                Value::VecG2(a) => C::G2::normalize_batch(a),
-                _ => panic!("Cannot concat {} with a G2 vector", self),
-            };
-            let left_keyed = match &self {
-                Value::VecG2Affine(a) => a.key(),
-                _ => None,
-            };
-            let prepared = match left_keyed {
-                Some(_) => None,
-                None => <C::G2Key as Key<_>>::prepare(&left_points),
-            };
-            let left =
-                left_keyed.or_else(|| prepared.as_ref().map(|key| Keyed { key, view: None }));
-            let key = left.and_then(|left| left.key.concat(left.view, right.key, right.view));
-            let mut points = left_points;
-            points.extend_from_slice(b);
-            *r = Value::VecG2Affine(Points::keyed(points, |_| key));
-            return;
+        // Points of one group, one side a vector with a key, concatenate through the key
+        // type, which keeps what of the keys still applies (`Points::concat`).
+        if has_key(&self) || has_key(r) {
+            match (point_group(&self), point_group(r)) {
+                (PointGroup::G1, PointGroup::G1) => {
+                    *r = Value::VecG1Affine(g1_points(&self).concat(&g1_points(r)));
+                    return;
+                }
+                (PointGroup::G2, PointGroup::G2) => {
+                    *r = Value::VecG2Affine(g2_points(&self).concat(&g2_points(r)));
+                    return;
+                }
+                _ => {}
+            }
         }
         // A vector left side is moved out: no copy when this is its only owner.
         match self {
@@ -311,11 +352,11 @@ impl<C: Backend> Value<C> {
     /// Panics if `vec` is empty, if the element types have no least upper bound, or
     /// if an element does not match the derived carrier.
     pub fn value_vec(vec: Vec<Self>) -> Self {
-        // Only the kind of the element type matters here (it picks the
-        // Vec variant; every polynomial kind keeps `Value::Vec`).
-        let mut typ = vec[0].shape_typ();
+        // The element type picks the vector's variant (every polynomial kind keeps
+        // `Value::Vec`).
+        let mut typ = vec[0].typ();
         for i in vec.iter().skip(1) {
-            typ = ATyp::lub_equ(&i.shape_typ(), &typ, &Nothing).unwrap();
+            typ = ATyp::lub_equ(&i.typ(), &typ, &Nothing).unwrap();
         }
         let mut vec_value = Value::Vec(vec.into());
         match typ {

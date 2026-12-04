@@ -517,30 +517,39 @@ mod op_additional_tests {
 
     #[test]
     fn test_op_add_commutative_fft() {
-        let a = GOp::<C>::value(&scalar::<C>(1));
-        let b = GOp::<C>::value(&scalar::<C>(2));
-        let fft_a = Op::Fft(mk::<C>(a));
-        let fft_b = Op::Fft(mk::<C>(b));
-        let typ = ATyp::scalar();
-        let result = Op::add(fft_a, fft_b, typ);
+        // Two `Uni(3)` polynomials; their FFTs are 4-vectors.
+        let poly = |c: u64| {
+            let coeffs = (0..4)
+                .map(|i| <C as backend::Backend>::F::from(c + i))
+                .collect();
+            GOp::<C>::value(&Value::poly(backend::VirtualPolynomial::univariate(coeffs)))
+        };
+        let fft_a = Op::Fft(mk::<C>(poly(1)));
+        let fft_b = Op::Fft(mk::<C>(poly(5)));
+        let result = Op::add(fft_a, fft_b, ATyp::vec_scalar(4));
 
-        match result {
-            Op::Fft(_) => (),
+        match &result {
+            Op::Fft(inner) => assert_eq!(inner.typ(), ATyp::uni(3)),
             _ => panic!("Expected Fft wrapper for add of fft values"),
         }
     }
 
     #[test]
     fn test_op_sub_commutative_interpolate() {
-        let a = GOp::<C>::value(&scalar::<C>(5));
-        let b = GOp::<C>::value(&scalar::<C>(2));
-        let interpolate_a = Op::Interpolate(mk::<C>(GOp::index(0)), mk::<C>(a));
-        let interpolate_b = Op::Interpolate(mk::<C>(GOp::index(0)), mk::<C>(b));
-        let typ = ATyp::scalar();
-        let result = Op::sub(interpolate_a, interpolate_b, typ);
+        // Evaluations at 4 points interpolate to a `Uni(3)`.
+        let evals = |c: u64| {
+            let values = (0..4)
+                .map(|i| <C as backend::Backend>::F::from(c + i))
+                .collect();
+            GOp::<C>::value(&Value::vec_scalar(values))
+        };
+        let points = mk::<C>(evals(10));
+        let interpolate_a = Op::Interpolate(points.clone(), mk::<C>(evals(5)));
+        let interpolate_b = Op::Interpolate(points, mk::<C>(evals(2)));
+        let result = Op::sub(interpolate_a, interpolate_b, ATyp::uni(3));
 
-        match result {
-            Op::Interpolate(_, _) => (),
+        match &result {
+            Op::Interpolate(_, inner) => assert_eq!(inner.typ(), ATyp::vec_scalar(4)),
             _ => panic!("Expected Interpolate wrapper for sub of interpolate values"),
         }
     }

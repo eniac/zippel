@@ -7,29 +7,27 @@
 //! - `multivariate`: the sparse multivariate encoding, and fixing its variables.
 //! - `arith`: arithmetic, dispatched on what a polynomial is (univariate, multilinear,
 //!   multivariate) rather than on how it is stored.
-//! - `ord`: a total order, consistent with the derived equality.
 
 mod arith;
 mod error;
 mod mle;
 mod multivariate;
-mod ord;
 mod uni;
 
 use crate::Field;
-use lang::typ::CRange;
 use std::borrow::Cow;
 use std::fmt;
+use std::ops::Range;
 
-pub use error::PolyError;
-pub use mle::DenseMle;
-use mle::Table;
+pub use error::{PolyError, PolyKind, PolyShape};
+pub use mle::{DenseMle, SparseMle};
+pub(crate) use mle::{Table, dense_sum, sum as mle_sum, sum_outside as mle_sum_outside, table_len};
 pub use multivariate::{Multivariate, Term};
+pub(crate) use uni::add_scaled;
 pub use uni::{DenseUni, SparseUni};
 
 /// Polynomial types supported by the backend. `Eq` is structural (the same encoding with the
-/// same contents), so it agrees with the structural `Ord` used to sort product factors; the
-/// language's `==` compares polynomials instead
+/// same contents); the language's `==` compares polynomials instead
 /// ([`VirtualPolynomial::same_polynomial`](crate::VirtualPolynomial::same_polynomial)).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PolyVariant<F: Field> {
@@ -41,55 +39,35 @@ pub enum PolyVariant<F: Field> {
     DenseMle(DenseMle<F>),
     /// Sparse multivariate polynomial
     SparseMultivariate(Multivariate<F>),
-    /// Sparse multilinear extension in **evaluation form**: a list of
-    /// `(boolean_index, value)` pairs interpreted as the MLE of a function
-    /// `f: {0,1}^num_vars → F` with `f(i) = value` for each listed pair and
-    /// `f(i) = 0` elsewhere (an index listed twice takes the sum). Indices are
-    /// LSB-first (variable 0 is the low bit of the index). Designed for
-    /// Spartan-style R1CS matrices, where `num_vars` is `2·log(N)` but only
-    /// ~3·N entries are non-zero — full evaluation and partial evaluation
-    /// run in `O(|evals| · num_vars)` rather than `O(2^num_vars)`. A result
-    /// that may or may not stay sparse (partial or selected evaluation, the
-    /// sum of two sparse MLEs) is encoded by its density; other arithmetic
-    /// goes through the dense table.
-    SparseMle {
-        /// Number of boolean variables of the underlying function; the dense
-        /// evaluation table this stands for would have `2^num_vars` entries.
-        num_vars: usize,
-        /// Non-zero entries as `(boolean_index, value)` pairs; all unlisted
-        /// indices evaluate to zero.
-        evals: Vec<(usize, F)>,
-    },
+    /// Sparse multilinear extension. A sum of MLEs, and a restriction of a sparse one, is
+    /// encoded by its density (see `mle::from_entries`); a restriction of a dense one stays
+    /// dense.
+    SparseMle(SparseMle<F>),
 }
 
-/// Checks a selected evaluation's shape: `free_range` is a non-empty unit-step
-/// range inside `input_num_vars`, and `fixed_len` covers every other variable.
-pub(crate) fn check_free_range<F: Field>(
-    input_num_vars: usize,
-    free_range: &CRange,
+/// Checks a restriction's shape: `free` lies inside `0..num_vars` (it may be empty), and
+/// `fixed_len` values fix every other variable.
+pub(crate) fn check_free_range(
+    num_vars: usize,
+    free: &Range<usize>,
     fixed_len: usize,
-) -> Result<(), PolyError<F>> {
-    let free_len = free_range.len();
-    if free_range.step() != 1
-        || free_range.start() >= free_range.end()
-        || free_range.end() > input_num_vars
-        || fixed_len != input_num_vars - free_len
-    {
+) -> Result<(), PolyError> {
+    if free.start > free.end || free.end > num_vars || fixed_len != num_vars - free.len() {
         return Err(PolyError::DimensionMismatch {
-            expected: input_num_vars.saturating_sub(free_len),
+            expected: num_vars.saturating_sub(free.len()),
             actual: fixed_len,
         });
     }
     Ok(())
 }
 
-/// The position of variable `var` among the fixed values of a selected evaluation, which list
-/// the variables before `free_range` and then those after it; `None` for a free variable.
-fn fixed_index_for_var(free_range: &CRange, var: usize) -> Option<usize> {
-    if var < free_range.start() {
+/// The position of variable `var` among the fixed values of a restriction, which list the
+/// variables before `free` and then those after it; `None` for a free variable.
+fn fixed_index_for_var(free: &Range<usize>, var: usize) -> Option<usize> {
+    if var < free.start {
         Some(var)
-    } else if var >= free_range.end() {
-        Some(free_range.start() + (var - free_range.end()))
+    } else if var >= free.end {
+        Some(free.start + (var - free.end))
     } else {
         None
     }
@@ -120,59 +98,57 @@ impl<F: Field> PolyVariant<F> {
     /// If an index is not below `2^num_vars`, as [`Self::dense_mle`] panics on a
     /// table of the wrong length.
     pub fn sparse_mle(num_vars: usize, entries: Vec<(usize, F)>) -> Self {
-        let table_len = u32::try_from(num_vars)
-            .ok()
-            .and_then(|n| 1usize.checked_shl(n))
-            .expect("sparse_mle: 2^num_vars overflows usize");
-        if let Some((index, _)) = entries.iter().find(|(i, _)| *i >= table_len) {
-            panic!("sparse_mle: index {index} outside the table of 2^{num_vars} entries");
-        }
-        PolyVariant::SparseMle {
-            num_vars,
-            evals: entries,
+        PolyVariant::SparseMle(SparseMle::new(num_vars, entries))
+    }
+
+    /// The constant `c` in `num_vars` variables: a table of one value in none (as `mle([c])`
+    /// is), a univariate polynomial in one, else a sparse multivariate polynomial of one
+    /// constant term.
+    pub fn constant(c: F, num_vars: usize) -> Self {
+        match num_vars {
+            0 => Self::dense_mle(0, vec![c]),
+            1 => PolyVariant::DenseUni(DenseUni::new(vec![c])),
+            _ => PolyVariant::SparseMultivariate(Multivariate::new(
+                num_vars,
+                vec![(c, Term::default())],
+            )),
         }
     }
 
-    /// Create a polynomial from a scalar constant
-    pub fn from_scalar(scalar: F) -> Self {
-        // Return as degree-0 univariate polynomial
-        PolyVariant::DenseUni(DenseUni::new(vec![scalar]))
-    }
-
-    /// A univariate polynomial's dense coefficients, borrowed when already dense.
-    fn dense_uni(&self) -> Option<Cow<'_, DenseUni<F>>> {
+    /// What this polynomial is, its contents borrowed: operations defined per kind match on
+    /// this rather than on the five stored encodings.
+    pub(crate) fn kind(&self) -> Kind<'_, F> {
         match self {
-            PolyVariant::DenseUni(p) => Some(Cow::Borrowed(p)),
-            PolyVariant::SparseUni(p) => Some(Cow::Owned(p.to_dense())),
-            _ => None,
+            PolyVariant::DenseUni(p) => Kind::Uni(Coefficients::Dense(p)),
+            PolyVariant::SparseUni(p) => Kind::Uni(Coefficients::Sparse(p)),
+            PolyVariant::DenseMle(mle) => Kind::Mle(mle.num_vars(), Table::Dense(mle.evals())),
+            PolyVariant::SparseMle(mle) => Kind::Mle(mle.num_vars(), Table::Sparse(mle.entries())),
+            PolyVariant::SparseMultivariate(p) => Kind::Multivariate(p),
         }
     }
 
-    /// A multilinear extension's variable count and evaluation table.
-    fn mle_table(&self) -> Option<(usize, Table<'_, F>)> {
-        match self {
-            PolyVariant::DenseMle(mle) => Some((mle.num_vars(), Table::Dense(mle.evals()))),
-            PolyVariant::SparseMle { num_vars, evals } => Some((*num_vars, Table::Sparse(evals))),
-            _ => None,
+    /// A polynomial in at most one variable as univariate coefficients (an MLE in one
+    /// variable is the line through its two values).
+    ///
+    /// # Panics
+    /// Panics if it has more than one variable.
+    pub fn to_univariate(&self) -> Cow<'_, DenseUni<F>> {
+        assert!(self.num_vars() <= 1, "{self} has more than one variable");
+        match self.kind() {
+            Kind::Uni(coefficients) => coefficients.dense(),
+            Kind::Mle(num_vars, table) => Cow::Owned(arith::line(num_vars, table)),
+            Kind::Multivariate(p) => Cow::Owned(DenseUni::new(p.terms().iter().fold(
+                Vec::new(),
+                |mut coeffs, (c, term)| {
+                    let power = term.powers().first().map_or(0, |&(_, power)| power);
+                    if coeffs.len() <= power {
+                        coeffs.resize(power + 1, F::zero());
+                    }
+                    coeffs[power] += *c;
+                    coeffs
+                },
+            ))),
         }
-    }
-
-    /// `constant + Σ c·p` over `terms`, when every `p` is a multilinear extension over
-    /// `num_vars` variables: all entries summed together, the result encoded by its
-    /// density; `None` otherwise.
-    pub(crate) fn multilinear_sum(
-        num_vars: usize,
-        constant: F,
-        terms: &[(F, &Self)],
-    ) -> Option<Self> {
-        let tables: Vec<(F, Table<'_, F>)> = terms
-            .iter()
-            .map(|&(c, p)| match p.mle_table()? {
-                (n, table) if n == num_vars => Some((c, table)),
-                _ => None,
-            })
-            .collect::<Option<_>>()?;
-        Some(mle::sum(num_vars, constant, &tables))
     }
 
     /// Get the degree of the polynomial
@@ -180,7 +156,9 @@ impl<F: Field> PolyVariant<F> {
         match self {
             PolyVariant::DenseUni(p) => p.degree(),
             PolyVariant::SparseUni(p) => p.degree(),
-            PolyVariant::DenseMle(_) | PolyVariant::SparseMle { .. } => 1,
+            PolyVariant::DenseMle(_) | PolyVariant::SparseMle(_) => {
+                usize::from(self.num_vars() > 0)
+            }
             PolyVariant::SparseMultivariate(p) => p.degree(),
         }
     }
@@ -191,7 +169,9 @@ impl<F: Field> PolyVariant<F> {
         match self {
             PolyVariant::DenseUni(p) => p.degree(),
             PolyVariant::SparseUni(p) => p.degree(),
-            PolyVariant::DenseMle(_) | PolyVariant::SparseMle { .. } => 1,
+            PolyVariant::DenseMle(_) | PolyVariant::SparseMle(_) => {
+                usize::from(self.num_vars() > 0)
+            }
             PolyVariant::SparseMultivariate(p) => p
                 .terms()
                 .iter()
@@ -201,46 +181,14 @@ impl<F: Field> PolyVariant<F> {
         }
     }
 
-    /// Whether the representation is consistent: a sparse MLE's indices are
-    /// in range. Arithmetic assumes this, and a sparse MLE's fields are
-    /// public, so a value from outside (a proof) is checked; the other
-    /// encodings' constructors enforce their invariants.
-    pub fn is_well_formed(&self) -> bool {
-        match self {
-            PolyVariant::SparseMle { num_vars, evals } => 1usize
-                .checked_shl(u32::try_from(*num_vars).unwrap_or(u32::MAX))
-                .is_some_and(|len| evals.iter().all(|(i, _)| *i < len)),
-            _ => true,
-        }
-    }
-
     /// The number of variables: 1 for a univariate polynomial.
     pub fn num_vars(&self) -> usize {
         match self {
             PolyVariant::DenseUni(_) | PolyVariant::SparseUni(_) => 1,
             PolyVariant::DenseMle(mle) => mle.num_vars(),
-            PolyVariant::SparseMle { num_vars, .. } => *num_vars,
+            PolyVariant::SparseMle(mle) => mle.num_vars(),
             PolyVariant::SparseMultivariate(p) => p.num_vars(),
         }
-    }
-
-    /// Check if this is a univariate polynomial
-    pub fn is_univariate(&self) -> bool {
-        matches!(self, PolyVariant::DenseUni(_) | PolyVariant::SparseUni(_))
-    }
-
-    /// Check if this is a multilinear polynomial
-    pub fn is_multilinear(&self) -> bool {
-        match self {
-            PolyVariant::DenseMle(_) | PolyVariant::SparseMle { .. } => true,
-            PolyVariant::SparseMultivariate(p) => p.degree() == 1,
-            PolyVariant::DenseUni(_) | PolyVariant::SparseUni(_) => false,
-        }
-    }
-
-    /// Check if this is a multivariate polynomial
-    pub fn is_multivariate(&self) -> bool {
-        !self.is_univariate()
     }
 
     /// Check if polynomial is zero
@@ -250,66 +198,28 @@ impl<F: Field> PolyVariant<F> {
             PolyVariant::SparseUni(p) => p.is_zero(),
             PolyVariant::DenseMle(mle) => mle.evals().iter().all(|v| v.is_zero()),
             PolyVariant::SparseMultivariate(p) => p.is_zero(),
-            PolyVariant::SparseMle { evals, .. } => evals.iter().all(|(_, v)| v.is_zero()),
+            PolyVariant::SparseMle(mle) => mle.entries().is_empty(),
         }
     }
 
-    /// The constant this polynomial is, if it is a constant (degree-0
-    /// univariate, zero-variable MLE, or constant zero-variable sparse
-    /// multivariate). The zero univariate stores no coefficient and is `0`.
+    /// The constant this polynomial is, if it is one by its form: a polynomial in no
+    /// variables, or a univariate or multivariate one of degree 0.
     pub fn to_scalar(&self) -> Option<F> {
-        match self {
-            // The zero polynomial has degree 0 and no coefficients.
-            PolyVariant::DenseUni(p) if p.degree() == 0 => {
-                Some(p.coeffs().first().copied().unwrap_or_else(F::zero))
-            }
-            PolyVariant::SparseUni(p) if p.degree() == 0 => {
-                Some(p.terms().first().map_or_else(F::zero, |&(_, c)| c))
-            }
-            PolyVariant::DenseMle(mle) if mle.num_vars() == 0 => mle.evals().first().copied(),
-            PolyVariant::SparseMultivariate(p) if p.degree() == 0 && p.num_vars() == 0 => {
-                match p.terms() {
-                    [] => Some(F::zero()),
-                    [(c, _)] => Some(*c),
-                    _ => None,
-                }
-            }
-            _ => None,
-        }
-    }
-
-    /// Return MLE evaluation table if this is a DenseMle
-    pub fn as_mle_evaluations(&self) -> Option<&[F]> {
-        match self {
-            PolyVariant::DenseMle(mle) => Some(mle.evals()),
-            _ => None,
-        }
-    }
-
-    /// A univariate polynomial's coefficients or a multilinear extension's evaluation table;
-    /// `None` for a sparse multivariate polynomial.
-    pub fn to_vec(&self) -> Option<Vec<F>> {
-        match self {
-            PolyVariant::DenseMle(mle) => Some(mle.evals().to_vec()),
-            PolyVariant::SparseMle { num_vars, evals } => Some(mle::to_dense(*num_vars, evals)),
-            _ => self.to_coeffs(),
-        }
-    }
-
-    /// Get coefficients if this is a univariate polynomial
-    pub fn to_coeffs(&self) -> Option<Vec<F>> {
-        self.dense_uni().map(|p| p.into_owned().into_coeffs())
+        let num_vars = self.num_vars();
+        (num_vars == 0 || self.degree() == 0).then(|| {
+            self.evaluate(&vec![F::zero(); num_vars])
+                .expect("a point in its variables")
+        })
     }
 
     /// The same polynomial in the dense encoding of its kind; a sparse multivariate polynomial,
     /// which has none, as itself.
-    pub fn to_dense(&self) -> Self {
+    #[cfg(test)]
+    pub(crate) fn to_dense(&self) -> Self {
         match self {
-            PolyVariant::SparseUni(_) => {
-                PolyVariant::DenseUni(self.dense_uni().unwrap().into_owned())
-            }
-            PolyVariant::SparseMle { num_vars, evals } => {
-                Self::dense_mle(*num_vars, mle::to_dense(*num_vars, evals))
+            PolyVariant::SparseUni(p) => PolyVariant::DenseUni(p.to_dense()),
+            PolyVariant::SparseMle(mle) => {
+                Self::dense_mle(mle.num_vars(), mle::to_dense(mle.num_vars(), mle.entries()))
             }
             _ => self.clone(),
         }
@@ -318,20 +228,10 @@ impl<F: Field> PolyVariant<F> {
     /// Evaluate at a point with one coordinate per variable (one for the
     /// univariate encodings).
     ///
-    /// # Panics
-    /// Panics if `point` has the wrong arity; [`Self::evaluate_mv`] is the
-    /// fallible form.
-    pub fn evaluate(&self, point: &[F]) -> F {
-        self.evaluate_mv(point).unwrap_or_else(|e| panic!("{e}"))
-    }
-
-    /// Evaluate at a point with one coordinate per variable (one for the
-    /// univariate encodings).
-    ///
     /// # Errors
     /// Returns [`PolyError::DimensionMismatch`] if `point` does not have
     /// exactly [`Self::num_vars`] coordinates.
-    pub fn evaluate_mv(&self, point: &[F]) -> Result<F, PolyError<F>> {
+    pub fn evaluate(&self, point: &[F]) -> Result<F, PolyError> {
         let expected = self.num_vars();
         if point.len() != expected {
             return Err(PolyError::DimensionMismatch {
@@ -339,149 +239,203 @@ impl<F: Field> PolyVariant<F> {
                 actual: point.len(),
             });
         }
-        Ok(match self {
-            PolyVariant::DenseUni(p) => p.evaluate(&point[0]),
-            PolyVariant::SparseUni(p) => p.evaluate(&point[0]),
-            PolyVariant::SparseMultivariate(p) => p.evaluate(point),
-            PolyVariant::DenseMle(_) | PolyVariant::SparseMle { .. } => {
-                mle::evaluate(self.mle_table().unwrap().1, point)
-            }
+        Ok(match self.kind() {
+            Kind::Uni(Coefficients::Dense(p)) => p.evaluate(&point[0]),
+            Kind::Uni(Coefficients::Sparse(p)) => p.evaluate(&point[0]),
+            Kind::Mle(_, table) => mle::evaluate(table, point),
+            Kind::Multivariate(p) => p.evaluate(point),
         })
     }
 
-    /// Fix the first `points.len()` variables of a multivariate polynomial, keeping its
-    /// encoding: a `DenseMle`, `SparseMle` or sparse multivariate polynomial in the remaining
-    /// variables, renumbered from 0. A constant once all are fixed.
+    /// The polynomial with every variable outside `free` fixed to the next value of `fixed`
+    /// (the variables before `free`, then those after it), the free ones renumbered from 0
+    /// in order. It keeps its kind: a univariate polynomial is itself, a multivariate one
+    /// multivariate, and an MLE an MLE (a sparse table's result encoded by its density, a dense
+    /// table's dense).
+    /// Fixing every variable gives the value, as a constant in no variables.
     ///
     /// # Errors
-    /// Returns [`PolyError::DimensionMismatch`] if more points are supplied
-    /// than the polynomial has variables (one for a univariate encoding), and
-    /// otherwise [`PolyError::RequiresMle`] for a univariate encoding.
-    pub fn evaluate_or_fix(&self, points: &[F]) -> Result<Self, PolyError<F>> {
+    /// Returns [`PolyError::DimensionMismatch`] unless `free` lies inside the polynomial's
+    /// variables and `fixed` has one value for each of the others.
+    pub fn restrict(&self, free: Range<usize>, fixed: &[F]) -> Result<Self, PolyError> {
         let num_vars = self.num_vars();
-        let all = num_vars
-            .checked_sub(points.len())
-            .ok_or(PolyError::DimensionMismatch {
-                expected: num_vars,
-                actual: points.len(),
-            })?
-            == 0;
-        match self {
-            PolyVariant::DenseUni(_) | PolyVariant::SparseUni(_) => Err(PolyError::RequiresMle),
-            PolyVariant::SparseMultivariate(p) => {
-                let rest = multivariate::fix_low(p, points);
-                Ok(if all {
-                    Self::from_scalar(rest.evaluate(&[]))
-                } else {
-                    PolyVariant::SparseMultivariate(rest)
-                })
-            }
-            PolyVariant::DenseMle(_) | PolyVariant::SparseMle { .. } => {
-                let (num_vars, table) = self.mle_table().unwrap();
-                Ok(if all {
-                    Self::from_scalar(mle::evaluate(table, points))
-                } else {
-                    mle::fix_low(num_vars, table, points)
-                })
-            }
+        check_free_range(num_vars, &free, fixed.len())?;
+        if free.is_empty() {
+            return Ok(Self::constant(self.evaluate(fixed)?, 0));
         }
-    }
-
-    /// Fix all variables outside a contiguous free range, preserving the
-    /// selected variables in their original order.
-    ///
-    /// `fixed` is ordered as variables `[0, range.start)` followed by
-    /// variables `[range.end, input_num_vars)`. `input_num_vars` is the
-    /// caller's static polynomial arity; selected eval must not guess arity
-    /// from constant/zero payloads.
-    ///
-    /// # Errors
-    /// Returns [`PolyError::DimensionMismatch`] if `free_range` is not a
-    /// unit-step, non-empty range inside `input_num_vars`, if `fixed` does not
-    /// supply exactly one value per non-free variable, or if the polynomial's
-    /// own arity differs from `input_num_vars`. Univariate encodings are only
-    /// accepted for the degenerate range `0..1` with no fixed values.
-    pub fn fix_variables_except_range(
-        &self,
-        input_num_vars: usize,
-        free_range: CRange,
-        fixed: &[F],
-    ) -> Result<Self, PolyError<F>> {
-        check_free_range(input_num_vars, &free_range, fixed.len())?;
-        if self.is_univariate() {
-            // Only the degenerate range `0..1` of a one-variable input.
-            return if input_num_vars == 1 {
-                Ok(self.clone())
-            } else {
-                Err(PolyError::DimensionMismatch {
-                    expected: input_num_vars - free_range.len(),
-                    actual: fixed.len(),
-                })
-            };
-        }
-        if self.num_vars() != input_num_vars {
-            return Err(PolyError::DimensionMismatch {
-                expected: input_num_vars,
-                actual: self.num_vars(),
-            });
-        }
-        Ok(match self {
-            PolyVariant::SparseMultivariate(p) => {
-                PolyVariant::SparseMultivariate(multivariate::restrict(p, &free_range, fixed))
-            }
-            _ => {
-                let (_, table) = self.mle_table().expect("a multivariate encoding");
-                mle::restrict(input_num_vars, table, &free_range, fixed)
+        Ok(match self.kind() {
+            // One variable, and it is free.
+            Kind::Uni(_) => self.clone(),
+            Kind::Mle(_, table) => mle::restrict(num_vars, table, &free, fixed),
+            Kind::Multivariate(p) => {
+                PolyVariant::SparseMultivariate(multivariate::restrict(p, &free, fixed))
             }
         })
     }
 
-    /// Appends the transcript encoding: a tag byte for the encoding, then its
-    /// contents, each count and index a little-endian `u64` and each field
-    /// element in its canonical encoding.
+    /// Appends the transcript encoding, which depends on the polynomial and not on how it is
+    /// stored: the number of variables, then
+    /// - in one variable, its coefficients (a one-variable MLE too);
+    /// - in two or more variables, or none, a constant as one monomial; otherwise an MLE's
+    ///   evaluation table, or a multivariate polynomial's monomials.
+    ///
+    /// Coefficients and evaluations are written by [`write_basis`]. A multilinear polynomial
+    /// in two or more variables stored as monomials is written as monomials, so it matches
+    /// its table only when both are constants.
     pub fn write_bytes(&self, out: &mut Vec<u8>) {
-        let u64_le = |out: &mut Vec<u8>, x: usize| out.extend((x as u64).to_le_bytes());
-        match self {
-            PolyVariant::DenseUni(p) => {
-                out.push(0);
-                u64_le(out, p.coeffs().len());
-                p.coeffs().iter().for_each(|c| c.write_bytes(out));
+        let n = self.num_vars();
+        match self.kind() {
+            Kind::Uni(Coefficients::Dense(p)) => {
+                write_basis(
+                    out,
+                    COEFFICIENTS,
+                    n,
+                    Table::Dense(p.coeffs()),
+                    p.coeffs().len(),
+                );
             }
-            PolyVariant::SparseUni(p) => {
-                out.push(1);
-                u64_le(out, p.terms().len());
-                for (d, c) in p.terms() {
-                    u64_le(out, *d);
-                    c.write_bytes(out);
-                }
+            Kind::Uni(Coefficients::Sparse(p)) => {
+                let len = p.terms().last().map_or(0, |(d, _)| d + 1);
+                write_basis(out, COEFFICIENTS, n, Table::Sparse(p.terms()), len);
             }
-            PolyVariant::DenseMle(mle) => {
-                out.push(2);
-                u64_le(out, mle.num_vars());
-                mle.evals().iter().for_each(|v| v.write_bytes(out));
+            Kind::Mle(..) | Kind::Multivariate(_) if n == 1 => {
+                let p = self.to_univariate();
+                write_basis(
+                    out,
+                    COEFFICIENTS,
+                    n,
+                    Table::Dense(p.coeffs()),
+                    p.coeffs().len(),
+                );
             }
-            PolyVariant::SparseMultivariate(p) => {
-                out.push(3);
-                u64_le(out, p.num_vars());
-                u64_le(out, p.terms().len());
-                for (c, term) in p.terms() {
-                    c.write_bytes(out);
-                    u64_le(out, term.powers().len());
-                    for &(var, power) in term.powers() {
-                        u64_le(out, var);
-                        u64_le(out, power);
-                    }
-                }
-            }
-            PolyVariant::SparseMle { num_vars, evals } => {
-                out.push(4);
-                u64_le(out, *num_vars);
-                u64_le(out, evals.len());
-                for (i, v) in evals {
-                    u64_le(out, *i);
+            Kind::Mle(n, table) => match table.constant(table_len(n)) {
+                Some(c) => write_monomials(out, &Multivariate::new(n, vec![(c, Term::default())])),
+                None => write_basis(out, EVALUATIONS, n, table, table_len(n)),
+            },
+            Kind::Multivariate(p) => write_monomials(out, p),
+        }
+    }
+}
+
+/// Transcript tags of the bases a polynomial is written in.
+const COEFFICIENTS: u8 = 0;
+const EVALUATIONS: u8 = 1;
+const MONOMIALS: u8 = 2;
+
+fn u64_le(out: &mut Vec<u8>, x: usize) {
+    out.extend((x as u64).to_le_bytes());
+}
+
+/// Writes `tag`, `num_vars` and a basis' `len` values, stored as `table`: all of them when
+/// that takes no more bytes than the non-zero ones with their 8-byte indices, else those
+/// pairs. The choice depends only on the values, so a table writes the same bytes stored dense
+/// or sparse.
+fn write_basis<F: Field>(
+    out: &mut Vec<u8>,
+    tag: u8,
+    num_vars: usize,
+    table: Table<'_, F>,
+    len: usize,
+) {
+    let mut zero = Vec::new();
+    F::zero().write_bytes(&mut zero);
+    let width = zero.len();
+    let count = match table {
+        Table::Dense(values) => values.iter().filter(|v| !v.is_zero()).count(),
+        Table::Sparse(entries) => entries.len(),
+    };
+    out.push(tag);
+    u64_le(out, num_vars);
+    if len.saturating_mul(width) <= count.saturating_mul(width + 8) {
+        out.push(0);
+        u64_le(out, len);
+        out.reserve(len * width);
+        match table {
+            Table::Dense(values) => values.iter().for_each(|v| v.write_bytes(out)),
+            Table::Sparse(entries) => {
+                let mut next = 0;
+                for (i, v) in entries {
+                    (next..*i).for_each(|_| out.extend(&zero));
                     v.write_bytes(out);
+                    next = i + 1;
                 }
+                (next..len).for_each(|_| out.extend(&zero));
             }
+        }
+    } else {
+        out.push(1);
+        u64_le(out, count);
+        out.reserve(count * (width + 8));
+        let mut write = |i: usize, v: &F| {
+            u64_le(out, i);
+            v.write_bytes(out);
+        };
+        match table {
+            Table::Dense(values) => values
+                .iter()
+                .enumerate()
+                .filter(|(_, v)| !v.is_zero())
+                .for_each(|(i, v)| write(i, v)),
+            Table::Sparse(entries) => entries.iter().for_each(|(i, v)| write(*i, v)),
+        }
+    }
+}
+
+/// Writes a polynomial's monomials, by term.
+fn write_monomials<F: Field>(out: &mut Vec<u8>, p: &Multivariate<F>) {
+    out.push(MONOMIALS);
+    u64_le(out, p.num_vars());
+    u64_le(out, p.terms().len());
+    for (c, term) in p.terms() {
+        c.write_bytes(out);
+        u64_le(out, term.powers().len());
+        for &(var, power) in term.powers() {
+            u64_le(out, var);
+            u64_le(out, power);
+        }
+    }
+}
+
+impl PolyShape {
+    /// The kind and number of variables of `p`, as an error reports it.
+    pub(crate) fn of<F: Field>(p: &PolyVariant<F>) -> Self {
+        let kind = match p.kind() {
+            Kind::Uni(_) => PolyKind::Univariate,
+            Kind::Mle(..) => PolyKind::Multilinear,
+            Kind::Multivariate(_) => PolyKind::Multivariate,
+        };
+        PolyShape {
+            kind,
+            num_vars: p.num_vars(),
+        }
+    }
+}
+
+/// A [`PolyVariant`] by kind, its contents borrowed ([`PolyVariant::kind`]).
+pub(crate) enum Kind<'a, F: Field> {
+    /// Univariate coefficients.
+    Uni(Coefficients<'a, F>),
+    /// A multilinear extension's variable count and table.
+    Mle(usize, Table<'a, F>),
+    /// Multivariate monomials.
+    Multivariate(&'a Multivariate<F>),
+}
+
+/// A univariate polynomial's coefficients, by encoding.
+#[derive(Clone, Copy)]
+pub(crate) enum Coefficients<'a, F: Field> {
+    /// All of them.
+    Dense(&'a DenseUni<F>),
+    /// The non-zero terms.
+    Sparse(&'a SparseUni<F>),
+}
+
+impl<'a, F: Field> Coefficients<'a, F> {
+    /// The dense coefficients, borrowed when already dense.
+    pub(crate) fn dense(self) -> Cow<'a, DenseUni<F>> {
+        match self {
+            Coefficients::Dense(p) => Cow::Borrowed(p),
+            Coefficients::Sparse(p) => Cow::Owned(p.to_dense()),
         }
     }
 }
@@ -490,7 +444,7 @@ impl<F: Field> fmt::Display for PolyVariant<F> {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             PolyVariant::DenseUni(p) => write!(f, "Uni({:?})", p.coeffs()),
-            PolyVariant::SparseUni(_) => write!(f, "SparseUni({:?})", self.to_coeffs().unwrap()),
+            PolyVariant::SparseUni(p) => write!(f, "SparseUni({:?})", p.to_dense().coeffs()),
             PolyVariant::DenseMle(mle) => write!(f, "Mle({:?})", mle.evals()),
             PolyVariant::SparseMultivariate(p) => write!(
                 f,
@@ -498,9 +452,12 @@ impl<F: Field> fmt::Display for PolyVariant<F> {
                 p.num_vars(),
                 p.terms().len()
             ),
-            PolyVariant::SparseMle { num_vars, evals } => {
-                write!(f, "SparseMle(nvars={}, nnz={})", num_vars, evals.len())
-            }
+            PolyVariant::SparseMle(mle) => write!(
+                f,
+                "SparseMle(nvars={}, nnz={})",
+                mle.num_vars(),
+                mle.entries().len()
+            ),
         }
     }
 }

@@ -5,8 +5,11 @@ pub mod shared;
 
 mod access;
 mod arith;
+mod compare;
+mod division;
 mod group;
 mod poly;
+mod reduce;
 mod sample;
 mod vector;
 
@@ -16,12 +19,11 @@ mod test_division;
 mod tests;
 
 use crate::backends::keys::Key;
-use crate::poly::virtual_polynomial::VirtualPolynomial;
+use crate::poly::virtual_polynomial::{Shape, VirtualPolynomial};
 use crate::value::points::Points;
 use crate::value::shared::Shared;
 use crate::{ABase, ATyp, Backend, Field, G1Affine, G2Affine, GT, Group};
 use lang::typ::CRange;
-use lang::typ::PolyTyp;
 use share::Ctx;
 use std::fmt;
 use std::sync::Arc;
@@ -45,7 +47,7 @@ use std::sync::Arc;
 /// when data is shared ([`Shared::to_mut`], `Arc::make_mut`). Build the
 /// `Arc`-held variants with [`Value::g1`], [`Value::g1_affine`],
 /// [`Value::g2`], [`Value::g2_affine`], [`Value::gt`] and [`Value::poly`].
-#[derive(Debug, Clone, Eq)]
+#[derive(Debug, Clone)]
 pub enum Value<C: Backend> {
     /// Scalars
     Index(usize),
@@ -94,6 +96,13 @@ pub enum Value<C: Backend> {
 
 pub use crate::backends::{G1Points, G2Points};
 
+/// [`PartialEq`] is an equivalence (see it).
+impl<C: Backend> Eq for Value<C> {}
+
+/// Two values are equal when one can stand in for the other as a constant in the IR, which
+/// interns operations (`HOp`) by this equality and [`Hash`]. Values compare by content,
+/// except a polynomial, which equals only itself (`Arc` identity). The language's `==` is
+/// [`Value::equ`].
 impl<C: Backend> PartialEq for Value<C> {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
@@ -125,7 +134,8 @@ impl<C: Backend> PartialEq for Value<C> {
             (Value::VecG2Affine(a), Value::VecG2Affine(b)) => a == b,
             (Value::Vec(a), Value::Vec(b)) => a == b,
             (Value::Record(a), Value::Record(b)) => a == b,
-            (Value::Poly(a), Value::Poly(b)) => a == b,
+            // Identity: see above.
+            (Value::Poly(a), Value::Poly(b)) => Arc::ptr_eq(a, b),
             (Value::Unit, Value::Unit) => true,
             (Value::Bool(a), Value::Bool(b)) => a == b,
             // Different variants are not equal
@@ -165,11 +175,8 @@ impl<C: Backend> std::hash::Hash for Value<C> {
             Value::VecG2Affine(v) => v.hash(state),
             Value::Vec(v) => v.hash(state),
             Value::Record(r) => r.hash(state),
-            Value::Poly(p) => {
-                let mut bytes = Vec::new();
-                p.write_bytes(&mut bytes);
-                bytes.hash(state);
-            }
+            // Identity, as in `PartialEq`.
+            Value::Poly(p) => Arc::as_ptr(p).hash(state),
             Value::Unit => {}
             Value::Bool(b) => b.hash(state),
         }
@@ -217,6 +224,9 @@ fn write_value<C: Backend>(value: &Value<C>, out: &mut Vec<u8>) {
 /// proof size, so it is deliberately untagged and length-free for the flat
 /// vector variants; only `Value::Record` writes a field count, because field
 /// order alone does not determine the byte layout. `Value::Unit` writes nothing.
+///
+/// # Panics
+/// If a polynomial in it does not normalize ([`VirtualPolynomial::write_bytes`]).
 pub fn value_to_bytes<C: Backend>(value: &Value<C>) -> Vec<u8> {
     let mut out = Vec::new();
     write_value(value, &mut out);
@@ -374,15 +384,7 @@ impl<C: Backend> Value<C> {
             ATyp::Base(ABase::G1) => Value::g1(C::G1::zero()),
             ATyp::Base(ABase::G2) => Value::g2(C::G2::zero()),
             ATyp::Base(ABase::GT) => Value::GT(GT::<C>::zero().into()),
-            ATyp::Poly(PolyTyp::Uni { degree: _m }) => {
-                Value::poly(VirtualPolynomial::zero_with_num_vars(1))
-            }
-            ATyp::Poly(PolyTyp::Mle { vars: n }) => {
-                Value::poly(VirtualPolynomial::zero_with_num_vars(*n))
-            }
-            ATyp::Poly(PolyTyp::General { vars: n, degree: _ }) => {
-                Value::poly(VirtualPolynomial::zero_with_num_vars(*n))
-            }
+            ATyp::Poly(poly) => Value::poly(VirtualPolynomial::constant(C::F::zero(), poly.vars())),
             ATyp::Vec(ATyp::Base(ABase::Fin(r)), n) if r.contains(0) => {
                 Value::VecIndex(vec![0; *n].into())
             }
@@ -419,13 +421,7 @@ impl<C: Backend> Value<C> {
             ATyp::Vec(ATyp::Base(ABase::Fin(r)), n) if r.contains(1) => {
                 Value::VecIndex(vec![1; *n].into())
             }
-            ATyp::Poly(PolyTyp::Uni { .. }) => {
-                Value::poly(VirtualPolynomial::constant_with_num_vars(C::F::one(), 1))
-            }
-            ATyp::Poly(PolyTyp::Mle { vars: n })
-            | ATyp::Poly(PolyTyp::General { vars: n, degree: _ }) => {
-                Value::poly(VirtualPolynomial::constant_with_num_vars(C::F::one(), *n))
-            }
+            ATyp::Poly(poly) => Value::poly(VirtualPolynomial::constant(C::F::one(), poly.vars())),
             ATyp::Vec(deref!(vt), n) => {
                 let mut v = Vec::<Value<C>>::with_capacity(*n);
                 for _ in 0..*n {
@@ -441,24 +437,12 @@ impl<C: Backend> Value<C> {
     ///
     /// The inverse direction of [`Value::zero`] and [`Value::random`]: affine and
     /// projective points collapse to the same `ATyp`, `VecIndex` reports the
-    /// tightest `Fin` range covering its contents, and a polynomial reports `Uni` or
-    /// `Mle` according to its current representation.
+    /// tightest `Fin` range covering its contents, and a polynomial reports `Uni`, `Mle` or
+    /// a general polynomial by its factors, with the degree bound they give.
     ///
     /// # Panics
     /// Panics if a `Value::Vec` holds elements of differing types, or if a
     /// `VecIndex` is empty and therefore has no range to report.
-    /// Like [`Self::typ`], except that a univariate polynomial maps to
-    /// `ATyp::uni(0)`: its kind is right but the degree is NOT meaningful.
-    /// `typ()` on a `Poly` expands the lazy sum-of-products (one FFT
-    /// multiplication per product term) just to read the degree; use this
-    /// where only the kind of the type matters.
-    pub fn shape_typ(&self) -> ATyp {
-        match self {
-            Value::Poly(poly) if poly.is_univariate() => ATyp::uni(0),
-            _ => self.typ(),
-        }
-    }
-
     pub fn typ(&self) -> ATyp {
         match self {
             Value::Index(n) => ATyp::fin(CRange::singleton(*n)),
@@ -499,13 +483,16 @@ impl<C: Backend> Value<C> {
                 }
                 ATyp::Record(atyp_fields)
             }
-            Value::Poly(poly) => {
-                if poly.is_univariate() {
-                    ATyp::uni(poly.degree())
-                } else {
-                    ATyp::mle(poly.num_vars().unwrap())
+            // Classified as `conforms_to` does, from the factors, without expanding them.
+            Value::Poly(poly) => match poly.shape() {
+                Shape::Constant(_) | Shape::Univariate if poly.num_vars() == 1 => {
+                    ATyp::uni(poly.degree_bound())
                 }
-            }
+                Shape::Constant(_) | Shape::MleSum { .. } => ATyp::mle(poly.num_vars()),
+                Shape::Univariate | Shape::MleProducts | Shape::Mixed => {
+                    ATyp::vpoly(poly.num_vars(), poly.degree_bound())
+                }
+            },
             Value::Unit => ATyp::unit(),
             Value::Bool(_) => ATyp::bool(),
         }
