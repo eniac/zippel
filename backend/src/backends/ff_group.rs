@@ -15,7 +15,6 @@ use crate::backends::nothing::NoPairing;
 use num_bigint::BigUint;
 use rand::Rng;
 use rayon::prelude::*;
-use std::cmp::Ordering;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::iter::{Product, Sum};
@@ -87,11 +86,46 @@ impl Msm<curve25519_dalek::RistrettoPoint> for DalekMsm {
     }
 }
 
+/// `s`'s canonical integer as little-endian bytes. `ff` leaves the byte order of
+/// `to_repr` to each field; `curve25519-dalek` and `pasta_curves` use little-endian,
+/// other curves big-endian, which the encoding of 1 tells apart.
+fn le_repr<S: ff::PrimeField>(s: &S) -> S::Repr {
+    le_repr_in::<S>(s, is_big_endian(S::ONE.to_repr().as_ref()))
+}
+
+/// [`le_repr`] for a field whose byte order is already known.
+fn le_repr_in<S: ff::PrimeField>(s: &S, big_endian: bool) -> S::Repr {
+    let mut repr = s.to_repr();
+    if big_endian {
+        repr.as_mut().reverse();
+    }
+    repr
+}
+
+/// Whether `one`, a field's encoding of 1, is big-endian.
+///
+/// # Panics
+/// Panics unless `one` is 1 in either byte order.
+fn is_big_endian(one: &[u8]) -> bool {
+    let zeros = |bytes: &[u8]| bytes.iter().all(|&b| b == 0);
+    match one {
+        [1, rest @ ..] if zeros(rest) => false,
+        [rest @ .., 1] if zeros(rest) => true,
+        _ => {
+            panic!("a field's encoding of 1 is {one:?}: neither little- nor big-endian")
+        }
+    }
+}
+
 /// Pippenger's bucket method over any group: windows of `c` bits of each scalar's
 /// little-endian representation, the windows in parallel.
 pub fn pippenger<G: group::Group>(bases: &[G], scalars: &[G::Scalar]) -> G {
     use ff::PrimeField;
-    let reprs: Vec<_> = scalars.par_iter().map(PrimeField::to_repr).collect();
+    let big_endian = is_big_endian(<G::Scalar as ff::Field>::ONE.to_repr().as_ref());
+    let reprs: Vec<_> = scalars
+        .par_iter()
+        .map(|s| le_repr_in(s, big_endian))
+        .collect();
     let bits = G::Scalar::NUM_BITS as usize;
     let c = match bases.len() {
         0..32 => 3,
@@ -248,11 +282,10 @@ impl<S: ff::PrimeField> Hash for FfScalar<S> {
     }
 }
 
-/// The canonical integer, in decimal, as arkworks prints field elements. Assumes a
-/// little-endian representation, as `curve25519-dalek` and `pasta_curves` use.
+/// The canonical integer, in decimal, as arkworks prints field elements.
 impl<S: ff::PrimeField> fmt::Display for FfScalar<S> {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{}", BigUint::from_bytes_le(self.0.to_repr().as_ref()))
+        write!(f, "{}", BigUint::from_bytes_le(le_repr(&self.0).as_ref()))
     }
 }
 
@@ -302,12 +335,6 @@ impl<S: ff::PrimeField> Field for FfScalar<S> {
 
     fn write_bytes(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(self.0.to_repr().as_ref());
-    }
-
-    /// By the representation's bytes: a total order consistent with equality, as
-    /// [`Field::cmp_canonical`] needs, whatever the representation's byte order.
-    fn cmp_canonical(&self, other: &Self) -> Ordering {
-        self.0.to_repr().as_ref().cmp(other.0.to_repr().as_ref())
     }
 
     /// `ROOT_OF_UNITY`, a primitive `2^S`-th root, squared `S - log_n` times.
@@ -441,4 +468,40 @@ impl Backend for PastaPallas {
     type G2 = Self::G1;
     type P = NoPairing<Self::G1>;
     const HAS_PAIRING: bool = false;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FfScalar, is_big_endian, le_repr};
+    use crate::Field;
+    use ff::PrimeFieldBits;
+
+    #[test]
+    fn byte_order_is_read_from_the_encoding_of_one() {
+        assert!(!is_big_endian(&[1, 0, 0, 0]));
+        assert!(is_big_endian(&[0, 0, 0, 1]));
+    }
+
+    #[test]
+    #[should_panic(expected = "neither little- nor big-endian")]
+    fn an_encoding_of_one_in_no_byte_order_panics() {
+        is_big_endian(&[0, 1, 0, 0]);
+    }
+
+    /// `le_repr` agrees with `ff`'s bit-order-defined `to_le_bits` on a field that has it.
+    #[test]
+    fn le_repr_matches_le_bits() {
+        let mut rng = rand::thread_rng();
+        for _ in 0..8 {
+            let FfScalar(s) = FfScalar::<pasta_curves::Fp>::rand(&mut rng);
+            let repr = le_repr(&s);
+            let bits: Vec<bool> = repr
+                .as_ref()
+                .iter()
+                .flat_map(|byte| (0..8).map(move |i| (byte >> i) & 1 == 1))
+                .collect();
+            let expected: Vec<bool> = s.to_le_bits().iter().map(|b| *b).collect();
+            assert_eq!(bits[..expected.len()], expected[..]);
+        }
+    }
 }

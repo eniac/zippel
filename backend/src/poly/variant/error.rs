@@ -1,59 +1,82 @@
-//! Failures of [`PolyVariant`] arithmetic, evaluation and conversion.
+//! Failures of [`PolyVariant`](super::PolyVariant) arithmetic, evaluation and conversion.
 
-use crate::Field;
 use lang::ast::BinOp;
+use std::fmt;
 use thiserror::Error;
 
-use super::PolyVariant;
+/// What kind of polynomial an operand is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PolyKind {
+    /// Univariate, in coefficient form (dense or sparse).
+    Univariate,
+    /// Multilinear, as an evaluation table (dense or sparse).
+    Multilinear,
+    /// Multivariate, as sparse monomials.
+    Multivariate,
+}
 
-/// Failures raised by `PolyVariant` arithmetic, evaluation and conversion.
-///
-/// These are value-level runtime failures hit while a scheduled DAG node
-/// executes (shape violations between polynomial encodings, zero divisors,
-/// unsupported operand combinations), as distinct from the source-level
-/// `TypeError` produced by `lang` during inference. Every variant carries the
-/// offending operands so `Display` can print the whole attempted operation.
-#[derive(Error, Debug, Clone)]
-pub enum PolyError<F: Field> {
-    /// A binary operation has no implementation for this pair of encodings,
-    /// e.g. multiplying two `SparseMultivariate` polynomials.
-    #[error("Unsupported polynomial operation:\n\t{left} {op} {right}")]
-    UnsupportedOperation {
+/// An operand as an error reports it: its kind and number of variables, not its contents
+/// (which can be a table of millions of entries).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PolyShape {
+    /// What kind of polynomial it is.
+    pub kind: PolyKind,
+    /// Its number of variables.
+    pub num_vars: usize,
+}
+
+impl fmt::Display for PolyShape {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.kind {
+            PolyKind::Univariate => write!(f, "a univariate polynomial"),
+            PolyKind::Multilinear => {
+                write!(f, "a multilinear polynomial in {} variables", self.num_vars)
+            }
+            PolyKind::Multivariate => {
+                write!(
+                    f,
+                    "a multivariate polynomial in {} variables",
+                    self.num_vars
+                )
+            }
+        }
+    }
+}
+
+/// Failures raised by `PolyVariant` and `VirtualPolynomial` arithmetic, evaluation and
+/// conversion: value-level runtime failures while a scheduled DAG node executes, as distinct
+/// from the source-level `TypeError` produced by `lang` during inference.
+#[derive(Error, Debug, Clone, PartialEq, Eq)]
+pub enum PolyError {
+    /// A binary operation is not defined on these operands as one stored polynomial: kinds
+    /// that do not combine, or a product of multilinear ones (no longer multilinear; a
+    /// `VirtualPolynomial` keeps it as a product), or a division of anything but univariates.
+    #[error("`{op}` is not defined on {left} and {right}")]
+    Unsupported {
         /// The binary operator that was attempted.
         op: BinOp,
-        /// Left-hand operand.
-        left: PolyVariant<F>,
-        /// Right-hand operand.
-        right: PolyVariant<F>,
+        /// The left operand.
+        left: PolyShape,
+        /// The right operand.
+        right: PolyShape,
     },
 
-    /// A divisor was the zero polynomial, or a scalar divisor was zero.
-    #[error("Division by zero")]
-    DivisionByZero {
-        /// The polynomial involved in the failed division: the divisor when a
-        /// polynomial divisor is zero, otherwise the dividend of a division by
-        /// a zero scalar.
-        v: PolyVariant<F>,
-    },
-
-    /// Two multivariate operands disagree on their variable count, so their
-    /// evaluation domains cannot be aligned.
+    /// A product of several factors does not collapse to one stored polynomial (a product of
+    /// multilinear or multivariate factors, kept unexpanded).
     #[error(
-        "Cannot perform operation on multivariate polynomial with different number of variables:\n\t{v1} has {n1}, while {v2} has {n2}"
+        "a product of several factors in {num_vars} variables does not collapse to one polynomial"
     )]
-    VariableMismatch {
-        /// First operand.
-        v1: PolyVariant<F>,
-        /// Variable count of the first operand.
-        n1: usize,
-        /// Second operand.
-        v2: PolyVariant<F>,
-        /// Variable count of the second operand.
-        n2: usize,
+    Unexpanded {
+        /// The product's number of variables.
+        num_vars: usize,
     },
 
-    /// An evaluation point has the wrong arity for the polynomial being
-    /// evaluated or partially fixed.
+    /// A divisor was the zero polynomial.
+    #[error("division by zero")]
+    DivisionByZero,
+
+    /// An evaluation point has the wrong arity for the polynomial being evaluated or partially
+    /// fixed.
     #[error(
         "Evaluation point dimension mismatch: expected {expected} variables, but received {actual}"
     )]
@@ -63,39 +86,4 @@ pub enum PolyError<F: Field> {
         /// Number of coordinates actually supplied.
         actual: usize,
     },
-
-    /// Two multilinear extensions disagree on their number of variables.
-    #[error("MLE variable count mismatch: {v1} vs {v2}")]
-    MleVariableMismatch {
-        /// Variable count of the first extension.
-        v1: usize,
-        /// Variable count of the second extension.
-        v2: usize,
-    },
-
-    /// Multilinear extensions cannot be multiplied in place: the product of
-    /// two multilinear polynomials is no longer multilinear, so callers must
-    /// build a `VirtualPolynomial` (a sum of products) instead.
-    #[error("MLE multiplication not directly supported: {v1} * {v2}")]
-    MleMultiplication {
-        /// The multilinear factor (the left one if both are).
-        v1: PolyVariant<F>,
-        /// The other factor.
-        v2: PolyVariant<F>,
-    },
-
-    /// Division is undefined for this pair of encodings (any operand that is
-    /// multilinear or sparse multivariate).
-    #[error("Division not applicable for: {v1} / {v2}")]
-    DivisionNotApplicable {
-        /// Dividend.
-        v1: PolyVariant<F>,
-        /// Divisor.
-        v2: PolyVariant<F>,
-    },
-
-    /// The operation needs a polynomial in several variables (fixing some of
-    /// them) and was handed a univariate encoding.
-    #[error("Operation requires MLE polynomial")]
-    RequiresMle,
 }

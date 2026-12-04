@@ -1,4 +1,5 @@
-//! Bool op encoder: `BinOp::Equ` in computation context (`let b = x == y`).
+//! Bool op encoders: `BinOp::Equ` and `BinOp::Neq` in computation context
+//! (`let b = x == y`, `let b = x != y`).
 
 use crate::AnalysisBackend;
 use ark_ff::One;
@@ -62,6 +63,20 @@ pub fn equ_op<C: AnalysisBackend>(ctx: &mut EncodeCtx<'_, C>, var: &Var, x: &HOp
         aggregate = &aggregate + &(d * &inv_poly);
     }
     ctx.ideal.generating_set.push(aggregate);
+}
+
+/// Encode `let n = x != y` as `n = 1 - e`, where `e` is a fresh sentinel bool defined by
+/// [`equ_op`] as `x == y`. Asserting `n` (adding `n - 1 = 0`) gives `e = 0`, so the aggregate
+/// constraint `Σ_j d_j * inv_j + e - 1 = 0` becomes `Σ_j d_j * inv_j = 1`: some difference
+/// `x_j - y_j` is invertible, i.e. non-zero.
+pub fn neq_op<C: AnalysisBackend>(ctx: &mut EncodeCtx<'_, C>, var: &Var, x: &HOp<C>, y: &HOp<C>) {
+    let name = ctx.builder.ns.next_name("neq_equ");
+    let equal = ctx.sentinel_var(&name, var.typ.clone());
+    equ_op(ctx, &equal, x, y);
+    let one = Polynomial::lit(&C::F::one());
+    ctx.ideal
+        .generating_set
+        .push(&(&Polynomial::var(var) + &Polynomial::var(&equal)) - &one);
 }
 
 /// `x_j − y_j` for each coefficient slot `j` of the LUB type of `x` and `y`:

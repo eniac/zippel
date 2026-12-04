@@ -1,10 +1,15 @@
-proto univariate_zero_check<F: Field, S: Size, N: S>(instance p: Uni<F, N>, vkey v: Uni<F, N>) where
-    p % v == poly([0])
+// `v` has degree exactly D, so the quotient `p / v` has at most N - D + 1 coefficients and
+// the prover sends only those.
+proto univariate_zero_check<F: Field, S: Size, N: S, D: Size>(
+    instance p: Uni<F, N>,
+    vkey v: Uni<F, D>,
+) where
+    let v_coeffs = coef(v);
+    p % v == poly([0]) && v_coeffs[D] != 0
 {
-    q <- p / v;
+    let q_full = coef(p / v);
+    q_coeffs <- q_full[0..N - D + 1];
     r <- challenge<F>;
-    let left_hand = p(r);
-    let right_hand = q(r) * v(r);
-    verify(left_hand == right_hand)
-    // verify(p(r) == q(r) * v(r));
+    let q = poly(q_coeffs);
+    verify(p(r) == q(r) * v(r))
 }

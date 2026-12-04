@@ -434,6 +434,39 @@ mod tests {
         );
     }
 
+    /// Dividing by `x` is complete exactly when the relation makes `x` non-zero; `!=` states
+    /// it, for a scalar and for one slot of a vector.
+    #[test]
+    fn an_inequality_in_the_relation_makes_a_divisor_nonzero() {
+        let divide = |relation: &str| {
+            format!(
+                "proto p<F: Field>(instance x: F, instance v: [F; 2]) where {relation} {{
+                    verify(x / x == 1)
+                }}"
+            )
+        };
+        assert!(completeness_of(&divide("x != 0")).is_ok());
+        assert!(completeness_of(&divide("[x, 0] != [0, 0]")).is_ok());
+        assert!(completeness_of(&divide("x == x")).is_err());
+        // `v != [0, 0]` says some entry is non-zero, not that `x` is.
+        assert!(completeness_of(&divide("v != [0, 0]")).is_err());
+    }
+
+    /// `x != y` in a computation is the negation of `x == y`: verifying it is complete when
+    /// the relation says the two differ, and verifying both is not.
+    #[test]
+    fn an_inequality_is_the_negation_of_an_equality() {
+        let check = |condition: &str| {
+            format!(
+                "proto p<F: Field>(instance x: F, instance y: F) where x != y {{
+                    verify({condition})
+                }}"
+            )
+        };
+        assert!(completeness_of(&check("x != y")).is_ok());
+        assert!(completeness_of(&check("x == y")).is_err());
+    }
+
     #[test]
     fn incomplete_wrong_verify() {
         let ex = r#"
@@ -569,9 +602,11 @@ mod tests {
     /// general polynomial, so its encoding of application agrees with the run time's.
     #[test]
     fn application_one_coordinate_at_a_time_is_eval() {
-        for typ in ["Mle<F, 2>", "Poly<F, 2, 2>"] {
+        // A multilinear polynomial, and a general one.
+        for typ in ["a", "a * a"] {
             let ex = format!(
-                "proto app<F: Field>(instance p: {typ}) where p == p {{
+                "proto app<F: Field>(instance a: Mle<F, 2>) where a == a {{
+                    let p = {typ};
                     r1 <- challenge<F>;
                     r2 <- challenge<F>;
                     let q = p(r1);

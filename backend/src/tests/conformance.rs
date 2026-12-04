@@ -4,7 +4,6 @@
 use crate::algebra::{Field, Group, Pairing};
 use crate::backends::Backend;
 use rand::Rng;
-use std::cmp::Ordering;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
@@ -69,7 +68,7 @@ fn check_analysis_twin<C: Backend>() {
 /// # Panics
 /// At the first property that fails.
 fn check_keys<C: Backend, R: Rng + ?Sized>(rng: &mut R) {
-    use crate::backends::{G1Points, G2Points, Key};
+    use crate::backends::{G1Points, G2Points, Key, KeySide};
     for n in [1, 5, 40] {
         let g1: Vec<C::G1> = (0..n).map(|_| C::G1::rand(rng)).collect();
         let g2: Vec<C::G2> = (0..n).map(|_| C::G2::rand(rng)).collect();
@@ -100,7 +99,7 @@ fn check_keys<C: Backend, R: Rng + ?Sized>(rng: &mut R) {
         let (front, back) = (p2.slice(n / 2..n), p2.slice(0..n / 2));
         if C::HAS_PAIRING
             && let (Some(f), Some(b)) = (front.key(), back.key())
-            && let Some(joined) = f.key.concat(f.view, b.key, b.view)
+            && let Some(joined) = <C::G2Key as Key<_>>::concat(KeySide::Keyed(f), KeySide::Keyed(b))
         {
             let order: Vec<usize> = (n / 2..n).chain(0..n / 2).collect();
             let (o1, o2): (Vec<_>, Vec<_>) = order.iter().map(|&i| (g1[i], g2[i])).unzip();
@@ -143,16 +142,6 @@ fn check_field<F: Field, R: Rng + ?Sized>(rng: &mut R) {
         let (ab, ba) = (bytes(&a, F::write_bytes), bytes(&b, F::write_bytes));
         assert_eq!(ab.len(), width, "encodings have one width");
         assert_eq!(ab == ba, a == b, "the encoding is canonical");
-        assert_eq!(
-            a.cmp_canonical(&b) == Ordering::Equal,
-            a == b,
-            "the order is consistent with equality"
-        );
-        assert_eq!(
-            a.cmp_canonical(&b),
-            b.cmp_canonical(&a).reverse(),
-            "the order is antisymmetric"
-        );
         assert_eq!(a == b, hash_of(&a) == hash_of(&b), "hash follows equality");
     }
     for x in [0u64, 1, 2, 255, 256, 65537, u64::MAX] {

@@ -104,12 +104,12 @@ fn coef_eval_test() {
         .value_fft(&ATyp::uni(7))
         .value_interpolate(None)
         .unwrap();
-    assert_deq!(&recovered_poly, &poly);
+    assert_same(&recovered_poly, &poly);
 
     // Vec(F, 8) -[ifft]-> Poly(F, 1, 8) -[fft]-> Vec(F, 8) round-trips.
     let a = Value::<TestConfig>::random(&mut rng, &ATyp::vec_scalar(8));
     let c = a.value_interpolate(None).unwrap().value_fft(&ATyp::uni(7));
-    assert_deq!(&c, &a);
+    assert_same(&c, &a);
 
     // Poly(F, 1, 7) -[fft]-> Vec(F, 8) -[ifft]-> Poly(F, 1, 7) round-trips.
     // Use max_degree 7 so the coefficient count (m+1 = 8) is already a power
@@ -117,7 +117,7 @@ fn coef_eval_test() {
     // coefficients without padding.
     let p = Value::<TestConfig>::random(&mut rng, &ATyp::uni(7));
     let p2 = p.value_fft(&ATyp::uni(7)).value_interpolate(None).unwrap();
-    assert_deq!(&p2.value_coef(), &p.value_coef());
+    assert_same(p2.value_coef(&ATyp::uni(7)), p.value_coef(&ATyp::uni(7)));
 }
 
 #[test]
@@ -152,7 +152,7 @@ fn interpolate_with_points_uses_general_interpolation() {
     );
 
     let recovered_poly = evals.value_interpolate(Some(&points)).unwrap();
-    assert_deq!(&recovered_poly, &poly);
+    assert_same(&recovered_poly, &poly);
 }
 
 // Equivalence relation tests for value_equ
@@ -300,57 +300,57 @@ fn inverse_test() {
     let a = Value::<TestConfig>::random(&mut rng, &ATyp::scalar());
     let b = Value::<TestConfig>::random(&mut rng, &ATyp::scalar());
     let c = (&a * &b) / b;
-    assert_deq!(&a, &c);
+    assert_same(&a, &c);
 
     let a = Value::<TestConfig>::random(&mut rng, &ATyp::vec_g1(10));
     let b = Value::<TestConfig>::random(&mut rng, &ATyp::scalar());
     let c = (&a * &b) / b;
-    assert_deq!(&a, &c);
+    assert_same(&a, &c);
 
     let a = Value::<TestConfig>::random(&mut rng, &ATyp::vec_g2(10));
     let b = Value::<TestConfig>::random(&mut rng, &ATyp::scalar());
     let c = (&a * &b) / b;
-    assert_deq!(&a, &c);
+    assert_same(&a, &c);
 
     let a = Value::<TestConfig>::random(&mut rng, &ATyp::g1());
     let b = Value::<TestConfig>::random(&mut rng, &ATyp::scalar());
     let c = (&a * &b) / b;
-    assert_deq!(&a, &c);
+    assert_same(&a, &c);
 
     let a = Value::<TestConfig>::random(&mut rng, &ATyp::g2());
     let b = Value::<TestConfig>::random(&mut rng, &ATyp::scalar());
     let c = (&a * &b) / b;
-    assert_deq!(&a, &c);
+    assert_same(&a, &c);
 
     let a = Value::<TestConfig>::random(&mut rng, &ATyp::vec_scalar(10));
     let b = Value::<TestConfig>::random(&mut rng, &ATyp::vec_scalar(10));
     let c = &(&b.clone() / &b.clone()) * &a;
-    assert_deq!(&a, &c);
-    assert_deq!(
+    assert_same(&a, &c);
+    assert_same(
         &a * &(&b.clone() / &b.clone()),
-        &(&b.clone() / &b.clone()) * &a
+        &(&b.clone() / &b.clone()) * &a,
     );
-    assert_deq!((&a * &b.clone()) / b.clone(), a);
+    assert_same((&a * &b.clone()) / b.clone(), a);
 
     let a = Value::<TestConfig>::random(&mut rng, &ATyp::vec_g1(10));
     let b = Value::<TestConfig>::random(&mut rng, &ATyp::vec_scalar(10));
     let c = &(&b.clone() / &b.clone()) * &a;
-    assert_deq!(&a, &c);
+    assert_same(&a, &c);
 
     let a = Value::<TestConfig>::random(&mut rng, &ATyp::vec_g2(10));
     let b = Value::<TestConfig>::random(&mut rng, &ATyp::vec_scalar(10));
     let c = &(&b.clone() / &b.clone()) * &a;
-    assert_deq!(&a, &c);
+    assert_same(&a, &c);
 
     let a = Value::<TestConfig>::scalar_from_usize(1);
     let b = Value::<TestConfig>::random(&mut rng, &ATyp::vec_scalar(10));
     let c = (&a / &b).dot(b.clone());
-    assert_deq!(&c, &Value::<TestConfig>::scalar_from_usize(10));
+    assert_same(&c, Value::<TestConfig>::scalar_from_usize(10));
 
     let a = Value::<TestConfig>::random(&mut rng, &ATyp::Poly(PolyTyp::Uni { degree: 1 }));
     let b = a.clone() * a.clone();
     let c = b.clone() / a.clone();
-    assert_deq!(&a, &c);
+    assert_same(&a, &c);
 }
 
 // Existing tests below
@@ -776,8 +776,11 @@ fn test_mle_operations() {
     let mle = a.value_mle();
     match mle {
         Value::Poly(p) => {
-            assert!(p.is_multilinear());
-            assert_eq!(p.num_vars(), Some(3));
+            assert!(matches!(
+                &*p.normalize().unwrap(),
+                PolyVariant::DenseMle(_) | PolyVariant::SparseMle(_)
+            ));
+            assert_eq!(p.num_vars(), 3);
         }
         _ => panic!("Expected Poly(MLE)"),
     }
@@ -1088,7 +1091,7 @@ fn test_div_by_constant_poly() {
 
     // Test Index / constant polynomial
     let index_val = Value::<TestConfig>::Index(20);
-    let const_poly = VirtualPolynomial::<Fr>::from_scalar(Fr::from(5u64));
+    let const_poly = VirtualPolynomial::<Fr>::constant(Fr::from(5u64), 1);
     let poly_val = Value::<TestConfig>::Poly(Arc::new(const_poly));
 
     let result = &index_val / &poly_val;
@@ -1097,7 +1100,7 @@ fn test_div_by_constant_poly() {
 
     // Test Scalar / constant polynomial
     let scalar_val = Value::<TestConfig>::Scalar(Fr::from(100u64));
-    let const_poly = VirtualPolynomial::<Fr>::from_scalar(Fr::from(4u64));
+    let const_poly = VirtualPolynomial::<Fr>::constant(Fr::from(4u64), 1);
     let poly_val = Value::<TestConfig>::Poly(Arc::new(const_poly));
 
     let result = &scalar_val / &poly_val;
@@ -1111,10 +1114,9 @@ fn test_div_by_product_of_constants() {
     use std::sync::Arc;
 
     // Create a virtual polynomial that is a product of constants: 2 * 3 * 4 = 24
-    let mut vp = VirtualPolynomial::<Fr>::new();
-    let c1 = Arc::new(PolyVariant::<Fr>::from_scalar(Fr::from(3u64)));
-    let c2 = Arc::new(PolyVariant::<Fr>::from_scalar(Fr::from(4u64)));
-    vp.add_poly_list(vec![c1, c2], Fr::from(2u64));
+    let c1 = VirtualPolynomial::from_poly(PolyVariant::<Fr>::constant(Fr::from(3u64), 1));
+    let c2 = VirtualPolynomial::from_poly(PolyVariant::<Fr>::constant(Fr::from(4u64), 1));
+    let vp = c1.poly_mul(&c2).poly_mul_scalar(Fr::from(2u64));
 
     // Verify the polynomial is indeed constant with value 24
     assert_eq!(vp.clone().to_scalar(), Some(Fr::from(24u64)));
@@ -1146,37 +1148,18 @@ fn test_div_by_non_constant_poly_panics() {
     let _result = &scalar_val / &poly_val;
 }
 
-// Regression: a product that does not normalize (a degree-10 power of an MLE)
-// still has a transcript encoding, the explicit sum of products, which
-// `value_to_bytes` uses.
+// A product that does not normalize has no canonical transcript encoding, and
+// absorbing one fails loudly.
 #[test]
-fn sumcheck_style_vp_serializes() {
+#[should_panic(expected = "a polynomial is absorbed in normalized form")]
+fn an_unexpanded_product_cannot_be_absorbed() {
     use crate::VirtualPolynomial;
     use crate::poly::variant::DenseMle;
     use crate::value::value_to_bytes;
 
-    type F = Fr;
-    let num_vars = 10usize;
-    let max_degree = 10usize;
-    let eval_count = 1usize << num_vars;
-    let mut rng = test_rng();
-    let base_evals: Vec<F> = (0..eval_count).map(|_| F::rand(&mut rng)).collect();
-
-    let mle = DenseMle::new(num_vars, base_evals.clone());
-    let base = VirtualPolynomial::from_poly(PolyVariant::DenseMle(mle.clone()));
-
-    let mut full_poly = base.clone();
-    for _ in 1..max_degree {
-        full_poly = full_poly.poly_mul(&base);
-    }
-
-    let mut bytes = Vec::new();
-    full_poly.write_bytes(&mut bytes);
-    assert_eq!(bytes[0], 1, "the explicit sum-of-products encoding");
-    assert_eq!(
-        value_to_bytes(&Value::<TestConfig>::Poly(Arc::new(full_poly))),
-        bytes
-    );
+    let mle = DenseMle::new(2, (1..=4u64).map(Fr::from).collect());
+    let base = VirtualPolynomial::from_poly(PolyVariant::DenseMle(mle));
+    value_to_bytes(&Value::<TestConfig>::Poly(Arc::new(base.poly_mul(&base))));
 }
 
 #[cfg(test)]
@@ -1184,7 +1167,6 @@ mod test_into_scalar {
     use crate::poly::variant::{DenseMle, DenseUni};
     use ark_bls12_381::Fr;
     use ark_ff::Zero;
-    use std::sync::Arc;
 
     #[test]
     fn test_poly_variant_into_scalar() {
@@ -1214,34 +1196,31 @@ mod test_into_scalar {
         use crate::{PolyVariant, VirtualPolynomial};
 
         // Scalar virtual polynomial
-        let vp_scalar = VirtualPolynomial::<Fr>::from_scalar(Fr::from(100u64));
+        let vp_scalar = VirtualPolynomial::<Fr>::constant(Fr::from(100u64), 1);
         assert_eq!(vp_scalar.to_scalar(), Some(Fr::from(100u64)));
 
         // Product of constants: 2 * 3 * 4 = 24
-        let mut vp_product = VirtualPolynomial::<Fr>::new();
-        let c1 = Arc::new(PolyVariant::<Fr>::from_scalar(Fr::from(3u64)));
-        let c2 = Arc::new(PolyVariant::<Fr>::from_scalar(Fr::from(4u64)));
-        vp_product.add_poly_list(vec![c1, c2], Fr::from(2u64));
+        let c1 = VirtualPolynomial::from_poly(PolyVariant::<Fr>::constant(Fr::from(3u64), 1));
+        let c2 = VirtualPolynomial::from_poly(PolyVariant::<Fr>::constant(Fr::from(4u64), 1));
+        let vp_product = c1.poly_mul(&c2).poly_mul_scalar(Fr::from(2u64));
         assert_eq!(vp_product.to_scalar(), Some(Fr::from(24u64)));
 
         // Sum of constants: 5 + 7 = 12
-        let mut vp_sum = VirtualPolynomial::<Fr>::new();
-        vp_sum.add_poly_list(vec![], Fr::from(5u64));
-        vp_sum.add_poly_list(vec![], Fr::from(7u64));
+        let vp_sum =
+            VirtualPolynomial::<Fr>::constant(Fr::from(5u64), 1).add_constant(Fr::from(7u64));
         assert_eq!(vp_sum.to_scalar(), Some(Fr::from(12u64)));
 
         // Mixed with non-constant
-        let mut vp_mixed = VirtualPolynomial::<Fr>::new();
-        let c = Arc::new(PolyVariant::<Fr>::from_scalar(Fr::from(5u64)));
-        let nc = Arc::new(PolyVariant::<Fr>::DenseUni(DenseUni::new(vec![
+        let c = VirtualPolynomial::from_poly(PolyVariant::<Fr>::constant(Fr::from(5u64), 1));
+        let nc = VirtualPolynomial::from_poly(PolyVariant::<Fr>::DenseUni(DenseUni::new(vec![
             Fr::from(1u64),
             Fr::from(2u64),
         ])));
-        vp_mixed.add_poly_list(vec![c, nc], Fr::from(1u64));
+        let vp_mixed = c.poly_mul(&nc);
         assert_eq!(vp_mixed.to_scalar(), None);
 
         // Empty polynomial (zero)
-        let vp_empty = VirtualPolynomial::<Fr>::new();
+        let vp_empty = VirtualPolynomial::<Fr>::constant(Fr::zero(), 1);
         assert_eq!(vp_empty.to_scalar(), Some(Fr::zero()));
     }
 }
@@ -1755,7 +1734,7 @@ fn conforms_to_bounds_a_polynomial_by_its_type() {
 fn mle_constructors_index_the_table_lsb_first() {
     use crate::poly::virtual_polynomial::VirtualPolynomial;
     let fr = |xs: &[u64]| xs.iter().map(|&x| Fr::from(x)).collect::<Vec<_>>();
-    let at = |p: &VirtualPolynomial<Fr>, point: &[u64]| p.evaluate_mv(&fr(point)).unwrap();
+    let at = |p: &VirtualPolynomial<Fr>, point: &[u64]| p.evaluate(&fr(point)).unwrap();
     let dense = VirtualPolynomial::dense_mle(2, fr(&[1, 2, 3, 4]));
     assert_eq!(at(&dense, &[1, 0]), Fr::from(2));
     assert_eq!(at(&dense, &[0, 1]), Fr::from(3));
@@ -1806,19 +1785,30 @@ fn polynomial_equality_ignores_storage() {
     ));
 }
 
-/// Products of MLE factors do not normalize: the same product is equal to itself, and two
-/// different products are undecided rather than reported unequal.
+/// Products of MLE factors in several variables do not normalize: the same product is equal
+/// to itself, and two different products are undecided rather than reported unequal. In one
+/// variable they normalize to univariate coefficients, so equality is decided.
 #[test]
 fn polynomial_equality_of_mle_products_is_decided_or_refused() {
     use crate::poly::virtual_polynomial::VirtualPolynomial;
     let fr = |xs: &[u64]| xs.iter().map(|&x| Fr::from(x)).collect::<Vec<_>>();
+    let f = VirtualPolynomial::dense_mle(2, fr(&[1, 2, 5, 7]));
+    let g = VirtualPolynomial::dense_mle(2, fr(&[3, 4, 6, 9]));
+    assert_eq!(
+        f.poly_mul(&g).same_polynomial(&g.poly_mul(&f)).ok(),
+        Some(true)
+    );
+    assert!(f.poly_mul(&g).same_polynomial(&f.poly_mul(&f)).is_err());
     let f = VirtualPolynomial::dense_mle(1, fr(&[1, 2]));
     let g = VirtualPolynomial::dense_mle(1, fr(&[3, 4]));
     assert_eq!(
         f.poly_mul(&g).same_polynomial(&g.poly_mul(&f)).ok(),
         Some(true)
     );
-    assert!(f.poly_mul(&g).same_polynomial(&f.poly_mul(&f)).is_err());
+    assert_eq!(
+        f.poly_mul(&g).same_polynomial(&f.poly_mul(&f)).ok(),
+        Some(false)
+    );
 }
 
 /// A G1 vector declared as MSM bases multiplies scalars as its plain points do, on a
@@ -1861,4 +1851,15 @@ fn msm_bases_act_as_their_points() {
     }
     check::<crate::ArkFrRistretto>();
     check::<TestConfig>();
+}
+
+/// Asserts the language's equality (`==` in a protocol), which compares polynomials as
+/// polynomials; Rust's `==` on values compares a polynomial by identity.
+#[track_caller]
+fn assert_same<C: crate::Backend>(
+    a: impl std::borrow::Borrow<crate::Value<C>>,
+    b: impl std::borrow::Borrow<crate::Value<C>>,
+) {
+    let (a, b) = (a.borrow(), b.borrow());
+    assert!(crate::Value::equ(a, b), "{a} != {b}");
 }

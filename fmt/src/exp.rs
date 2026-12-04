@@ -962,6 +962,7 @@ fn matches_binop(op: BinOp, token: &Token) -> bool {
         BinOp::Concat => matches!(token, Token::PlusPlus),
         BinOp::Rem => matches!(token, Token::Percent),
         BinOp::Equ => matches!(token, Token::EqEq),
+        BinOp::Neq => matches!(token, Token::BangEq),
         BinOp::And => matches!(token, Token::AmpAmp),
     }
 }
@@ -977,6 +978,7 @@ fn binop_symbol(op: BinOp) -> &'static str {
         BinOp::Concat => "++",
         BinOp::Rem => "%",
         BinOp::Equ => "==",
+        BinOp::Neq => "!=",
         BinOp::And => "&&",
     }
 }

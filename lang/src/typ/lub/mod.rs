@@ -110,7 +110,7 @@ where
             BinOp::Rem => Self::lub_rem(a, b, ctx),
             BinOp::Dot => Self::lub_dot(a, b, ctx),
             BinOp::Concat => Self::lub_concat(a, b, ctx),
-            BinOp::Equ => Self::lub_equ(a, b, ctx),
+            BinOp::Equ | BinOp::Neq => Self::lub_equ(a, b, ctx),
             BinOp::And => Self::lub_and(a, b, ctx),
         }
     }

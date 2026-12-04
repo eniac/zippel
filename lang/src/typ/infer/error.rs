@@ -188,9 +188,9 @@ pub enum TypeError {
     #[error("Invalid range {0}: {1}")]
     Range(CRange, RangeError),
 
-    /// Unary `eval` (evaluation over the full FFT/boolean grid) was applied to a value that is
-    /// neither a univariate polynomial nor a multilinear extension.
-    #[error("`eval` expects a univariate polynomial or a multilinear extension, but got {}", kinded(.1, .0))]
+    /// Unary `eval` (evaluation over the FFT grid) was applied to a value that is not a
+    /// univariate polynomial.
+    #[error("`eval` expects a univariate polynomial, but got {}", kinded(.1, .0))]
     EvaluateGrid(Ctx<Tid, CKind>, CTyp),
 
     /// Unary `eval` lowers to a forward FFT, so a univariate operand must have a power-of-two
@@ -236,6 +236,12 @@ pub enum TypeError {
     /// violates a kind.
     #[error("{}", call_message(.0, .1))]
     Call(Spanned<Vid>, Box<SigError>),
+
+    /// A `<-` statement sends a value holding a polynomial; carries its type. A message is what
+    /// a protocol puts on the wire, and a polynomial is sent as its coefficients or as
+    /// evaluations.
+    #[error("A polynomial cannot be sent with `<-`, but this has type {}", kinded(.1, .0))]
+    PolyMessage(Ctx<Tid, CKind>, CTyp),
 
     /// A protocol body ended in an expression that is not unit-typed; carries its type.
     #[error("A protocol body must end in a statement such as `verify(...)`, but this has type {}", kinded(.1, .0))]
@@ -338,6 +344,7 @@ fn primary_label(cause: &TypeError) -> String {
         | E::EvaluateGrid(kctx, t)
         | E::NotARecord(kctx, t)
         | E::Unit(kctx, t)
+        | E::PolyMessage(kctx, t)
         | E::FunBody(kctx, _, t)
         | E::NotApplicable(kctx, _, t)
         | E::FuncRet(kctx, _, _, t) => match (cause, t) {
@@ -552,6 +559,10 @@ fn decorate(cause: &TypeError, mut d: Diagnostic) -> Diagnostic {
                  of its name",
             )
         }
+        TypeError::PolyMessage(..) => d.note(
+            "send `coef(p)` and rebuild the polynomial with `poly(...)`, or send evaluations \
+             such as `p(r)`",
+        ),
         _ => d,
     }
 }

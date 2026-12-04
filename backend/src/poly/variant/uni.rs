@@ -2,8 +2,11 @@
 //! first) or sparse (the non-zero `(degree, coefficient)` terms). Both encodings are
 //! canonical, so structural equality is equality of polynomials within an encoding.
 
-use crate::Field;
+use crate::poly::{PARALLEL_GRAIN, canonical};
+use crate::{DivisionByZero, Field};
 use rayon::prelude::*;
+use std::borrow::Borrow;
+use std::collections::HashMap;
 
 /// A univariate polynomial by all its coefficients, lowest degree first, with no trailing
 /// zero: the zero polynomial has no coefficients.
@@ -89,10 +92,7 @@ impl<F: Field> DenseUni<F> {
             (other, self)
         };
         let mut coeffs = long.coeffs.clone();
-        coeffs
-            .par_iter_mut()
-            .zip(short.coeffs.par_iter())
-            .for_each(|(a, b)| *a += b);
+        add_scaled(&mut coeffs, F::one(), &short.coeffs);
         Self::new(coeffs)
     }
 
@@ -104,9 +104,7 @@ impl<F: Field> DenseUni<F> {
         }
         let len = self.coeffs.len() + other.coeffs.len() - 1;
         let domain = len.next_power_of_two();
-        if self.coeffs.len().min(other.coeffs.len()) <= SCHOOLBOOK_MUL
-            || domain.trailing_zeros() > F::TWO_ADICITY
-        {
+        if !multiplies_by_fft::<F>([self, other], len) {
             return self.schoolbook_mul(other);
         }
         let padded = |coeffs: &[F]| {
@@ -186,15 +184,189 @@ impl<F: Field> DenseUni<F> {
         rev_q.resize(k, F::zero());
         rev_q.reverse();
         let quotient = Self::new(rev_q);
-        let rem = self.add(&quotient.mul(divisor).neg());
-        (quotient, rem)
+        let mut rem = self.coeffs.clone();
+        add_scaled(&mut rem, -F::one(), &quotient.mul(divisor).coeffs);
+        (quotient, Self::new(rem))
     }
 
-    fn neg(&self) -> Self {
-        Self {
-            coeffs: self.coeffs.iter().map(|c| -*c).collect(),
+    /// The polynomial of degree below `points.len()` taking `evals[i]` at `points[i]`
+    /// (Lagrange form, `O(n^2)`).
+    ///
+    /// # Errors
+    /// [`DivisionByZero`] if the points are not distinct.
+    ///
+    /// # Panics
+    /// Panics if the points are empty or of a different count than `evals`.
+    pub fn interpolate(points: &[F], evals: &[F]) -> Result<Self, DivisionByZero> {
+        let n = points.len();
+        assert_eq!(n, evals.len(), "point/eval length mismatch");
+        assert!(n > 0, "cannot interpolate empty point set");
+        // Π (x - x_i), then each Lagrange basis polynomial as its quotient by (x - x_i).
+        let mut vanishing = vec![F::one()];
+        for &x in points {
+            let mut next = vec![F::zero(); vanishing.len() + 1];
+            for (i, &c) in vanishing.iter().enumerate() {
+                next[i] -= c * x;
+                next[i + 1] += c;
+            }
+            vanishing = next;
+        }
+        let mut coeffs = vec![F::zero(); n];
+        for (i, &xi) in points.iter().enumerate() {
+            let denom: F = points
+                .iter()
+                .enumerate()
+                .filter(|&(j, _)| j != i)
+                .map(|(_, &xj)| xi - xj)
+                .product();
+            let scale = evals[i] * denom.inverse().ok_or(DivisionByZero)?;
+            // Synthetic division of `vanishing` by (x - xi), highest coefficient first.
+            let mut carry = F::zero();
+            for k in (0..n).rev() {
+                carry = vanishing[k + 1] + xi * carry;
+                coeffs[k] += carry * scale;
+            }
+        }
+        Ok(Self::new(coeffs))
+    }
+
+    /// `Σ c · Π factors[i]` over `products`, each a coefficient and its factors' indices.
+    /// Products whose factors are all long ([`multiplies_by_fft`]) are summed in evaluation
+    /// form: each distinct factor is transformed once over a domain for the largest such
+    /// product, the products summed pointwise, and one inverse FFT taken. The others
+    /// multiply out factor by factor.
+    pub(crate) fn sum_of_products<D: Borrow<Self>>(
+        factors: &[D],
+        products: &[(F, Vec<usize>)],
+    ) -> Self {
+        let factors: Vec<&Self> = factors.iter().map(Borrow::borrow).collect();
+        let product_len = |indices: &[usize]| {
+            indices
+                .iter()
+                .map(|&i| factors[i].coeffs.len() - 1)
+                .sum::<usize>()
+                + 1
+        };
+        let (by_fft, others): (Vec<_>, Vec<_>) = products
+            .iter()
+            .filter(|(_, indices)| indices.iter().all(|&i| !factors[i].is_zero()))
+            .partition(|(_, indices)| {
+                indices.len() >= 2
+                    && multiplies_by_fft::<F>(
+                        indices.iter().map(|&i| factors[i]),
+                        product_len(indices),
+                    )
+            });
+        // The FFT products' sum, in coefficient form; the others are added into it in place.
+        let mut coeffs = match by_fft
+            .iter()
+            .map(|(_, indices)| product_len(indices).next_power_of_two())
+            .max()
+        {
+            Some(domain) => fft_sum(&factors, &by_fft, domain),
+            None => Vec::new(),
+        };
+        for (coeff, indices) in others {
+            match indices.as_slice() {
+                [] => add_scaled(&mut coeffs, *coeff, &[F::one()]),
+                [i] => add_scaled(&mut coeffs, *coeff, &factors[*i].coeffs),
+                [first, rest @ ..] => {
+                    let term = rest
+                        .iter()
+                        .fold(factors[*first].clone(), |acc, &i| acc.mul(factors[i]));
+                    add_scaled(&mut coeffs, *coeff, &term.coeffs);
+                }
+            }
+        }
+        Self::new(coeffs)
+    }
+}
+
+/// `Σ c · Π factors[i]` over `products` (each factor long enough to multiply by FFT), in
+/// coefficient form over `domain` points: each distinct factor transformed once, the
+/// products summed pointwise, and one inverse FFT taken.
+fn fft_sum<F: Field>(
+    factors: &[&DenseUni<F>],
+    products: &[&(F, Vec<usize>)],
+    domain: usize,
+) -> Vec<F> {
+    let mut evals: HashMap<usize, Vec<F>> = HashMap::new();
+    let mut acc: Option<Vec<F>> = None;
+    for (coeff, indices) in products {
+        for &i in indices {
+            evals.entry(i).or_insert_with(|| {
+                let mut v = factors[i].coeffs.clone();
+                v.resize(domain, F::zero());
+                F::fft(&mut v);
+                v
+            });
+        }
+        let (first, rest) = indices.split_first().expect("an FFT product has factors");
+        let first: &[F] = &evals[first];
+        let rest: Vec<&[F]> = rest.iter().map(|i| evals[i].as_slice()).collect();
+        let product = |k: usize| rest.iter().fold(first[k], |t, f| t * f[k]);
+        // The coefficient is tested once per product, not per point.
+        if coeff.is_one() {
+            accumulate(&mut acc, domain, product);
+        } else {
+            accumulate(&mut acc, domain, |k| product(k) * coeff);
         }
     }
+    let mut acc = acc.expect("a domain comes from an FFT product");
+    F::ifft(&mut acc);
+    acc
+}
+
+/// Adds `term(k)` to point `k` of `acc`, which the first term fills (no zeroed buffer).
+fn accumulate<F: Field>(
+    acc: &mut Option<Vec<F>>,
+    domain: usize,
+    term: impl Fn(usize) -> F + Sync + Send,
+) {
+    match acc {
+        None => *acc = Some((0..domain).into_par_iter().map(term).collect()),
+        Some(acc) => acc
+            .par_iter_mut()
+            .enumerate()
+            .for_each(|(k, a)| *a += term(k)),
+    }
+}
+
+/// `acc += c · values`, coefficient by coefficient, `acc` growing to fit; in parallel from
+/// [`PARALLEL_GRAIN`] coefficients. A coefficient of 1 or -1 adds or subtracts without
+/// multiplying, decided once for the whole slice.
+pub(crate) fn add_scaled<F: Field>(acc: &mut Vec<F>, c: F, values: &[F]) {
+    if acc.len() < values.len() {
+        acc.resize(values.len(), F::zero());
+    }
+    let acc = &mut acc[..values.len()];
+    if c.is_one() {
+        zip_apply(acc, values, |a, v| *a += v);
+    } else if (-c).is_one() {
+        zip_apply(acc, values, |a, v| *a -= v);
+    } else {
+        zip_apply(acc, values, |a, v| *a += c * v);
+    }
+}
+
+/// `f(a, v)` for each pair of `acc` and `values`, in parallel from [`PARALLEL_GRAIN`] pairs.
+fn zip_apply<F: Field>(acc: &mut [F], values: &[F], f: impl Fn(&mut F, &F) + Sync + Send) {
+    if values.len() < PARALLEL_GRAIN {
+        acc.iter_mut().zip(values).for_each(|(a, v)| f(a, v));
+    } else {
+        acc.par_iter_mut().zip(values).for_each(|(a, v)| f(a, v));
+    }
+}
+
+/// Whether a product of `factors`, with `product_len` coefficients, multiplies by FFT: every
+/// factor has more than [`SCHOOLBOOK_MUL`] coefficients and the field has a domain for the
+/// product.
+fn multiplies_by_fft<'a, F: Field + 'a>(
+    factors: impl IntoIterator<Item = &'a DenseUni<F>>,
+    product_len: usize,
+) -> bool {
+    factors.into_iter().all(|f| f.coeffs.len() > SCHOOLBOOK_MUL)
+        && product_len.next_power_of_two().trailing_zeros() <= F::TWO_ADICITY
 }
 
 /// Divisors with at least this many non-zero coefficients, and quotients at least this long,
@@ -226,17 +398,15 @@ fn inverse_mod_xk<F: Field>(f: &[F], k: usize) -> Vec<F> {
 
 impl<F: Field> SparseUni<F> {
     /// The polynomial with these terms, in any order; terms of one degree add up.
-    pub fn new(mut terms: Vec<(usize, F)>) -> Self {
-        terms.sort_unstable_by_key(|&(d, _)| d);
-        let mut merged: Vec<(usize, F)> = Vec::with_capacity(terms.len());
-        for (d, c) in terms {
-            match merged.last_mut() {
-                Some((last, sum)) if *last == d => *sum += c,
-                _ => merged.push((d, c)),
-            }
+    pub fn new(terms: Vec<(usize, F)>) -> Self {
+        Self {
+            terms: canonical(
+                terms,
+                |(d, _)| d,
+                |(_, sum), (_, c)| *sum += c,
+                |(_, c)| !c.is_zero(),
+            ),
         }
-        merged.retain(|(_, c)| !c.is_zero());
-        Self { terms: merged }
     }
 
     /// The non-zero terms, in increasing degree.
@@ -257,11 +427,6 @@ impl<F: Field> SparseUni<F> {
     /// The value at `x`.
     pub fn evaluate(&self, x: &F) -> F {
         self.terms.iter().map(|&(d, c)| c * x.pow(d as u64)).sum()
-    }
-
-    /// The sum.
-    pub fn add(&self, other: &Self) -> Self {
-        Self::new(self.terms.iter().chain(&other.terms).copied().collect())
     }
 
     /// The same polynomial, dense.

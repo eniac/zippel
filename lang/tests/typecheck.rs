@@ -67,12 +67,13 @@ proto t<F: Field>(instance p: F, instance x: F) where x == x {
     );
 }
 
-/// A polynomial argument named like a function is evaluated, not called: `fn p` returns a
-/// vector, so `p([x, x]) == x` type-checks only as `eval(p, [x, x])`.
+/// A polynomial named like a function is evaluated, not called: `fn p` returns a vector, so
+/// `p([x, x]) == x` type-checks only as `eval(p, [x, x])`.
 #[test]
 fn a_polynomial_hides_a_function_of_its_name() {
     let src = "fn p<F: Field>(instance a: [F; 2]) -> [F; 3] { [a[0], a[1], a[0]] }
-proto t<F: Field>(instance p: Poly<F, 2, 2>, instance x: F) where x == x {
+proto t<F: Field>(instance a: Mle<F, 2>, instance x: F) where x == x {
+    let p = a * a;
     verify(p([x, x]) == x)
 }";
     let (module, _) = ParsedModule::parse(src);
@@ -108,6 +109,29 @@ fn reports_no_verify(src: &str, sizes: &[(&str, usize)]) -> bool {
         .unwrap_or_default()
         .iter()
         .any(|d| d.code.as_deref() == Some("E0013"))
+}
+
+// ── Public polynomial arguments (E0014) ─────────────────────────────────
+
+#[test]
+fn public_general_polynomial_argument() {
+    let src = r"
+type P = Poly<F, 2, 2>;
+proto p<F: Field>(
+    instance a: Poly<F, 2, 2>,
+    vkey b: [P; 2],
+    instance c: Mle<F, 2>,
+    witness d: Poly<F, 2, 2>,
+    instance u: Poly<F, 1, 2>,
+) where c == c {
+    verify(eval(a, [0, 0]) == eval(d, [0, 0]) + eval(b[0], [0, 0]) + u(0))
+}
+";
+    assert_snap!(
+        SNAP_DIR,
+        "public_general_polynomial_argument",
+        render_type_errors(src, &[])
+    );
 }
 
 #[test]
@@ -434,6 +458,37 @@ proto p<G: Group, F: Scalar<G>>(witness x: F, vkey g: G) where g == g {
 }
 ";
     assert_snap!(SNAP_DIR, "verify_non_boolean", render_type_errors(src, &[]));
+}
+
+#[test]
+fn typecheck_sending_a_polynomial() {
+    let src = r"
+proto p<F: Field>(instance c: [F; 2]) where c == c {
+    q <- poly(c);
+    r <- challenge<F>;
+    verify(q(r) == q(r))
+}
+";
+    assert_snap!(
+        SNAP_DIR,
+        "sending_a_polynomial",
+        render_type_errors(src, &[])
+    );
+}
+
+#[test]
+fn typecheck_sending_a_vector_of_polynomials() {
+    let src = r"
+proto p<F: Field>(instance c: [F; 2]) where c == c {
+    qs <- [poly(c), poly(c)];
+    verify(c == c)
+}
+";
+    assert_snap!(
+        SNAP_DIR,
+        "sending_a_vector_of_polynomials",
+        render_type_errors(src, &[])
+    );
 }
 
 #[test]

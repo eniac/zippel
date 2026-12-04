@@ -13,17 +13,20 @@ pub trait Key<P>: Send + Sync + 'static + Sized {
     /// The data for `points`, or `None` when none is worth keeping.
     fn prepare(points: &[P]) -> Option<Self>;
 
-    /// The data for the points `self` describes at `view`, followed by those `other`
-    /// describes at `other_view` (`None` views are whole buffers): a key may keep only
-    /// what still applies to the concatenation, or `None` (the default) for nothing.
-    fn concat(
-        &self,
-        _view: Option<Range<usize>>,
-        _other: &Self,
-        _other_view: Option<Range<usize>>,
-    ) -> Option<Self> {
+    /// The data for the points of `left` followed by those of `right`, at least one of them
+    /// keyed: a key may keep what still applies to the concatenation (preparing a side that
+    /// has none), or `None` (the default) for nothing.
+    fn concat(_left: KeySide<'_, Self, P>, _right: KeySide<'_, Self, P>) -> Option<Self> {
         None
     }
+}
+
+/// One side of a concatenation of point vectors: its key, or its points when it has none.
+pub enum KeySide<'a, K, P> {
+    /// The side's key, at the part of its buffer the side views.
+    Keyed(Keyed<'a, K>),
+    /// The points of a side without a key.
+    Points(&'a [P]),
 }
 
 /// A key, and the part of the buffer it describes that an operand views (`None` for

@@ -2,7 +2,7 @@
 //! harness declares reused (see [`crate::backends::keys`]). A vector value is its points;
 //! only the backend's bulk operations read the key.
 
-use crate::backends::keys::Keyed;
+use crate::backends::keys::{Key, KeySide, Keyed};
 use crate::value::shared::Shared;
 use rayon::prelude::*;
 use std::fmt;
@@ -87,6 +87,25 @@ impl<T: Clone + Send + Sync, K> Points<T, K> {
     #[must_use]
     pub fn into_vec(self) -> Vec<T> {
         self.points.into_vec()
+    }
+}
+
+impl<T: Clone + Send + Sync, K: Key<T>> Points<T, K> {
+    /// `self` followed by `other`. When either has a key, the result has what the key type
+    /// keeps of the two for the concatenation ([`Key::concat`]).
+    #[must_use]
+    pub fn concat(&self, other: &Self) -> Self {
+        let points: Vec<T> = self.iter().chain(other.iter()).cloned().collect();
+        if self.key.is_none() && other.key.is_none() {
+            return points.into();
+        }
+        let key = K::concat(self.side(), other.side());
+        Points::keyed(points, |_| key)
+    }
+
+    /// This vector as a side of a concatenation: its key, or its points.
+    fn side(&self) -> KeySide<'_, K, T> {
+        self.key().map_or(KeySide::Points(self), KeySide::Keyed)
     }
 }
 

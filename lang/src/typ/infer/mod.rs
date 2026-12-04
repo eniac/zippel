@@ -19,7 +19,9 @@ use crate::typ::instantiate::Instantiation;
 use crate::ast::range::CRange;
 use crate::ast::sig::CSig;
 use crate::ast::spanned::Spanned;
-use crate::ast::{BinOp, Bound, CExp, CExpr, CRef, Exclusion, ExpExclusion, ExpId, Exps, Visit};
+use crate::ast::{
+    BinOp, Bound, CExp, CExpr, CRef, Exclusion, ExpExclusion, ExpId, Exps, Stmt, Visit,
+};
 use crate::id::{Tid, Vid};
 use crate::typ::lub::{Lub, LubError};
 use crate::typ::{CKind, CTyp};
@@ -182,7 +184,14 @@ impl CRef<'_> {
         while let Some(visit) = walk.next() {
             match visit {
                 Visit::EnterStmt(stmt) => locations.push(&stmt.span),
-                Visit::LeaveStmt(_) => {
+                Visit::LeaveStmt(stmt) => {
+                    if let Stmt::Log(_, value) = stmt.node {
+                        let t = types.get(value).expect("a statement's value is typed");
+                        if t.any_poly(&|_| true) {
+                            let err = TypeError::PolyMessage(cx.kctx.clone(), t.clone());
+                            return Err(TypeError::located(self.at(value).span(), err));
+                        }
+                    }
                     locations.pop();
                 }
                 Visit::Enter(e) => {
@@ -372,8 +381,12 @@ impl CRef<'_> {
             )
         })?;
 
-        // Equality is whole-value for every shape, vectors included
-        Ok(if op == BinOp::Equ { CTyp::Bool } else { t })
+        // Equality and inequality are whole-value for every shape, vectors included
+        Ok(if matches!(op, BinOp::Equ | BinOp::Neq) {
+            CTyp::Bool
+        } else {
+            t
+        })
     }
 
     fn infer_pair(self, t: CRef<'_>, e: CRef<'_>, env: &Env<'_>) -> Result<CTyp, TypeError> {

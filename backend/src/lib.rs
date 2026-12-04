@@ -40,8 +40,8 @@ pub use backends::{
 pub use ir::op::{GOp, Op, OpExclusion, Ref};
 pub use ir::types::{ABase, ATyp};
 pub use lang::typ::PolyTyp;
-pub use poly::variant::{PolyError, PolyVariant};
-pub use poly::virtual_polynomial::{SelectedEvalShape, VirtualPolynomial};
+pub use poly::variant::{PolyError, PolyKind, PolyShape, PolyVariant};
+pub use poly::virtual_polynomial::VirtualPolynomial;
 pub use value::shared::Shared;
 pub use value::{Value, value_to_bytes};
 

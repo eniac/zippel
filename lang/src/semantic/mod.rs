@@ -10,8 +10,10 @@
 //! - Relation purity
 //! - Unused variables and functions
 //!
-//! `check_instances` runs the checks that follow resolved calls, on type-checked instances:
+//! `check_instances` runs the checks on type-checked instances (calls resolved, aliases
+//! expanded):
 //! - Proto `verify` requirement
+//! - Public polynomial arguments are univariate or multilinear
 //!
 //! [`check_protocol_instances`] checks that a protocol to run concretized to one instance.
 
@@ -21,6 +23,7 @@ mod duplicate;
 mod edit_distance;
 mod proto;
 mod protocol;
+mod public_poly;
 mod purity;
 mod scope;
 mod size;
@@ -81,7 +84,11 @@ pub fn check_decls(decls: &[Spanned<UDecl>], file_span: Range<usize>) -> Vec<Dia
 pub(crate) fn check_instances<'a>(
     instances: impl IntoIterator<Item = (&'a CSig, &'a CBody, &'a BodyTypes)>,
 ) -> Vec<(&'a CSig, Diagnostic)> {
-    verify::check_proto_verify(instances)
+    let instances: Vec<_> = instances.into_iter().collect();
+    let mut diagnostics =
+        public_poly::check_public_poly_args(instances.iter().map(|&(sig, body, _)| (sig, body)));
+    diagnostics.extend(verify::check_proto_verify(instances));
+    diagnostics
 }
 
 /// The names a range's bounds mention, as value names with the span of each mention, in source

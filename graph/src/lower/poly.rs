@@ -31,7 +31,7 @@ impl<C: Backend> UDag<C> {
         // A constant in the shape of the fun's other leaves.
         let poly = |e: CRef<'_>, v: Value<C::F>| match v {
             Value::Poly(p) => Ok(p),
-            Value::Const(c) if vars.len() < 2 => Ok(PolyVariant::from_scalar(c)),
+            Value::Const(c) if vars.len() == 1 => Ok(PolyVariant::constant(c, 1)),
             Value::Const(c) => Ok(PolyVariant::DenseMle(DenseMle::new(
                 vars.len(),
                 vec![c; table_len(e)?],
@@ -85,7 +85,7 @@ impl<C: Backend> UDag<C> {
                 }
                 CExp::Neg(_) => match values.pop().expect("operand") {
                     Value::Const(c) => Value::Const(-c),
-                    Value::Poly(p) => Value::Poly(p.poly_neg()),
+                    Value::Poly(p) => Value::Poly(p.poly_mul_scalar(-C::F::one())),
                 },
                 CExp::Bin(op, ..) => {
                     let b = values.pop().expect("right operand");
@@ -102,7 +102,7 @@ impl<C: Backend> UDag<C> {
                             let (a, b) = (poly(e, a)?, poly(e, b)?);
                             let result = match op {
                                 BinOp::Add => a.poly_add(&b),
-                                BinOp::Sub => a.poly_sub(&b),
+                                BinOp::Sub => a.poly_add(&b.poly_mul_scalar(-C::F::one())),
                                 _ => a.poly_mul(&b),
                             };
                             Value::Poly(

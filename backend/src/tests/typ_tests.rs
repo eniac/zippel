@@ -49,12 +49,13 @@ fn poly_typ_of_singleton_vec_is_uni_0() {
     assert_eq!(poly.typ(), ATyp::uni(0));
 }
 
+/// The language's `poly(v)` takes a vector only, so the IR types nothing else.
 #[test]
-fn poly_typ_is_identity_on_uni() {
-    // Already-a-poly child: preserve the poly type.
+#[should_panic(expected = "typing allows a non-empty vector only")]
+fn poly_of_a_polynomial_has_no_type() {
     let inner = ref_typ(ATyp::uni(5));
     let poly: GOp<C> = Op::Poly(h(inner));
-    assert_eq!(poly.typ(), ATyp::uni(5));
+    let _ = poly.typ();
 }
 
 // ───────── Op::Mle ─────────
@@ -108,17 +109,13 @@ fn coef_typ_of_mle_n_is_vec_2_to_n() {
     assert_eq!(coef.typ(), ATyp::vec(&ATyp::scalar(), 8));
 }
 
+/// The language has no `coef` of a general polynomial, so the IR does not type one.
 #[test]
-fn coef_typ_of_vpoly_is_box_sized_vec() {
-    // VPoly(n=2, d=2) has (2 + 1)^2 = 9 coefficients.
+#[should_panic(expected = "typing allows it on Uni and Mle only")]
+fn coef_of_a_general_polynomial_has_no_type() {
     let inner = ref_typ(ATyp::vpoly(2, 2));
     let coef: GOp<C> = Op::Coef(h(inner));
-    assert_eq!(coef.typ(), ATyp::vec(&ATyp::scalar(), 9));
-
-    // VPoly(n=3, d=1) has 2^3 = 8 (every multilinear monomial).
-    let inner = ref_typ(ATyp::vpoly(3, 1));
-    let coef: GOp<C> = Op::Coef(h(inner));
-    assert_eq!(coef.typ(), ATyp::vec(&ATyp::scalar(), 8));
+    let _ = coef.typ();
 }
 
 // ───────── Op::Ifft / Op::Fft ─────────
@@ -173,4 +170,18 @@ fn vec_heterogeneous_children_panic_with_diagnostic() {
     let inner_vec: GOp<C> = Op::Vec(vec![h(scalar(1)), h(scalar(2))]);
     let outer: GOp<C> = Op::Vec(vec![h(inner_vec), h(scalar(3))]);
     let _ = outer.typ();
+}
+
+/// `ifft(a) + ifft(b)` rewrites to `ifft(a + b)`: the inner sum is of vectors, typed as one,
+/// and the whole is the polynomial.
+#[test]
+fn a_sum_of_inverse_ffts_sums_the_vectors() {
+    let ifft =
+        |i: usize| Op::Ifft(h(Op::Ref(Ref(NodeIndex::new(i)), ATyp::vec_scalar(4)))) as GOp<C>;
+    let sum: GOp<C> = Op::add(ifft(0), ifft(1), ATyp::uni(3));
+    let Op::Ifft(inner) = &sum else {
+        panic!("the sum of inverse FFTs is an inverse FFT, got {sum:?}");
+    };
+    assert_eq!(inner.typ(), ATyp::vec_scalar(4));
+    assert_eq!(sum.typ(), ATyp::uni(3));
 }

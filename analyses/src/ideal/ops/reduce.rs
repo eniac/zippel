@@ -153,8 +153,8 @@ pub fn reduce_op_inner<C: AnalysisBackend>(
         BinOp::Dot => {
             panic!("reduce(dot, _) is rejected by the type checker");
         }
-        BinOp::Equ => {
-            panic!("reduce(==, _) is rejected by the type checker");
+        BinOp::Equ | BinOp::Neq => {
+            panic!("reduce({rop}, _) is rejected by the type checker");
         }
     }
 }

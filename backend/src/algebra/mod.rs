@@ -4,7 +4,6 @@
 
 use rand::Rng;
 use rayon::prelude::*;
-use std::cmp::Ordering;
 use std::fmt::{Debug, Display};
 use std::hash::Hash;
 use std::iter::{Product, Sum};
@@ -82,10 +81,8 @@ pub trait Field:
     fn rand<R: Rng + ?Sized>(rng: &mut R) -> Self;
     /// `bytes`, read as a little-endian integer, reduced modulo the field's prime.
     fn from_le_bytes_mod_order(bytes: &[u8]) -> Self;
-    /// Appends the canonical encoding (the transcript's, see `values::serialize_value`).
+    /// Appends the canonical encoding (the transcript's, see `value::value_to_bytes`).
     fn write_bytes(&self, out: &mut Vec<u8>);
-    /// Compares canonical integer representatives, a total order.
-    fn cmp_canonical(&self, other: &Self) -> Ordering;
     /// A primitive `2^log_n`-th root of unity; `None` above [`Self::TWO_ADICITY`].
     fn two_adic_root(log_n: u32) -> Option<Self>;
 

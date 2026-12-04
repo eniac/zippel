@@ -10,8 +10,9 @@ type TestValue = Value<ArkBn254>;
 type Fr = <ArkBn254 as backend::Backend>::F;
 
 fn make_scalar(val: u64) -> TestValue {
-    TestValue::poly(VirtualPolynomial::from_poly(PolyVariant::from_scalar(
+    TestValue::poly(VirtualPolynomial::from_poly(PolyVariant::constant(
         Fr::from(val),
+        1,
     )))
 }
 
@@ -44,7 +45,10 @@ fn test_addition_commutative() {
     let result1 = eval_op(&mk::<ArkBn254>(op1), &env, &mut rng, &mut Vec::new()).unwrap();
     let result2 = eval_op(&mk::<ArkBn254>(op2), &env, &mut rng, &mut Vec::new()).unwrap();
 
-    assert_eq!(result1, result2, "Addition should be commutative");
+    assert!(
+        Value::equ(&result1, &result2),
+        "Addition should be commutative"
+    );
 }
 
 #[test]
@@ -86,7 +90,10 @@ fn test_addition_associative() {
     let result1 = eval_op(&mk::<ArkBn254>(op1), &env, &mut rng, &mut Vec::new()).unwrap();
     let result2 = eval_op(&mk::<ArkBn254>(op2), &env, &mut rng, &mut Vec::new()).unwrap();
 
-    assert_eq!(result1, result2, "Addition should be associative");
+    assert!(
+        Value::equ(&result1, &result2),
+        "Addition should be associative"
+    );
 }
 
 #[test]
@@ -105,7 +112,7 @@ fn test_addition_identity() {
     let mut rng = rand::rngs::ThreadRng::default();
     let result = eval_op(&mk::<ArkBn254>(op), &env, &mut rng, &mut Vec::new()).unwrap();
 
-    assert_eq!(result, p, "Adding zero should be identity");
+    assert!(Value::equ(&result, &p), "Adding zero should be identity");
 }
 
 #[test]
@@ -132,7 +139,10 @@ fn test_multiplication_commutative() {
     let result1 = eval_op(&mk::<ArkBn254>(op1), &env, &mut rng, &mut Vec::new()).unwrap();
     let result2 = eval_op(&mk::<ArkBn254>(op2), &env, &mut rng, &mut Vec::new()).unwrap();
 
-    assert_eq!(result1, result2, "Multiplication should be commutative");
+    assert!(
+        Value::equ(&result1, &result2),
+        "Multiplication should be commutative"
+    );
 }
 
 #[test]
@@ -174,7 +184,10 @@ fn test_multiplication_associative() {
     let result1 = eval_op(&mk::<ArkBn254>(op1), &env, &mut rng, &mut Vec::new()).unwrap();
     let result2 = eval_op(&mk::<ArkBn254>(op2), &env, &mut rng, &mut Vec::new()).unwrap();
 
-    assert_eq!(result1, result2, "Multiplication should be associative");
+    assert!(
+        Value::equ(&result1, &result2),
+        "Multiplication should be associative"
+    );
 }
 
 #[test]
@@ -193,7 +206,10 @@ fn test_multiplication_identity() {
     let mut rng = rand::rngs::ThreadRng::default();
     let result = eval_op(&mk::<ArkBn254>(op), &env, &mut rng, &mut Vec::new()).unwrap();
 
-    assert_eq!(result, p, "Multiplying by one should be identity");
+    assert!(
+        Value::equ(&result, &p),
+        "Multiplying by one should be identity"
+    );
 }
 
 #[test]
@@ -241,8 +257,8 @@ fn test_distributivity() {
     let result1 = eval_op(&mk::<ArkBn254>(op1), &env, &mut rng, &mut Vec::new()).unwrap();
     let result2 = eval_op(&mk::<ArkBn254>(op2), &env, &mut rng, &mut Vec::new()).unwrap();
 
-    assert_eq!(
-        result1, result2,
+    assert!(
+        Value::equ(&result1, &result2),
         "Multiplication should distribute over addition"
     );
 }
@@ -286,8 +302,8 @@ fn test_scalar_multiplication_compatibility() {
     let result1 = eval_op(&mk::<ArkBn254>(op1), &env, &mut rng, &mut Vec::new()).unwrap();
     let result2 = eval_op(&mk::<ArkBn254>(op2), &env, &mut rng, &mut Vec::new()).unwrap();
 
-    assert_eq!(
-        result1, result2,
+    assert!(
+        Value::equ(&result1, &result2),
         "Scalar multiplication should be compatible"
     );
 }
@@ -325,8 +341,8 @@ fn test_subtraction_as_addition_of_negation() {
     let result_sub = eval_op(&mk::<ArkBn254>(sub_op), &env, &mut rng, &mut Vec::new()).unwrap();
     let result_add = eval_op(&mk::<ArkBn254>(add_op), &env, &mut rng, &mut Vec::new()).unwrap();
 
-    assert_eq!(
-        result_sub, result_add,
+    assert!(
+        Value::equ(&result_sub, &result_add),
         "Subtraction should equal addition of negation"
     );
 }

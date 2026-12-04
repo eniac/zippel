@@ -141,7 +141,7 @@ pub fn describe_bin(op: BinOp, a: &str, b: &str) -> String {
         BinOp::Dot => format!("Cannot take the dot product of {a} and {b}"),
         BinOp::Concat => format!("Cannot concatenate {a} and {b}"),
         BinOp::Rem => format!("Cannot take {a} modulo {b}"),
-        BinOp::Equ => format!("Cannot compare {a} and {b}"),
+        BinOp::Equ | BinOp::Neq => format!("Cannot compare {a} and {b}"),
         BinOp::And => format!("Cannot combine {a} and {b} with `&&`"),
     }
 }

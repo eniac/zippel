@@ -304,9 +304,9 @@ fn reduce_map_over_the_hypercube_sums_the_round() {
                 };
                 let mut point = vec![b0, b1];
                 point.insert(free_variable, t);
-                expected += orig_poly.evaluate_mv(&point).unwrap();
+                expected += orig_poly.evaluate(&point).unwrap();
             }
-            assert_eq!(got_poly.evaluate_uv(&t), expected);
+            assert_eq!(got_poly.evaluate(&[t]).unwrap(), expected);
         }
     }
 }
@@ -364,9 +364,9 @@ fn reduce_map_over_a_non_power_of_two_domain_sums_it() {
             } else {
                 <B as backend::Backend>::F::zero()
             };
-            expected += orig_poly.evaluate_mv(&[t, b0, b1]).unwrap();
+            expected += orig_poly.evaluate(&[t, b0, b1]).unwrap();
         }
-        assert_eq!(got_poly.evaluate_uv(&t), expected);
+        assert_eq!(got_poly.evaluate(&[t]).unwrap(), expected);
     }
 }
 
@@ -423,9 +423,9 @@ fn multiplicative_reduce_map_multiplies() {
             } else {
                 <B as backend::Backend>::F::zero()
             };
-            expected *= orig_poly.evaluate_mv(&[t, b0, b1]).unwrap();
+            expected *= orig_poly.evaluate(&[t, b0, b1]).unwrap();
         }
-        assert_eq!(got_poly.evaluate_uv(&t), expected);
+        assert_eq!(got_poly.evaluate(&[t]).unwrap(), expected);
     }
 }
 
@@ -482,7 +482,7 @@ fn reduce_map_over_a_non_mle_sums_the_round() {
         let t = <B as backend::Backend>::F::from(t_idx);
         let expected =
             t * t * <B as backend::Backend>::F::from(4) + <B as backend::Backend>::F::from(4);
-        assert_eq!(got_poly.evaluate_uv(&t), expected);
+        assert_eq!(got_poly.evaluate(&[t]).unwrap(), expected);
     }
 }
 
@@ -540,14 +540,14 @@ fn reduce_map_with_a_modified_loop_param_sums_it() {
                 <B as backend::Backend>::F::zero()
             };
             expected += orig_poly
-                .evaluate_mv(&[
+                .evaluate(&[
                     t,
                     b0 + <B as backend::Backend>::F::one(),
                     b1 + <B as backend::Backend>::F::one(),
                 ])
                 .unwrap();
         }
-        assert_eq!(got_poly.evaluate_uv(&t), expected);
+        assert_eq!(got_poly.evaluate(&[t]).unwrap(), expected);
     }
 }
 
@@ -595,14 +595,15 @@ fn reduce_map_over_a_non_vector_domain_sums_it() {
     // In this case, the domain of the ReduceMap is NOT a vector (e.g. it is a polynomial type, Uni(3)).
     // The domain is not a vector, so evaluating the map reports a type mismatch.
     let scalar_t = ATyp::scalar();
-    let domain = Op::Value(Value::poly(
-        backend::VirtualPolynomial::constant_with_num_vars(<B as backend::Backend>::F::one(), 1),
-    ));
+    let domain = Op::Value(Value::poly(backend::VirtualPolynomial::constant(
+        <B as backend::Backend>::F::one(),
+        1,
+    )));
 
     // fixed has LoopParam
     let fixed = mk::<B>(Op::LoopParam(0, scalar_t.clone()));
     let p = mk::<B>(Op::Value(Value::poly(
-        backend::VirtualPolynomial::constant_with_num_vars(<B as backend::Backend>::F::one(), 2),
+        backend::VirtualPolynomial::constant(<B as backend::Backend>::F::one(), 2),
     )));
     let body = Op::Evaluate(p, Some(lang::ast::CRange::from_raw(0, 1, 1)), Some(fixed));
 
@@ -666,8 +667,8 @@ fn reduce_map_over_a_non_canonical_hypercube_sums_it() {
     for t_idx in 0..4 {
         let t = <B as backend::Backend>::F::from(t_idx);
         let expected =
-            orig_poly.evaluate_mv(&[t, one, one]).unwrap() * <B as backend::Backend>::F::from(4u64);
-        assert_eq!(got_poly.evaluate_uv(&t), expected);
+            orig_poly.evaluate(&[t, one, one]).unwrap() * <B as backend::Backend>::F::from(4u64);
+        assert_eq!(got_poly.evaluate(&[t]).unwrap(), expected);
     }
 }
 
@@ -722,9 +723,9 @@ fn reduce_map_over_non_canonical_indices_sums_it() {
         for &idx in &[3usize, 2usize, 1usize, 0usize] {
             let b0 = <B as backend::Backend>::F::from((idx % 2) as u64);
             let b1 = <B as backend::Backend>::F::from(((idx / 2) % 2) as u64);
-            expected += orig_poly.evaluate_mv(&[t, b0, b1]).unwrap();
+            expected += orig_poly.evaluate(&[t, b0, b1]).unwrap();
         }
-        assert_eq!(got_poly.evaluate_uv(&t), expected);
+        assert_eq!(got_poly.evaluate(&[t]).unwrap(), expected);
     }
 }
 
@@ -780,8 +781,8 @@ fn reduce_map_with_an_arity_mismatch_sums_it() {
             } else {
                 <B as backend::Backend>::F::zero()
             };
-            expected += orig_poly.evaluate_mv(&[t, b0, b1]).unwrap();
+            expected += orig_poly.evaluate(&[t, b0, b1]).unwrap();
         }
-        assert_eq!(got_poly.evaluate_uv(&t), expected);
+        assert_eq!(got_poly.evaluate(&[t]).unwrap(), expected);
     }
 }

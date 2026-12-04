@@ -2,7 +2,7 @@
 // Unlike sumcheck.zippel (which delegates the final opening to the prover
 // for O(log N) verify), this version threads `orig_poly` through all rounds
 // and checks `g(r_final) == eval(orig_poly, full_challenges)` at the end.
-// This requires the verifier to see the original polynomial (instance input).
+// This requires the verifier to see the original polynomial's factors (instance input).
 
 // Evaluate a univariate polynomial one point at a time via single-scalar
 // application `p(t)`. Binary `eval(p, vector)` on a univariate poly is a type
@@ -77,10 +77,13 @@ fn sumcheck_round<F: Field, NUM_VARS_CONST: Size, MAX_DEGREE_CONST: Size>(
 }
 
 // Round 1: first challenge r1 folds round-1 message; second challenge r2 feeds the first tail round.
+// The polynomial is the product of MAX_DEGREE_CONST multilinear factors: the statement is
+// the factors' tables, as in HyperPlonk and Spartan, and the transcript absorbs those.
 proto sumcheck<F: Field, NUM_VARS_CONST: Size, MAX_DEGREE_CONST: Size>(
     instance claimed_sum: F,
-    instance p: Poly<F, NUM_VARS_CONST, MAX_DEGREE_CONST>,
+    instance factors: [Mle<F, NUM_VARS_CONST>; MAX_DEGREE_CONST],
 ) where
+    let p = reduce(*, factors);
     // The sum of p over the Boolean hypercube {0,1}^NUM_VARS_CONST.
     claimed_sum
         == reduce(
@@ -88,6 +91,7 @@ proto sumcheck<F: Field, NUM_VARS_CONST: Size, MAX_DEGREE_CONST: Size>(
             [eval(p, [i / 2 ^ j % 2 for j in 0..NUM_VARS_CONST]) for i in 0..2 ^ NUM_VARS_CONST],
         )
 {
+    let p = reduce(*, factors);
     let points = 0..MAX_DEGREE_CONST + 1;
     let round_poly0 = reduce(
         +,

@@ -7,7 +7,6 @@ use ark_poly::{
     univariate::{DenseOrSparsePolynomial, DensePolynomial},
 };
 use ark_std::{UniformRand, test_rng};
-use std::cmp::Ordering;
 
 fn rand_vec(n: usize) -> Vec<Fr> {
     let mut rng = test_rng();
@@ -16,6 +15,11 @@ fn rand_vec(n: usize) -> Vec<Fr> {
 
 fn dense_mle(nv: usize) -> DenseMle<Fr> {
     DenseMle::new(nv, rand_vec(1 << nv))
+}
+
+/// `poly` with its first `point.len()` variables fixed to `point`.
+fn fix_low(poly: &PolyVariant<Fr>, point: &[Fr]) -> PolyVariant<Fr> {
+    poly.restrict(point.len()..poly.num_vars(), point).unwrap()
 }
 
 /// Fixing and evaluating agree with arkworks on both sides of the parallel
@@ -28,13 +32,13 @@ fn fixing_a_dense_mle_matches_arkworks() {
         let point = rand_vec(nv);
         let poly = PolyVariant::DenseMle(DenseMle::new(nv, evals));
         assert_eq!(
-            poly.evaluate_mv(&point).unwrap(),
+            poly.evaluate(&point).unwrap(),
             mle.evaluate(&point),
             "nv = {nv}"
         );
         for k in 0..nv {
             assert_eq!(
-                poly.evaluate_or_fix(&point[..k]).unwrap(),
+                fix_low(&poly, &point[..k]),
                 PolyVariant::DenseMle(DenseMle::new(
                     nv - k,
                     mle.fix_variables(&point[..k]).evaluations
@@ -42,9 +46,13 @@ fn fixing_a_dense_mle_matches_arkworks() {
                 "nv = {nv}, k = {k}"
             );
         }
+        // Fixing every variable gives the value, a constant in no variables.
+        let all_fixed = poly.restrict(nv..nv, &point).unwrap();
+        assert_eq!(all_fixed.num_vars(), 0, "nv = {nv}");
         assert_eq!(
-            poly.evaluate_or_fix(&point).unwrap(),
-            PolyVariant::from_scalar(mle.evaluate(&point))
+            all_fixed.to_scalar(),
+            Some(poly.evaluate(&point).unwrap()),
+            "nv = {nv}"
         );
     }
 }
@@ -69,15 +77,11 @@ fn fixing_a_sparse_multivariate_polynomial_matches_full_evaluation() {
     let point = rand_vec(nv);
     let full = p.evaluate(&point);
     let poly = PolyVariant::SparseMultivariate(p);
-    for k in 0..=nv {
-        let fixed = poly.evaluate_or_fix(&point[..k]).unwrap();
-        let value = if k == nv {
-            fixed.to_scalar().expect("every variable fixed")
-        } else {
-            fixed.evaluate_mv(&point[k..]).unwrap()
-        };
-        assert_eq!(value, full, "k = {k}");
+    for k in 0..nv {
+        let fixed = fix_low(&poly, &point[..k]);
+        assert_eq!(fixed.evaluate(&point[k..]).unwrap(), full, "k = {k}");
     }
+    assert_eq!(poly.evaluate(&point).unwrap(), full);
 }
 
 /// A sparse MLE fixes and evaluates like its dense table, and a partial evaluation is encoded
@@ -90,26 +94,17 @@ fn fixing_a_sparse_mle_matches_its_dense_table() {
         .zip(rand_vec(5))
         .map(|(&i, v)| (i, v))
         .collect();
-    let sparse = PolyVariant::SparseMle {
-        num_vars: nv,
-        evals,
-    };
+    let sparse = PolyVariant::sparse_mle(nv, evals);
     let dense = sparse.to_dense();
     let point = rand_vec(nv);
     assert_eq!(
-        sparse.evaluate_mv(&point).unwrap(),
-        dense.evaluate_mv(&point).unwrap()
+        sparse.evaluate(&point).unwrap(),
+        dense.evaluate(&point).unwrap()
     );
-    for k in 0..=nv {
-        let fixed = sparse.evaluate_or_fix(&point[..k]).unwrap();
-        assert_eq!(
-            fixed.to_dense(),
-            dense.evaluate_or_fix(&point[..k]).unwrap(),
-            "k = {k}"
-        );
-        if k < nv {
-            assert_encoded_by_density(&fixed, nv - k);
-        }
+    for k in 0..nv {
+        let fixed = fix_low(&sparse, &point[..k]);
+        assert_eq!(fixed.to_dense(), fix_low(&dense, &point[..k]), "k = {k}");
+        assert_encoded_by_density(&fixed, nv - k);
     }
 }
 
@@ -117,8 +112,9 @@ fn fixing_a_sparse_mle_matches_its_dense_table() {
 /// per index, in order, no zeros) filling at most a quarter of its indices, else a `DenseMle`.
 fn assert_encoded_by_density(poly: &PolyVariant<Fr>, num_vars: usize) {
     match poly {
-        PolyVariant::SparseMle { num_vars: n, evals } => {
-            assert_eq!(*n, num_vars);
+        PolyVariant::SparseMle(mle) => {
+            let evals = mle.entries();
+            assert_eq!(mle.num_vars(), num_vars);
             assert!(
                 evals.len() * 4 <= 1 << num_vars,
                 "too full for sparse: {poly}"
@@ -142,14 +138,14 @@ fn assert_encoded_by_density(poly: &PolyVariant<Fr>, num_vars: usize) {
 }
 
 fn sparse(num_vars: usize, indices: &[usize]) -> PolyVariant<Fr> {
-    PolyVariant::SparseMle {
+    PolyVariant::sparse_mle(
         num_vars,
-        evals: indices
+        indices
             .iter()
             .copied()
             .zip(rand_vec(indices.len()))
             .collect(),
-    }
+    )
 }
 
 /// Fixing one variable of a 40-variable MLE with three entries stays sparse: a dense result
@@ -158,11 +154,11 @@ fn sparse(num_vars: usize, indices: &[usize]) -> PolyVariant<Fr> {
 fn fixing_a_large_sparse_mle_stays_sparse() {
     let poly = sparse(40, &[0, 5, 1 << 39]);
     let point = rand_vec(40);
-    let fixed = poly.evaluate_or_fix(&point[..1]).unwrap();
+    let fixed = fix_low(&poly, &point[..1]);
     assert_encoded_by_density(&fixed, 39);
     assert_eq!(
-        fixed.evaluate_mv(&point[1..]).unwrap(),
-        poly.evaluate_mv(&point).unwrap()
+        fixed.evaluate(&point[1..]).unwrap(),
+        poly.evaluate(&point).unwrap()
     );
 }
 
@@ -190,13 +186,10 @@ fn fixing_sparse_mles_preserves_sparsity_after_accumulation() {
         ((0..9).map(|i| (2 * i + 1, one)).collect(), Fr::from(2)),
     ];
     for (evals, point) in cases {
-        let poly = PolyVariant::SparseMle { num_vars: 6, evals };
-        let fixed = poly.evaluate_or_fix(&[point]).unwrap();
+        let poly = PolyVariant::sparse_mle(6, evals);
+        let fixed = fix_low(&poly, &[point]);
         assert_encoded_by_density(&fixed, 5);
-        assert_eq!(
-            fixed.to_dense(),
-            poly.to_dense().evaluate_or_fix(&[point]).unwrap()
-        );
+        assert_eq!(fixed.to_dense(), fix_low(&poly.to_dense(), &[point]));
     }
 }
 
@@ -212,12 +205,10 @@ fn sparse_result_encoding_depends_on_values_after_cancellation() {
             padded.extend([(index, Fr::one()), (index, -Fr::one())]);
         }
         let restrict = |evals| {
-            PolyVariant::SparseMle {
-                num_vars: 10,
-                evals,
-            }
-            .evaluate_or_fix(&[Fr::from(2), Fr::from(3)])
-            .unwrap()
+            fix_low(
+                &PolyVariant::sparse_mle(10, evals),
+                &[Fr::from(2), Fr::from(3)],
+            )
         };
         let result = restrict(entries);
         assert_eq!(result, restrict(padded));
@@ -228,31 +219,28 @@ fn sparse_result_encoding_depends_on_values_after_cancellation() {
 #[test]
 fn sparse_mle_weights_match_dense_restrictions() {
     for entries in [16, 300] {
-        let poly = PolyVariant::SparseMle {
-            num_vars: 12,
-            evals: (0..entries)
+        let poly = PolyVariant::sparse_mle(
+            12,
+            (0..entries)
                 .flat_map(|i| {
                     let index = (i * 113) % (1 << 12);
                     let value = Fr::from((i + 1) as u64);
                     [(index, value), (index, -value), (index, value)]
                 })
                 .collect(),
-        };
+        );
         let dense = poly.to_dense();
         let mut point = rand_vec(12);
         point[0] = Fr::zero();
         point[2] = Fr::one();
         for k in [2, 4, 6, 8, 10] {
-            let fixed = poly.evaluate_or_fix(&point[..k]).unwrap();
+            let fixed = fix_low(&poly, &point[..k]);
             assert_encoded_by_density(&fixed, 12 - k);
-            assert_eq!(
-                fixed.to_dense(),
-                dense.evaluate_or_fix(&point[..k]).unwrap()
-            );
+            assert_eq!(fixed.to_dense(), fix_low(&dense, &point[..k]));
         }
         assert_eq!(
-            poly.evaluate_mv(&point).unwrap(),
-            dense.evaluate_mv(&point).unwrap()
+            poly.evaluate(&point).unwrap(),
+            dense.evaluate(&point).unwrap()
         );
     }
 }
@@ -262,14 +250,14 @@ fn sparse_mle_restriction_keeps_large_domains_sparse() {
     let poly = sparse(60, &[0, 17, 1 << 59]);
     let point = rand_vec(60);
     for k in [4, 40] {
-        let fixed = poly.evaluate_or_fix(&point[..k]).unwrap();
-        let PolyVariant::SparseMle { evals, .. } = &fixed else {
+        let fixed = fix_low(&poly, &point[..k]);
+        let PolyVariant::SparseMle(mle) = &fixed else {
             panic!("large sparse restriction allocated its domain");
         };
-        assert!(evals.len() <= 3);
+        assert!(mle.entries().len() <= 3);
         assert_eq!(
-            fixed.evaluate_mv(&point[k..]).unwrap(),
-            poly.evaluate_mv(&point).unwrap()
+            fixed.evaluate(&point[k..]).unwrap(),
+            poly.evaluate(&point).unwrap()
         );
     }
 }
@@ -287,14 +275,10 @@ fn restricting_a_sparse_mle_matches_its_dense_table() {
         (CRange::from_raw(2, 1, 4), 6),
     ] {
         let point = rand_vec(fixed);
-        let restricted = poly
-            .fix_variables_except_range(nv, free.clone(), &point)
-            .unwrap();
+        let free = free.start()..free.end();
+        let restricted = poly.restrict(free.clone(), &point).unwrap();
         assert_encoded_by_density(&restricted, free.len());
-        assert_eq!(
-            restricted.to_dense(),
-            dense.fix_variables_except_range(nv, free, &point).unwrap()
-        );
+        assert_eq!(restricted.to_dense(), dense.restrict(free, &point).unwrap());
     }
 }
 
@@ -309,37 +293,30 @@ fn restricting_a_dense_mle_to_its_low_variables_matches_full_evaluation() {
         let mle = DenseMultilinearExtension::from_evaluations_vec(nv, evals.clone());
         let poly = PolyVariant::DenseMle(DenseMle::new(nv, evals.clone()));
         let entries: Vec<(usize, Fr)> = evals.into_iter().enumerate().collect();
-        let sparse = PolyVariant::SparseMle {
-            num_vars: nv,
-            evals: entries,
-        };
+        let sparse = PolyVariant::sparse_mle(nv, entries);
         let point = rand_vec(nv);
         for free in 1..nv {
             let range = CRange::from_raw(0, 1, free);
+            let range = range.start()..range.end();
             let (low, high) = point.split_at(free);
-            let restricted = poly
-                .fix_variables_except_range(nv, range.clone(), high)
-                .unwrap();
+            let restricted = poly.restrict(range.clone(), high).unwrap();
             assert_eq!(restricted.num_vars(), free, "nv = {nv}, free = {free}");
             assert_eq!(
-                restricted.evaluate_mv(low).unwrap(),
+                restricted.evaluate(low).unwrap(),
                 mle.evaluate(&point),
                 "nv = {nv}, free = {free}"
             );
             assert_eq!(
                 restricted.to_dense(),
-                sparse
-                    .fix_variables_except_range(nv, range, high)
-                    .unwrap()
-                    .to_dense(),
+                sparse.restrict(range, high).unwrap().to_dense(),
                 "nv = {nv}, free = {free}"
             );
         }
     }
 }
 
-/// Adding a sparse MLE: to a sparse one stays sparse while it is, to a dense one is dense;
-/// each matches the dense sum.
+/// Adding MLEs encodes the sum by its density whatever the operands' encodings; each sum
+/// matches the dense one.
 #[test]
 fn adding_sparse_mles_matches_the_dense_sum() {
     let a = sparse(6, &[1, 9, 9, 33]);
@@ -348,16 +325,25 @@ fn adding_sparse_mles_matches_the_dense_sum() {
     assert_encoded_by_density(&sum, 6);
     assert_eq!(
         sum.to_dense(),
-        a.to_dense().poly_add(&b.to_dense()).unwrap()
+        a.to_dense().poly_add(&b.to_dense()).unwrap().to_dense()
     );
     let full = PolyVariant::DenseMle(dense_mle(6));
     for (x, y) in [(&a, &full), (&full, &a)] {
+        let sum = x.poly_add(y).unwrap();
+        assert_encoded_by_density(&sum, 6);
         assert_eq!(
-            x.poly_add(y).unwrap(),
-            x.to_dense().poly_add(&y.to_dense()).unwrap()
+            sum.to_dense(),
+            x.to_dense().poly_add(&y.to_dense()).unwrap().to_dense()
         );
     }
-    assert_eq!(a.poly_add_scalar(Fr::zero()), a);
+    assert_eq!(
+        VirtualPolynomial::from_poly(a.clone())
+            .add_constant(Fr::zero())
+            .normalize()
+            .unwrap()
+            .into_owned(),
+        a
+    );
 }
 
 /// A product of a dense and a sparse MLE fixes its leading variables factor by factor: the
@@ -367,21 +353,21 @@ fn adding_sparse_mles_matches_the_dense_sum() {
 fn fixing_a_product_of_dense_and_sparse_mles_keeps_the_factors() {
     let nv = 4;
     let dense = PolyVariant::DenseMle(dense_mle(nv));
-    let sparse = PolyVariant::SparseMle {
-        num_vars: nv,
-        evals: [1usize, 6, 6, 11, 15]
+    let sparse = PolyVariant::sparse_mle(
+        nv,
+        [1usize, 6, 6, 11, 15]
             .iter()
             .zip(rand_vec(5))
             .map(|(&i, v)| (i, v))
             .collect(),
-    };
+    );
     let point = rand_vec(nv);
-    let expected = dense.evaluate_mv(&point).unwrap() * sparse.evaluate_mv(&point).unwrap();
+    let expected = dense.evaluate(&point).unwrap() * sparse.evaluate(&point).unwrap();
     let product =
         VirtualPolynomial::from_poly(dense).poly_mul(&VirtualPolynomial::from_poly(sparse));
     for k in 1..nv {
-        let fixed = product.evaluate_or_fix(&point[..k]).unwrap();
-        assert_eq!(fixed.evaluate_mv(&point[k..]).unwrap(), expected, "k = {k}");
+        let fixed = product.restrict(k..nv, &point[..k]).unwrap();
+        assert_eq!(fixed.evaluate(&point[k..]).unwrap(), expected, "k = {k}");
     }
 }
 
@@ -392,28 +378,20 @@ fn samples() -> Vec<PolyVariant<Fr>> {
         PolyVariant::SparseUni(SparseUni::new(coeffs.iter().copied().enumerate().collect())),
         PolyVariant::DenseMle(dense_mle(2)),
         PolyVariant::DenseMle(dense_mle(3)),
-        PolyVariant::SparseMle {
-            num_vars: 3,
-            evals: vec![(1, Fr::one()), (5, Fr::from(7u64))],
-        },
-        PolyVariant::SparseMle {
-            num_vars: 3,
-            evals: vec![(1, Fr::one()), (6, Fr::from(7u64))],
-        },
+        PolyVariant::sparse_mle(3, vec![(1, Fr::one()), (5, Fr::from(7u64))]),
+        PolyVariant::sparse_mle(3, vec![(1, Fr::one()), (6, Fr::from(7u64))]),
     ]
 }
 
-/// Every encoding equals itself, and `cmp` is `Equal` exactly when `eq`
-/// holds: `SparseMle` used to be unequal to itself, and sparse encodings
-/// compared `Greater` than themselves.
+/// Structural equality: every encoding equals its copy and differs from the other samples
+/// (other encodings, sizes or contents).
 #[test]
-fn ordering_is_consistent_with_equality() {
+fn equality_is_structural() {
     let polys = samples();
-    for a in &polys {
+    for (i, a) in polys.iter().enumerate() {
         assert_eq!(a, &a.clone(), "{a}");
-        for b in &polys {
-            assert_eq!(a.cmp(b) == Ordering::Equal, a == b, "{a} vs {b}");
-            assert_eq!(a.cmp(b), b.cmp(a).reverse(), "{a} vs {b}");
+        for (j, b) in polys.iter().enumerate() {
+            assert_eq!(a == b, i == j, "{a} vs {b}");
         }
     }
 }
@@ -424,9 +402,9 @@ fn owned_multiplication_multiplies() {
     let x = VirtualPolynomial::from_poly(PolyVariant::from_coeffs(vec![Fr::from(1u64), Fr::one()]));
     let y = VirtualPolynomial::from_poly(PolyVariant::from_coeffs(vec![Fr::from(2u64), Fr::one()]));
     let product = x.clone() * y.clone();
-    assert_eq!(product, &x * &y);
+    assert!(product.same_polynomial(&(&x * &y)).unwrap());
     let t = Fr::from(5u64);
-    assert_eq!(product.evaluate_uv(&t), Fr::from(42u64));
+    assert_eq!(product.evaluate(&[t]).unwrap(), Fr::from(42u64));
 }
 
 fn ark_uni(p: &DenseUni<Fr>) -> DensePolynomial<Fr> {

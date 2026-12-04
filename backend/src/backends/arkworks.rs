@@ -2,7 +2,7 @@
 //! Edwards curve, and pairing engine as [`Field`], [`Group`] and [`Pairing`], the
 //! pairing backends' G2 key, and the arkworks backends Zippel ships.
 
-use super::{Backend, G2Points, GT, Key, Keyed, NoKey, plain_multi_pairing};
+use super::{Backend, G2Points, GT, Key, KeySide, Keyed, NoKey, plain_multi_pairing};
 use crate::algebra::{Field, Group, Pairing};
 use crate::backends::nothing::NoPairing;
 use ark_ec::bls12::Bls12;
@@ -17,7 +17,6 @@ use ark_poly::{EvaluationDomain, GeneralEvaluationDomain};
 use ark_serialize::CanonicalSerialize;
 use rand::Rng;
 use rayon::prelude::*;
-use std::cmp::Ordering;
 use std::fmt;
 use std::marker::PhantomData;
 use std::ops::Range;
@@ -28,11 +27,16 @@ fn write_compressed<T: CanonicalSerialize>(x: &T, out: &mut Vec<u8>) {
         .expect("serializing into a vector cannot fail");
 }
 
-/// The FFT domain of size `n`.
+/// The FFT domain of size `n`. arkworks pads other sizes to the next power of two, which
+/// `Field::fft` does not do.
 ///
 /// # Panics
-/// Panics if the field has none.
+/// Panics unless `n` is a power of two the field has a domain of.
 fn domain<F: FftField>(n: usize) -> GeneralEvaluationDomain<F> {
+    assert!(
+        n.is_power_of_two(),
+        "an FFT domain has a power-of-two size, not {n}"
+    );
     GeneralEvaluationDomain::new(n)
         .unwrap_or_else(|| panic!("the field has no FFT domain of size {n}"))
 }
@@ -75,10 +79,6 @@ impl<F: PrimeField> Field for F {
 
     fn write_bytes(&self, out: &mut Vec<u8>) {
         write_compressed(self, out);
-    }
-
-    fn cmp_canonical(&self, other: &Self) -> Ordering {
-        self.into_bigint().cmp(&other.into_bigint())
     }
 
     fn two_adic_root(log_n: u32) -> Option<Self> {
@@ -274,19 +274,18 @@ impl<P: ark_ec::pairing::Pairing> Key<P::G2Affine> for ArkPairingKey<P> {
         ))
     }
 
+    /// The two sides' preparations, a side without a key prepared now.
     fn concat(
-        &self,
-        view: Option<Range<usize>>,
-        other: &Self,
-        other_view: Option<Range<usize>>,
+        left: KeySide<'_, Self, P::G2Affine>,
+        right: KeySide<'_, Self, P::G2Affine>,
     ) -> Option<Self> {
-        Some(ArkPairingKey(
-            self.at(view)
-                .iter()
-                .chain(other.at(other_view))
-                .cloned()
-                .collect(),
-        ))
+        let prepared = |side: KeySide<'_, Self, P::G2Affine>| match side {
+            KeySide::Keyed(k) => k.key.at(k.view).to_vec(),
+            KeySide::Points(points) => points.par_iter().map(|&p| P::G2Prepared::from(p)).collect(),
+        };
+        let mut all = prepared(left);
+        all.extend(prepared(right));
+        Some(ArkPairingKey(all))
     }
 }
 

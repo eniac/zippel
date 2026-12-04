@@ -110,6 +110,17 @@ impl CTyp {
         }
     }
 
+    /// Whether a value of this type holds a polynomial whose encoding satisfies `f`, directly
+    /// or in a vector or record.
+    pub fn any_poly(&self, f: &impl Fn(&PolyTyp<usize>) -> bool) -> bool {
+        match self {
+            CTyp::Poly(_, shape) => f(shape),
+            CTyp::Vec(elem, _) => elem.any_poly(f),
+            CTyp::Record(fields) => fields.iter().any(|(_, t)| t.any_poly(f)),
+            CTyp::Base(_) | CTyp::Fin(_) | CTyp::Unit | CTyp::Bool | CTyp::FieldLiteral => false,
+        }
+    }
+
     /// Checks every integer range in this type.
     ///
     /// # Errors

@@ -4,7 +4,8 @@
 //! fixed.
 
 use crate::Field;
-use lang::typ::CRange;
+use crate::poly::canonical;
+use std::ops::Range;
 
 use super::fixed_index_for_var;
 
@@ -15,17 +16,13 @@ pub struct Term(Vec<(usize, usize)>);
 
 impl Term {
     /// The monomial with these powers, in any order; powers of one variable add up.
-    pub fn new(mut powers: Vec<(usize, usize)>) -> Self {
-        powers.sort_unstable_by_key(|&(var, _)| var);
-        let mut merged: Vec<(usize, usize)> = Vec::with_capacity(powers.len());
-        for (var, power) in powers {
-            match merged.last_mut() {
-                Some((last, sum)) if *last == var => *sum += power,
-                _ => merged.push((var, power)),
-            }
-        }
-        merged.retain(|&(_, power)| power != 0);
-        Self(merged)
+    pub fn new(powers: Vec<(usize, usize)>) -> Self {
+        Self(canonical(
+            powers,
+            |(var, _)| var,
+            |(_, sum), (_, power)| *sum += power,
+            |&(_, power)| power != 0,
+        ))
     }
 
     /// The `(variable, power)` pairs, by variable.
@@ -60,25 +57,21 @@ impl<F: Field> Multivariate<F> {
     ///
     /// # Panics
     /// Panics if a term has a variable outside `0..num_vars`.
-    pub fn new(num_vars: usize, mut terms: Vec<(F, Term)>) -> Self {
+    pub fn new(num_vars: usize, terms: Vec<(F, Term)>) -> Self {
         assert!(
             terms
                 .iter()
                 .all(|(_, t)| t.0.last().is_none_or(|&(var, _)| var < num_vars)),
             "a term's variable is outside 0..{num_vars}"
         );
-        terms.sort_unstable_by(|(_, a), (_, b)| a.cmp(b));
-        let mut merged: Vec<(F, Term)> = Vec::with_capacity(terms.len());
-        for (c, t) in terms {
-            match merged.last_mut() {
-                Some((sum, last)) if *last == t => *sum += c,
-                _ => merged.push((c, t)),
-            }
-        }
-        merged.retain(|(c, _)| !c.is_zero());
         Self {
             num_vars,
-            terms: merged,
+            terms: canonical(
+                terms,
+                |(_, t)| t,
+                |(sum, _), (c, _)| *sum += c,
+                |(c, _)| !c.is_zero(),
+            ),
         }
     }
 
@@ -111,10 +104,17 @@ impl<F: Field> Multivariate<F> {
         self.terms.iter().map(|(c, t)| *c * t.evaluate(point)).sum()
     }
 
-    /// The sum, over the larger variable count.
+    /// The sum.
+    ///
+    /// # Panics
+    /// Panics if the two have different numbers of variables.
     pub fn add(&self, other: &Self) -> Self {
+        assert_eq!(
+            self.num_vars, other.num_vars,
+            "adding polynomials in different variables"
+        );
         Self::new(
-            self.num_vars.max(other.num_vars),
+            self.num_vars,
             self.terms.iter().chain(&other.terms).cloned().collect(),
         )
     }
@@ -128,39 +128,13 @@ impl<F: Field> Multivariate<F> {
     }
 }
 
-/// `p` with variables `0..point.len()` fixed to `point`, the others renumbered from 0.
-pub(super) fn fix_low<F: Field>(p: &Multivariate<F>, point: &[F]) -> Multivariate<F> {
-    let k = point.len();
-    substitute(p, p.num_vars - k, |var| {
-        if var < k {
-            Ok(point[var])
-        } else {
-            Err(var - k)
-        }
-    })
-}
-
-/// `p` with every variable outside `free_range` fixed to the next value of `fixed` (see
-/// [`fixed_index_for_var`]), the free ones renumbered from 0 in order.
+/// `p` with every variable outside `free` fixed to the next value of `fixed` (see
+/// [`fixed_index_for_var`]), the free ones renumbered from 0 in order: a fixed variable's
+/// power goes into its term's coefficient.
 pub(super) fn restrict<F: Field>(
     p: &Multivariate<F>,
-    free_range: &CRange,
+    free: &Range<usize>,
     fixed: &[F],
-) -> Multivariate<F> {
-    substitute(p, free_range.len(), |var| {
-        match fixed_index_for_var(free_range, var) {
-            Some(i) => Ok(fixed[i]),
-            None => Err(var - free_range.start()),
-        }
-    })
-}
-
-/// `p` over `num_vars` variables, each variable either fixed to a value (`Ok`) or renumbered
-/// (`Err`) by `fix`: a fixed variable's power goes into its term's coefficient.
-fn substitute<F: Field>(
-    p: &Multivariate<F>,
-    num_vars: usize,
-    fix: impl Fn(usize) -> Result<F, usize>,
 ) -> Multivariate<F> {
     let terms = p
         .terms
@@ -169,13 +143,13 @@ fn substitute<F: Field>(
             let mut coefficient = *coefficient;
             let mut rest = Vec::with_capacity(term.0.len());
             for &(var, power) in &term.0 {
-                match fix(var) {
-                    Ok(value) => coefficient *= value.pow(power as u64),
-                    Err(var) => rest.push((var, power)),
+                match fixed_index_for_var(free, var) {
+                    Some(i) => coefficient *= fixed[i].pow(power as u64),
+                    None => rest.push((var - free.start, power)),
                 }
             }
             (coefficient, Term::new(rest))
         })
         .collect();
-    Multivariate::new(num_vars, terms)
+    Multivariate::new(free.len(), terms)
 }
