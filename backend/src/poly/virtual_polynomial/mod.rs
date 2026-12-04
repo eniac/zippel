@@ -2,7 +2,10 @@
 //! [`PolyVariant`] factors, the form sumcheck rounds work on without expanding it.
 
 use crate::Field;
-use crate::poly::variant::{DenseUni, Kind, Table, mle_sum};
+use crate::poly::variant::{
+    Coefficients, DenseUni, Kind, Multivariate, Table, Term, mle_sum, table_len, write_basis,
+    write_monomials,
+};
 use crate::{PolyError, PolyVariant};
 use lang::typ::PolyTyp;
 use rayon::prelude::*;
@@ -205,21 +208,29 @@ impl<F: Field> VirtualPolynomial<F> {
     }
 
     /// Whether `self` and `other` are the same polynomial, whatever their storage (dense or
-    /// sparse tables, coefficient or evaluation form): their difference normalizes to zero,
-    /// or they are the same sum of products. The language's `==` on polynomials.
-    ///
-    /// # Errors
-    /// When the difference does not normalize (a product of MLE factors) and the two are not
-    /// the same sum of products, equality is undecided here: the normalization error.
-    pub fn same_polynomial(&self, other: &Self) -> Result<bool, PolyError> {
-        if self.num_vars != other.num_vars {
-            return Ok(false);
-        }
-        match self.poly_sub(other).normalize() {
-            Ok(difference) => Ok(difference.is_zero()),
-            Err(_) if self.same_products(other) => Ok(true),
-            Err(e) => Err(e),
-        }
+    /// sparse tables, coefficient or evaluation form): their difference normalizes to zero. The
+    /// language's `==` on polynomials; for true multivariate polynomials that multiplies the
+    /// difference out ([`Self::expand`]).
+    pub fn same_polynomial(&self, other: &Self) -> bool {
+        self.num_vars == other.num_vars && self.poly_sub(other).normalize().is_zero()
+    }
+
+    /// This polynomial multiplied out into monomials: each factor in monomial form
+    /// ([`PolyVariant::to_monomials`]), each product multiplied out, the products summed.
+    /// Exponential in general (an MLE factor in `n` variables has up to `2^n` monomials, and
+    /// a product multiplies its factors' term counts), so [`Self::normalize`] uses it only
+    /// for true multivariate polynomials.
+    pub(crate) fn expand(&self) -> Multivariate<F> {
+        let n = self.num_vars;
+        self.products
+            .iter()
+            .fold(Multivariate::new(n, vec![]), |sum, (c, factors)| {
+                let product = factors.iter().fold(
+                    Multivariate::new(n, vec![(*c, Term::default())]),
+                    |acc, factor| acc.mul(&factor.to_monomials()),
+                );
+                sum.add(&product)
+            })
     }
 
     /// The constant this is, when every factor is a constant.
@@ -275,12 +286,7 @@ impl<F: Field> VirtualPolynomial<F> {
             num_vars,
         };
         if num_vars == 1 && !matches!(gathered.shape(), Shape::Constant(_) | Shape::MleSum { .. }) {
-            return Self::from_poly(
-                gathered
-                    .normalize()
-                    .expect("a one-variable polynomial normalizes")
-                    .into_owned(),
-            );
+            return Self::from_poly(gathered.normalize().into_owned());
         }
         gathered
     }
@@ -368,57 +374,30 @@ impl<F: Field> VirtualPolynomial<F> {
         }
     }
 
-    /// This polynomial as one [`PolyVariant`], by what its products are:
+    /// This polynomial as one [`PolyVariant`], its canonical form for what it is:
     /// - a lone factor is itself, borrowed;
-    /// - with no factor, or in no variables, it is its value as a constant;
-    /// - a sum of multilinear extensions ([`Shape::MleSum`]) is one table;
-    /// - in one variable, it is univariate coefficients ([`Self::to_univariate`]);
-    /// - otherwise its factors are multilinear or multivariate, which do not multiply, so it is
-    ///   the sum of its single-factor products and constants.
-    ///
-    /// # Errors
-    /// Returns [`PolyError::Unexpanded`] for a product of several factors (multilinear or
-    /// multivariate ones do not multiply into one stored polynomial), and
-    /// [`PolyVariant::poly_add`]'s error for terms of different kinds.
-    pub fn normalize(&self) -> Result<Cow<'_, PolyVariant<F>>, PolyError> {
+    /// - with no factor, or in no variables, its value as a constant;
+    /// - a sum of multilinear extensions ([`Shape::MleSum`]): one table;
+    /// - in one variable: univariate coefficients ([`Self::to_univariate`]);
+    /// - otherwise, a true multivariate polynomial (products of tables, multivariate factors,
+    ///   mixes): its monomials ([`Self::expand`]).
+    pub fn normalize(&self) -> Cow<'_, PolyVariant<F>> {
         if let [(coeff, factors)] = self.products.as_slice()
             && coeff.is_one()
             && let [factor] = factors.as_slice()
         {
-            return Ok(Cow::Borrowed(factor.as_ref()));
+            return Cow::Borrowed(factor.as_ref());
         }
-        match self.shape() {
-            Shape::Constant(value) => Ok(Cow::Owned(PolyVariant::constant(value, self.num_vars))),
-            Shape::MleSum { constant, terms } => {
-                Ok(Cow::Owned(mle_sum(self.num_vars, constant, &terms)))
-            }
+        Cow::Owned(match self.shape() {
+            Shape::Constant(value) => PolyVariant::constant(value, self.num_vars),
+            Shape::MleSum { constant, terms } => mle_sum(self.num_vars, constant, &terms),
             Shape::Univariate | Shape::MleProducts | Shape::Mixed if self.num_vars == 1 => {
-                Ok(Cow::Owned(PolyVariant::DenseUni(self.to_univariate())))
+                PolyVariant::DenseUni(self.to_univariate())
             }
-            Shape::Univariate | Shape::MleProducts => Err(PolyError::Unexpanded {
-                num_vars: self.num_vars,
-            }),
-            Shape::Mixed => self.sum_of_single_factors().map(Cow::Owned),
-        }
-    }
-
-    /// The sum of the products in two or more variables when each is a constant or one
-    /// factor; a product of several factors does not collapse.
-    fn sum_of_single_factors(&self) -> Result<PolyVariant<F>, PolyError> {
-        let mut terms = self
-            .products
-            .iter()
-            .map(|(coeff, factors)| match factors.as_slice() {
-                [] => Ok(PolyVariant::constant(*coeff, self.num_vars)),
-                [f] => Ok(f.poly_mul_scalar(*coeff)),
-                [_, _, ..] => Err(PolyError::Unexpanded {
-                    num_vars: self.num_vars,
-                }),
-            });
-        let first = terms
-            .next()
-            .expect("a polynomial with a factor has a product")?;
-        terms.try_fold(first, |sum, term| sum.poly_add(&term?))
+            Shape::Univariate | Shape::MleProducts | Shape::Mixed => {
+                PolyVariant::SparseMultivariate(self.expand())
+            }
+        })
     }
 
     /// A one-variable polynomial as univariate coefficients: each distinct factor converted
@@ -484,29 +463,85 @@ impl<F: Field> VirtualPolynomial<F> {
     /// Divide two virtual polynomials by normalizing both sides first.
     ///
     /// # Errors
-    /// Propagates [`Self::normalize`] on either operand, and
-    /// [`PolyVariant::poly_div`] failures such as
-    /// [`PolyError::DivisionByZero`] or [`PolyError::Unsupported`].
+    /// [`PolyVariant::poly_div`]'s: [`PolyError::DivisionByZero`], or
+    /// [`PolyError::Unsupported`] unless both are univariate.
     pub fn poly_div(&self, other: &Self) -> Result<Self, PolyError> {
-        let result = self.normalize()?.poly_div(&*other.normalize()?)?;
+        let result = self.normalize().poly_div(&other.normalize())?;
+        Ok(VirtualPolynomial::from_poly(result))
+    }
+
+    /// The remainder of two univariate polynomials, normalizing both sides first.
+    ///
+    /// # Errors
+    /// As [`Self::poly_div`].
+    pub fn poly_rem(&self, other: &Self) -> Result<Self, PolyError> {
+        let result = self.normalize().poly_rem(&other.normalize())?;
         Ok(VirtualPolynomial::from_poly(result))
     }
 }
 
 impl<F: Field> VirtualPolynomial<F> {
-    /// Appends the transcript encoding: that of the normalized polynomial
-    /// ([`PolyVariant::write_bytes`]). Only public protocol arguments are absorbed as
-    /// polynomials (a `<-` message cannot hold one), typing makes those univariate,
-    /// multilinear or in at most one variable (E0015), and those always normalize.
+    /// Appends the transcript encoding of this polynomial as a value of type `typ`, in the
+    /// basis the type names: a univariate one (`Uni<F, d>`, or a general one in one variable)
+    /// as its `d + 1` coefficients; an `Mle<F, n>` as its `2^n` evaluations; a general one in
+    /// more variables as its monomials. Coefficients and evaluations are written dense or
+    /// sparse by their values ([`write_basis`]), so storage does not change the bytes.
     ///
     /// # Panics
-    /// If the polynomial does not normalize (a product of several factors): it has no
-    /// canonical encoding short of expanding it.
-    pub fn write_bytes(&self, out: &mut Vec<u8>) {
-        match self.normalize() {
-            Ok(normalized) => normalized.write_bytes(out),
-            Err(err) => panic!("a polynomial is absorbed in normalized form: {err}"),
+    /// Panics if the polynomial is not a value of `typ`.
+    pub(crate) fn write_bytes_as(&self, typ: &PolyTyp<usize>, out: &mut Vec<u8>) {
+        let normalized = self.normalize();
+        match *typ {
+            PolyTyp::Uni { degree } | PolyTyp::General { vars: 1, degree } => {
+                match normalized.kind() {
+                    Kind::Uni(Coefficients::Sparse(p)) => {
+                        write_basis(out, Table::Sparse(p.terms()), degree + 1)
+                    }
+                    _ => {
+                        let coeffs = normalized.to_univariate();
+                        write_basis(out, Table::Dense(coeffs.coeffs()), degree + 1);
+                    }
+                }
+            }
+            PolyTyp::Mle { vars } => {
+                let len = table_len(vars);
+                match normalized.kind() {
+                    Kind::Mle(_, table) => write_basis(out, table, len),
+                    // A constant (a type's zero or one) stores no table.
+                    Kind::Uni(_) | Kind::Multivariate(_) => {
+                        let c = normalized
+                            .to_scalar()
+                            .expect("an Mle value is a table or a constant");
+                        let values = if c.is_zero() {
+                            Vec::new()
+                        } else {
+                            vec![c; len]
+                        };
+                        write_basis(out, Table::Dense(&values), len);
+                    }
+                }
+            }
+            PolyTyp::General { .. } => write_monomials(out, &normalized.to_monomials()),
         }
+    }
+}
+
+impl<F: Field> fmt::Display for VirtualPolynomial<F> {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        if self.products.is_empty() {
+            return write!(f, "0");
+        }
+
+        for (i, (coeff, factors)) in self.products.iter().enumerate() {
+            if i > 0 {
+                write!(f, " + ")?;
+            }
+            write!(f, "{coeff:?}")?;
+            for factor in factors {
+                write!(f, "*({factor})")?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -555,48 +590,6 @@ impl<F: Field> Mul for VirtualPolynomial<F> {
 
     fn mul(self, other: Self) -> Self {
         &self * &other
-    }
-}
-
-impl<F: Field> VirtualPolynomial<F> {
-    /// Whether the two are the same sum of products: every product (its factors as a
-    /// multiset, compared structurally) has the same total coefficient in both.
-    fn same_products(&self, other: &Self) -> bool {
-        let same_factors = |a: &[Arc<PolyVariant<F>>], b: &[Arc<PolyVariant<F>>]| {
-            let count = |fs: &[Arc<PolyVariant<F>>], f: &PolyVariant<F>| {
-                fs.iter().filter(|g| ***g == *f).count()
-            };
-            a.len() == b.len() && a.iter().all(|f| count(a, f) == count(b, f))
-        };
-        let total = |p: &Self, factors: &[Arc<PolyVariant<F>>]| {
-            p.products
-                .iter()
-                .filter(|(_, fs)| same_factors(fs, factors))
-                .fold(F::zero(), |sum, (c, _)| sum + *c)
-        };
-        self.products
-            .iter()
-            .chain(&other.products)
-            .all(|(_, factors)| total(self, factors) == total(other, factors))
-    }
-}
-
-impl<F: Field> fmt::Display for VirtualPolynomial<F> {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        if self.products.is_empty() {
-            return write!(f, "0");
-        }
-
-        for (i, (coeff, factors)) in self.products.iter().enumerate() {
-            if i > 0 {
-                write!(f, " + ")?;
-            }
-            write!(f, "{coeff:?}")?;
-            for factor in factors {
-                write!(f, "*({factor})")?;
-            }
-        }
-        Ok(())
     }
 }
 

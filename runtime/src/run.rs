@@ -134,7 +134,10 @@ impl<C: Backend, Ch: Challenger<C> + Send> Run<'_, C, Ch> {
                     "message {node:?} is not a value of its type {}: {value}",
                     op.typ()
                 );
-                self.transcript.lock().unwrap().message(node, &value);
+                self.transcript
+                    .lock()
+                    .unwrap()
+                    .message(node, &value, op.typ());
                 value
             }
             Node::Inp(_) | Node::Rel(_) | Node::Arg(_, _, _, _) => {
@@ -174,7 +177,7 @@ impl<C: Backend, Ch: Challenger<C> + Send> Run<'_, C, Ch> {
         let mut transcript = self.transcript.lock().unwrap();
         // Successors are sorted, so arguments are in node-index order.
         for &arg in self.graph.successors(node) {
-            if let Node::Arg(name, _, qual, kind) = &self.graph.dag[arg]
+            if let Node::Arg(name, typ, qual, kind) = &self.graph.dag[arg]
                 && qual.is_public()
                 && !matches!(kind, ArgKind::TranscriptInput)
             {
@@ -183,7 +186,7 @@ impl<C: Backend, Ch: Challenger<C> + Send> Run<'_, C, Ch> {
                     self.error.record(err.clone());
                     return Err(err);
                 };
-                transcript.instance(value);
+                transcript.instance(value, typ.clone());
             }
         }
         drop(transcript);

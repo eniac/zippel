@@ -34,8 +34,8 @@ macro_rules! shared_cross_tests {
             }
         }
         impl<C: Target> Challenger<C> for SpartanChallenges {
-            fn instance(&mut self, _: &V<C>) {}
-            fn message(&mut self, _: &V<C>) {}
+            fn instance(&mut self, _: &V<C>, _: &backend::ATyp) {}
+            fn message(&mut self, _: &V<C>, _: &backend::ATyp) {}
             fn challenge(&mut self) -> V<C> {
                 let index = self.draws;
                 self.draws += 1;

@@ -104,9 +104,9 @@ impl Default for Challenges {
 
 /// Zippel's absorbed values are ignored: the challenges are fixed.
 impl<C: Backend> Challenger<C> for Challenges {
-    fn instance(&mut self, _: &Value<C>) {}
+    fn instance(&mut self, _: &Value<C>, _: &backend::ATyp) {}
 
-    fn message(&mut self, _: &Value<C>) {}
+    fn message(&mut self, _: &Value<C>, _: &backend::ATyp) {}
 
     fn challenge(&mut self) -> Value<C> {
         Value::Scalar(C::F::from_le_bytes_mod_order(&self.next_bytes()))

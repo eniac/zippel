@@ -108,9 +108,7 @@ impl<C: Backend> Value<C> {
             (Value::G2Affine(a), Value::G2Affine(b)) => a == b,
             (Value::VecG1Affine(a), Value::VecG1Affine(b)) => a == b,
             (Value::VecG2Affine(a), Value::VecG2Affine(b)) => a == b,
-            (Value::Poly(a), Value::Poly(b)) => a
-                .same_polynomial(b)
-                .unwrap_or_else(|e| panic!("cannot decide whether {a} == {b}: {e}")),
+            (Value::Poly(a), Value::Poly(b)) => a.same_polynomial(b),
             (Value::Record(a), Value::Record(b)) => {
                 a.len() == b.len()
                     && a.iter()

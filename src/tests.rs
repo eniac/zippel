@@ -853,11 +853,11 @@ mod challenger {
     }
 
     impl Challenger<C> for Scripted {
-        fn instance(&mut self, value: &Value<C>) {
+        fn instance(&mut self, value: &Value<C>, _: &backend::ATyp) {
             self.absorbed.push(value.clone());
         }
 
-        fn message(&mut self, value: &Value<C>) {
+        fn message(&mut self, value: &Value<C>, _: &backend::ATyp) {
             self.absorbed.push(value.clone());
         }
 
@@ -1019,4 +1019,101 @@ fn a_sum_over_the_hypercube_keeping_two_variables_verifies() {
                 && eval(t, [r, x]) == eval(p, [r, x, 0]) + eval(p, [r, x, 1]))
         }",
     );
+}
+
+/// Element-wise `%` and `^` keep operand order, and the operations typing admits on
+/// polynomials and nested vectors run: `[6, 6] % 7`, `3 ^ [1, 2]`, `x ^ [1, 2]`, a nested
+/// vector squared, a univariate squared, a vector to a vector of powers, and univariate `/`
+/// with `%` (#235 items 3.1 and 3.4).
+#[test]
+fn element_wise_operations_keep_operand_order() {
+    proves_and_verifies(
+        "proto ops<G: Group, F: Scalar<G>>(witness w: F, instance x: F) where x == w {
+            let r = [6, 6] % 7;
+            let e = 3 ^ [1, 2];
+            let s = x ^ [1, 2];
+            let m = [[x, x], [x, 2 * x]] ^ 2;
+            let m1 = m[1];
+            let p = poly([x, x, 1]);
+            let q = poly([x, 1]);
+            let d = p / q;
+            let rem = p % q;
+            let sq = q ^ 2;
+            let vv = [x, 2] ^ [2, 3];
+            verify(r[1] == 6 && e[1] == 9 && s[1] == x * x && m1[1] == 4 * x * x
+                && p(5) == d(5) * q(5) + rem(5) && sq(2) == q(2) * q(2)
+                && vv[0] == x * x && vv[1] == 8)
+        }",
+    );
+}
+
+/// Pairing a vector of `G1` points with one `G2` point pairs each point (#235 item 3.4).
+#[test]
+fn pairing_a_vector_with_one_point_pairs_each_point() {
+    use backend::{Backend, Group};
+    type C = ArkBls12_381;
+    let protocol = compile_src(
+        "proto pairs<G1: Group, G2: Group, GT: Pairing<G1, G2>, F: Scalar<G1, G2>>(
+            instance g: G1, instance h: G2,
+        ) where g == g {
+            let both = pair([g, g + g], h);
+            verify(both[1] == pair(g + g, h) && both[0] == pair(g, h))
+        }",
+    );
+    let inputs = HashMap::from([
+        ("g", Value::g1(<C as Backend>::G1::generator())),
+        ("h", Value::g2(<C as Backend>::G2::generator())),
+    ]);
+    let proof = protocol.project_prover().prove(inputs.clone()).unwrap();
+    let verifier = protocol.project_verifier().expect("project verifier");
+    assert!(matches!(verifier.verify(proof, inputs), Ok(true)));
+}
+
+/// #246: messages are absorbed by their declared type, so re-encoding them (an index for a
+/// scalar, a boxed vector mixing both) changes the absorbed bytes. The issue's forgery kept
+/// the bytes, and so the challenge, while changing `w` from `5·2^192` to `5`; it is rejected.
+#[test]
+fn re_encoding_messages_changes_the_challenge() {
+    use backend::{Backend, Field};
+    type F = <ArkBls12_381 as Backend>::F;
+    let protocol = compile_src(
+        "proto bind<F: Field>(witness v: [F; 4], witness w: F) where 1 == 1 {
+            a <- v;
+            b <- w;
+            c <- challenge<F>;
+            e <- b * c;
+            verify(e == b * c)
+        }",
+    );
+    let two_192 = F::from(2u64).pow(192);
+    let inputs = HashMap::from([
+        (
+            "v",
+            Value::<ArkBls12_381>::VecIndex(vec![7, 0, 0, 0].into()),
+        ),
+        ("w", Value::Scalar(F::from(5u64) * two_192)),
+    ]);
+    let honest = protocol.project_prover().prove(inputs).unwrap();
+    let verifier = protocol.project_verifier().expect("project verifier");
+    assert!(matches!(
+        verifier.verify(honest.clone(), HashMap::<&str, _>::new()),
+        Ok(true)
+    ));
+    let forged = vec![
+        Value::Vec(
+            vec![
+                Value::Scalar(F::from(7u64)),
+                Value::Index(0),
+                Value::Index(0),
+                Value::Index(0),
+            ]
+            .into(),
+        ),
+        Value::Index(5),
+        Value::Scalar(honest[2].clone().into_scalar() * two_192.inverse().unwrap()),
+    ];
+    assert!(matches!(
+        verifier.verify(forged, HashMap::<&str, _>::new()),
+        Ok(false)
+    ));
 }

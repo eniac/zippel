@@ -43,7 +43,7 @@ pub use lang::typ::PolyTyp;
 pub use poly::variant::{PolyError, PolyKind, PolyShape, PolyVariant};
 pub use poly::virtual_polynomial::VirtualPolynomial;
 pub use value::shared::Shared;
-pub use value::{Value, value_to_bytes};
+pub use value::{Value, value_to_bytes, value_to_bytes_at};
 
 #[cfg(test)]
 mod tests;

@@ -204,7 +204,9 @@ fn write_value<C: Backend>(value: &Value<C>, out: &mut Vec<u8>) {
         Value::VecG1Affine(v) => v.iter().for_each(|g| C::G1::write_affine_bytes(g, out)),
         Value::VecG2Affine(v) => v.iter().for_each(|g| C::G2::write_affine_bytes(g, out)),
         Value::Vec(values) => values.iter().for_each(|v| write_value(v, out)),
-        Value::Poly(poly) => poly.write_bytes(out),
+        Value::Poly(_) => panic!(
+            "a polynomial's transcript bytes depend on its declared type: use `value_to_bytes_at`"
+        ),
         Value::Record(fields) => {
             u64_le(out, fields.len());
             for (name, value) in fields.iter() {
@@ -226,11 +228,52 @@ fn write_value<C: Backend>(value: &Value<C>, out: &mut Vec<u8>) {
 /// order alone does not determine the byte layout. `Value::Unit` writes nothing.
 ///
 /// # Panics
-/// If a polynomial in it does not normalize ([`VirtualPolynomial::write_bytes`]).
+/// If it holds a polynomial, whose bytes depend on its declared type ([`value_to_bytes_at`]).
 pub fn value_to_bytes<C: Backend>(value: &Value<C>) -> Vec<u8> {
     let mut out = Vec::new();
     write_value(value, &mut out);
     out
+}
+
+/// The canonical byte encoding of `value` as a value of type `typ`: as [`value_to_bytes`],
+/// except that the declared type, not the representation, decides: each polynomial is
+/// written in the basis its type names ([`VirtualPolynomial::write_bytes_as`]), and an index
+/// (or index vector) declared as field elements is written as field elements. The transcript
+/// absorbs every argument and message this way.
+///
+/// # Panics
+/// If `value` is not a value of `typ`.
+pub fn value_to_bytes_at<C: Backend>(value: &Value<C>, typ: &ATyp) -> Vec<u8> {
+    let mut out = Vec::new();
+    write_value_at(value, typ, &mut out);
+    out
+}
+
+/// [`write_value`], each polynomial written by its declared type.
+fn write_value_at<C: Backend>(value: &Value<C>, typ: &ATyp, out: &mut Vec<u8>) {
+    match (value, typ) {
+        (Value::Poly(poly), ATyp::Poly(shape)) => poly.write_bytes_as(shape, out),
+        // An index standing for a field element is written as that element.
+        (Value::Index(i), ATyp::Base(ABase::Scalar)) => C::F::from_usize(*i).write_bytes(out),
+        (Value::VecIndex(v), ATyp::Vec(elem, _)) if **elem == ATyp::Base(ABase::Scalar) => {
+            v.iter().for_each(|i| C::F::from_usize(*i).write_bytes(out));
+        }
+        (Value::Vec(values), ATyp::Vec(elem, _)) => {
+            values.iter().for_each(|v| write_value_at(v, elem, out));
+        }
+        (Value::Record(fields), ATyp::Record(types)) => {
+            out.extend((fields.len() as u64).to_le_bytes());
+            for (name, value) in fields.iter() {
+                out.extend((name.len() as u64).to_le_bytes());
+                out.extend(name.as_bytes());
+                let typ = types
+                    .get(name)
+                    .expect("a record value has its type's fields");
+                write_value_at(value, typ, out);
+            }
+        }
+        _ => write_value(value, out),
+    }
 }
 
 impl<C: Backend> Value<C> {
@@ -342,7 +385,8 @@ impl<C: Backend> Value<C> {
 
     /// Returns an integer representing the constructor order.
     /// Higher values correspond to constructors defined earlier.
-    pub fn discriminant_order(&self) -> u8 {
+    #[cfg(test)]
+    pub(crate) fn discriminant_order(&self) -> u8 {
         match self {
             Value::Poly(_) => 19,
             Value::Index(_) => 15,

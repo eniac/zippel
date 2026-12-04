@@ -104,6 +104,27 @@ impl<F: Field> Multivariate<F> {
         self.terms.iter().map(|(c, t)| *c * t.evaluate(point)).sum()
     }
 
+    /// The product, every pair of terms multiplied out.
+    ///
+    /// # Panics
+    /// Panics if the two have different numbers of variables.
+    pub fn mul(&self, other: &Self) -> Self {
+        assert_eq!(
+            self.num_vars, other.num_vars,
+            "multiplying polynomials in different variables"
+        );
+        let terms = self
+            .terms
+            .iter()
+            .flat_map(|(a, s)| {
+                other.terms.iter().map(move |(b, t)| {
+                    (*a * b, Term::new(s.0.iter().chain(&t.0).copied().collect()))
+                })
+            })
+            .collect();
+        Self::new(self.num_vars, terms)
+    }
+
     /// The sum.
     ///
     /// # Panics

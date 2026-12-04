@@ -340,7 +340,6 @@ fn adding_sparse_mles_matches_the_dense_sum() {
         VirtualPolynomial::from_poly(a.clone())
             .add_constant(Fr::zero())
             .normalize()
-            .unwrap()
             .into_owned(),
         a
     );
@@ -402,7 +401,7 @@ fn owned_multiplication_multiplies() {
     let x = VirtualPolynomial::from_poly(PolyVariant::from_coeffs(vec![Fr::from(1u64), Fr::one()]));
     let y = VirtualPolynomial::from_poly(PolyVariant::from_coeffs(vec![Fr::from(2u64), Fr::one()]));
     let product = x.clone() * y.clone();
-    assert!(product.same_polynomial(&(&x * &y)).unwrap());
+    assert!(product.same_polynomial(&(&x * &y)));
     let t = Fr::from(5u64);
     assert_eq!(product.evaluate(&[t]).unwrap(), Fr::from(42u64));
 }
@@ -474,4 +473,28 @@ fn constructors_canonicalize() {
     );
     assert_eq!(p.terms(), &[(b, Term::default())]);
     assert!(PolyVariant::DenseMle(DenseMle::new(2, vec![Fr::zero(); 4])).is_zero());
+}
+
+/// A polynomial's monomial form evaluates like the polynomial: a dense and a sparse MLE in
+/// three variables (the subset inversion), and univariate coefficients.
+#[test]
+fn monomial_form_evaluates_like_the_polynomial() {
+    let mut rng = test_rng();
+    let polys = [
+        PolyVariant::dense_mle(3, (0..8).map(|_| Fr::rand(&mut rng)).collect()),
+        PolyVariant::sparse_mle(3, vec![(2, Fr::from(5u64)), (7, Fr::from(9u64))]),
+        PolyVariant::DenseUni(DenseUni::new(vec![
+            Fr::from(1u64),
+            Fr::from(2u64),
+            Fr::from(3u64),
+        ])),
+    ];
+    for p in polys {
+        let point: Vec<Fr> = (0..p.num_vars()).map(|_| Fr::rand(&mut rng)).collect();
+        assert_eq!(
+            p.to_monomials().evaluate(&point),
+            p.evaluate(&point).unwrap(),
+            "{p}"
+        );
+    }
 }

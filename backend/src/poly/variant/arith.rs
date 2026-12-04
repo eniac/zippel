@@ -80,15 +80,31 @@ impl<F: Field> PolyVariant<F> {
     /// Returns [`PolyError::DivisionByZero`] if the divisor is the zero
     /// polynomial, and [`PolyError::Unsupported`] unless both operands are univariate.
     pub fn poly_div(&self, other: &Self) -> Result<Self, PolyError> {
+        let (quotient, _) = self.uni_div_rem(other, BinOp::Div)?;
+        Ok(PolyVariant::DenseUni(quotient))
+    }
+
+    /// The remainder of two univariate polynomials.
+    ///
+    /// # Errors
+    /// As [`Self::poly_div`].
+    pub fn poly_rem(&self, other: &Self) -> Result<Self, PolyError> {
+        let (_, remainder) = self.uni_div_rem(other, BinOp::Rem)?;
+        Ok(PolyVariant::DenseUni(remainder))
+    }
+
+    /// The quotient and remainder of two univariate polynomials, for `op` (`/` or `%`).
+    fn uni_div_rem(
+        &self,
+        other: &Self,
+        op: BinOp,
+    ) -> Result<(DenseUni<F>, DenseUni<F>), PolyError> {
         match (self.kind(), other.kind()) {
-            (Kind::Uni(a), Kind::Uni(b)) => {
-                let (quotient, _) = a
-                    .dense()
-                    .div_rem(&b.dense())
-                    .ok_or(PolyError::DivisionByZero)?;
-                Ok(PolyVariant::DenseUni(quotient))
-            }
-            _ => Err(self.unsupported(BinOp::Div, other)),
+            (Kind::Uni(a), Kind::Uni(b)) => a
+                .dense()
+                .div_rem(&b.dense())
+                .ok_or(PolyError::DivisionByZero),
+            _ => Err(self.unsupported(op, other)),
         }
     }
 

@@ -2,6 +2,7 @@
 //! `division`, the language's `==` in `compare`, operators by name and reductions in `reduce`.
 
 use super::Value;
+use crate::PolyVariant;
 use crate::poly::virtual_polynomial::VirtualPolynomial;
 use crate::{Backend, Field, Group, Pairing};
 use rayon::prelude::*;
@@ -101,30 +102,30 @@ impl<C: Backend> BitXor for &Value<C> {
 impl<C: Backend> Value<C> {
     /// Value addition, saves result in other
     #[inline]
-    pub fn value_add(&self, other: &mut Self) {
+    pub(crate) fn value_add(&self, other: &mut Self) {
         match self {
             // An index with an index stays an index; with anything else it is a scalar.
             Value::Index(a) => match &other {
-                Value::Index(_) => *other.into_index_mut() += *a,
+                Value::Index(_) => *other.to_index_mut() += *a,
                 _ => Value::Scalar(C::F::from_usize(*a)).value_add(other),
             },
             Value::Scalar(a) => match &other {
                 Value::Index(b) => {
                     *other = Value::Scalar(C::F::from_usize(*b));
-                    *other.into_scalar_mut() += *a;
+                    *other.to_scalar_mut() += *a;
                 }
-                Value::Scalar(_) => *other.into_scalar_mut() += *a,
+                Value::Scalar(_) => *other.to_scalar_mut() += *a,
                 Value::Poly(poly) => {
                     *other = Value::poly(poly.add_constant(*a));
                 }
                 _ => panic!("Expected scalar, found {}", other),
             },
             // Group addition
-            Value::G1Affine(a) => other.into_g1_mut().add_affine(a),
-            Value::G2Affine(a) => other.into_g2_mut().add_affine(a),
-            Value::G1(a) => *other.into_g1_mut() += **a,
-            Value::G2(a) => *other.into_g2_mut() += **a,
-            Value::GT(a) => other.into_gt_mut().add_affine(a),
+            Value::G1Affine(a) => other.to_g1_mut().add_affine(a),
+            Value::G2Affine(a) => other.to_g2_mut().add_affine(a),
+            Value::G1(a) => *other.to_g1_mut() += **a,
+            Value::G2(a) => *other.to_g2_mut() += **a,
+            Value::GT(a) => other.to_gt_mut().add_affine(a),
             // Polynomial addition
             Value::Poly(a) => match &other {
                 Value::Poly(b) => {
@@ -138,7 +139,7 @@ impl<C: Backend> Value<C> {
             Value::VecIndex(vs) => match &other {
                 Value::VecIndex(_) => vs
                     .par_iter()
-                    .zip(other.into_vec_index_mut().par_iter_mut())
+                    .zip(other.to_vec_index_mut().par_iter_mut())
                     .for_each(|(a, b)| *b += *a),
                 Value::VecScalar(_) => vs
                     .par_iter()
@@ -159,27 +160,27 @@ impl<C: Backend> Value<C> {
             },
             Value::VecG1Affine(vs) => vs
                 .par_iter()
-                .zip(other.into_vec_g1_mut().par_iter_mut())
+                .zip(other.to_vec_g1_mut().par_iter_mut())
                 .for_each(|(a, b)| b.add_affine(a)),
             Value::VecG2Affine(vs) => vs
                 .par_iter()
-                .zip(other.into_vec_g2_mut().par_iter_mut())
+                .zip(other.to_vec_g2_mut().par_iter_mut())
                 .for_each(|(a, b)| b.add_affine(a)),
             Value::VecG1(vs) => vs
                 .par_iter()
-                .zip(other.into_vec_g1_mut().par_iter_mut())
+                .zip(other.to_vec_g1_mut().par_iter_mut())
                 .for_each(|(a, b)| *b += *a),
             Value::VecG2(vs) => vs
                 .par_iter()
-                .zip(other.into_vec_g2_mut().par_iter_mut())
+                .zip(other.to_vec_g2_mut().par_iter_mut())
                 .for_each(|(a, b)| *b += *a),
             Value::VecGT(vs) => vs
                 .par_iter()
-                .zip(other.into_vec_gt_mut().par_iter_mut())
+                .zip(other.to_vec_gt_mut().par_iter_mut())
                 .for_each(|(a, b)| b.add_affine(a)),
             Value::Vec(vs) => vs
                 .par_iter()
-                .zip(other.into_vec_mut().par_iter_mut())
+                .zip(other.to_vec_mut().par_iter_mut())
                 .for_each(|(a, b)| a.value_add(b)),
             Value::Record(_) => {
                 panic!("Cannot add records")
@@ -202,19 +203,19 @@ impl<C: Backend> Value<C> {
     /// reports incompatible arities. These are IR invariant violations; user-facing
     /// checks happen during `lang` type inference.
     #[inline]
-    pub fn value_sub(&self, other: &mut Self) {
+    pub(crate) fn value_sub(&self, other: &mut Self) {
         match self {
             // An index with an index stays an index; with anything else it is a scalar.
             Value::Index(a) => match &other {
-                Value::Index(b) => *other.into_index_mut() = *a - *b,
+                Value::Index(b) => *other.to_index_mut() = *a - *b,
                 _ => Value::Scalar(C::F::from_usize(*a)).value_sub(other),
             },
             Value::Scalar(a) => match &other {
                 Value::Index(b) => {
                     *other = Value::Scalar(C::F::from_usize(*b));
-                    *other.into_scalar_mut() = *a - *other.into_scalar_mut();
+                    *other.to_scalar_mut() = *a - *other.to_scalar_mut();
                 }
-                Value::Scalar(_) => *other.into_scalar_mut() = *a - *other.into_scalar_mut(),
+                Value::Scalar(_) => *other.to_scalar_mut() = *a - *other.to_scalar_mut(),
                 Value::Poly(poly) => {
                     *other = Value::poly(
                         VirtualPolynomial::constant(*a, poly.num_vars()).poly_sub(poly),
@@ -224,25 +225,25 @@ impl<C: Backend> Value<C> {
             },
             // Group addition
             Value::G1Affine(a) => {
-                let y = other.into_g1_mut();
+                let y = other.to_g1_mut();
                 *y = -*y;
                 y.add_affine(a)
             }
             Value::G2Affine(a) => {
-                let y = other.into_g2_mut();
+                let y = other.to_g2_mut();
                 *y = -*y;
                 y.add_affine(a)
             }
             Value::G1(a) => {
-                let y = other.into_g1_mut();
+                let y = other.to_g1_mut();
                 *y = **a - *y;
             }
             Value::G2(a) => {
-                let y = other.into_g2_mut();
+                let y = other.to_g2_mut();
                 *y = **a - *y;
             }
             Value::GT(a) => {
-                let y = other.into_gt_mut();
+                let y = other.to_gt_mut();
                 *y = -*y;
                 y.add_affine(a)
             }
@@ -250,7 +251,7 @@ impl<C: Backend> Value<C> {
             Value::VecIndex(vs) => match &other {
                 Value::VecIndex(_) => vs
                     .par_iter()
-                    .zip(other.into_vec_index_mut().par_iter_mut())
+                    .zip(other.to_vec_index_mut().par_iter_mut())
                     .for_each(|(a, b)| *b = *a - *b),
                 Value::VecScalar(_) => vs
                     .par_iter()
@@ -271,7 +272,7 @@ impl<C: Backend> Value<C> {
             },
             Value::VecG1Affine(vs) => vs
                 .par_iter()
-                .zip(other.into_vec_g1_mut().par_iter_mut())
+                .zip(other.to_vec_g1_mut().par_iter_mut())
                 .for_each(|(a, b)| {
                     let y = b;
                     *y = -*y;
@@ -279,7 +280,7 @@ impl<C: Backend> Value<C> {
                 }),
             Value::VecG2Affine(vs) => vs
                 .par_iter()
-                .zip(other.into_vec_g2_mut().par_iter_mut())
+                .zip(other.to_vec_g2_mut().par_iter_mut())
                 .for_each(|(a, b)| {
                     let y = b;
                     *y = -*y;
@@ -287,15 +288,15 @@ impl<C: Backend> Value<C> {
                 }),
             Value::VecG1(vs) => vs
                 .par_iter()
-                .zip(other.into_vec_g1_mut().par_iter_mut())
+                .zip(other.to_vec_g1_mut().par_iter_mut())
                 .for_each(|(a, b)| *b = *a - *b),
             Value::VecG2(vs) => vs
                 .par_iter()
-                .zip(other.into_vec_g2_mut().par_iter_mut())
+                .zip(other.to_vec_g2_mut().par_iter_mut())
                 .for_each(|(a, b)| *b = *a - *b),
             Value::VecGT(vs) => vs
                 .par_iter()
-                .zip(other.into_vec_gt_mut().par_iter_mut())
+                .zip(other.to_vec_gt_mut().par_iter_mut())
                 .for_each(|(a, b)| {
                     let y = b;
                     *y = -*y;
@@ -303,7 +304,7 @@ impl<C: Backend> Value<C> {
                 }),
             Value::Vec(vs) => vs
                 .par_iter()
-                .zip(other.into_vec_mut().par_iter_mut())
+                .zip(other.to_vec_mut().par_iter_mut())
                 .for_each(|(a, b)| a.value_sub(b)),
             Value::Poly(a) => match &other {
                 Value::Poly(b) => {
@@ -324,7 +325,7 @@ impl<C: Backend> Value<C> {
 
     /// Value multiplication, saves result in other
     #[inline]
-    pub fn value_mul(&self, other: &mut Self) {
+    pub(crate) fn value_mul(&self, other: &mut Self) {
         match self {
             Value::Poly(a) => match &other {
                 Value::Poly(b) => {
@@ -337,13 +338,13 @@ impl<C: Backend> Value<C> {
             },
             // An index with indices stays an index; with anything else it is a scalar.
             Value::Index(a) => match &other {
-                Value::Index(_) => *other.into_index_mut() *= *a,
+                Value::Index(_) => *other.to_index_mut() *= *a,
                 Value::VecIndex(_) => other
-                    .into_vec_index_mut()
+                    .to_vec_index_mut()
                     .par_iter_mut()
                     .for_each(|b| *b *= *a),
                 Value::Vec(_) => other
-                    .into_vec_mut()
+                    .to_vec_mut()
                     .par_iter_mut()
                     .for_each(|b| self.value_mul(b)),
                 _ => Value::Scalar(C::F::from_usize(*a)).value_mul(other),
@@ -359,18 +360,18 @@ impl<C: Backend> Value<C> {
                     *other = Value::Scalar(value);
                 }
                 // Scalar * Scalar = Scalar
-                Value::Scalar(_) => *other.into_scalar_mut() *= *a,
+                Value::Scalar(_) => *other.to_scalar_mut() *= *a,
                 // Index * groups
                 Value::G1(_) | Value::G1Affine(_) => {
-                    let group = other.into_g1_mut();
+                    let group = other.to_g1_mut();
                     *group *= *a;
                 }
                 Value::G2(_) | Value::G2Affine(_) => {
-                    let group = other.into_g2_mut();
+                    let group = other.to_g2_mut();
                     *group *= *a;
                 }
                 Value::GT(_) => {
-                    let group = other.into_gt_mut();
+                    let group = other.to_gt_mut();
                     *group *= *a;
                 }
                 // Scalar * Vector
@@ -378,20 +379,15 @@ impl<C: Backend> Value<C> {
                     .into_vec_scalar_mut()
                     .par_iter_mut()
                     .for_each(|b| *b *= *a),
-                Value::VecG1(_) | Value::VecG1Affine(_) => other
-                    .into_vec_g1_mut()
-                    .par_iter_mut()
-                    .for_each(|b| *b *= *a),
-                Value::VecG2(_) | Value::VecG2Affine(_) => other
-                    .into_vec_g2_mut()
-                    .par_iter_mut()
-                    .for_each(|b| *b *= *a),
-                Value::VecGT(_) => other
-                    .into_vec_gt_mut()
-                    .par_iter_mut()
-                    .for_each(|b| *b *= *a),
+                Value::VecG1(_) | Value::VecG1Affine(_) => {
+                    other.to_vec_g1_mut().par_iter_mut().for_each(|b| *b *= *a)
+                }
+                Value::VecG2(_) | Value::VecG2Affine(_) => {
+                    other.to_vec_g2_mut().par_iter_mut().for_each(|b| *b *= *a)
+                }
+                Value::VecGT(_) => other.to_vec_gt_mut().par_iter_mut().for_each(|b| *b *= *a),
                 Value::Vec(_) => other
-                    .into_vec_mut()
+                    .to_vec_mut()
                     .par_iter_mut()
                     .for_each(|b| self.value_mul(b)),
                 Value::Poly(poly) => {
@@ -431,7 +427,7 @@ impl<C: Backend> Value<C> {
                 }
                 // G1 * Vec<T> = Vec<T'> (broadcast)
                 Value::Vec(_) => other
-                    .into_vec_mut()
+                    .to_vec_mut()
                     .par_iter_mut()
                     .for_each(|b| self.value_mul(b)),
                 _ => panic!("Cannot multiply G1 and {}", other),
@@ -464,7 +460,7 @@ impl<C: Backend> Value<C> {
                 }
                 // G2 * Vec<T> = Vec<T'> (broadcast)
                 Value::Vec(_) => other
-                    .into_vec_mut()
+                    .to_vec_mut()
                     .par_iter_mut()
                     .for_each(|b| self.value_mul(b)),
                 _ => panic!("Cannot multiply G2 and {}", other),
@@ -474,7 +470,7 @@ impl<C: Backend> Value<C> {
             Value::GT(a) => match &other {
                 // GT * scalar multiplication
                 Value::Scalar(_) | Value::Index(_) => {
-                    let vr = vec![*other.into_scalar_mut()];
+                    let vr = vec![*other.to_scalar_mut()];
                     let mut group = a.batch_mul(&vr);
                     *other = Value::GT(group.remove(0).into());
                 }
@@ -485,7 +481,7 @@ impl<C: Backend> Value<C> {
                 }
                 // GT * Vec<T>
                 Value::Vec(_) => other
-                    .into_vec_mut()
+                    .to_vec_mut()
                     .par_iter_mut()
                     .for_each(|b| self.value_mul(b)),
                 _ => panic!("Expected scalar, found {}", other),
@@ -507,7 +503,7 @@ impl<C: Backend> Value<C> {
                 // Vec<index> * Group1
                 Value::G1(_) | Value::G1Affine(_) => {
                     *other = Value::vec_g1_affine(
-                        other.into_g1_mut().batch_mul(
+                        other.to_g1_mut().batch_mul(
                             &v.par_iter()
                                 .map(|a| C::F::from_usize(*a))
                                 .collect::<Vec<_>>(),
@@ -517,7 +513,7 @@ impl<C: Backend> Value<C> {
                 // Vec<index> * G2
                 Value::G2(_) | Value::G2Affine(_) => {
                     *other = Value::vec_g2_affine(
-                        other.into_g2_mut().batch_mul(
+                        other.to_g2_mut().batch_mul(
                             &v.par_iter()
                                 .map(|a| C::F::from_usize(*a))
                                 .collect::<Vec<_>>(),
@@ -537,7 +533,7 @@ impl<C: Backend> Value<C> {
                 // Vec<Index> * Vec<Index> = Vec<Index>
                 Value::VecIndex(_) => v
                     .par_iter()
-                    .zip(other.into_vec_index_mut().par_iter_mut())
+                    .zip(other.to_vec_index_mut().par_iter_mut())
                     .for_each(|(a, b)| *b *= *a),
                 // Vec<Index> * Vec<Scalar> = Vec<Scalar>
                 Value::VecScalar(_) => v
@@ -547,22 +543,22 @@ impl<C: Backend> Value<C> {
                 // Vec<Index> * Vec<Group1> = Vec<Group1>
                 Value::VecG1(_) | Value::VecG1Affine(_) => v
                     .par_iter()
-                    .zip(other.into_vec_g1_mut().par_iter_mut())
+                    .zip(other.to_vec_g1_mut().par_iter_mut())
                     .for_each(|(a, b)| *b *= C::F::from_usize(*a)),
                 // Vec<Index> * Vec<G2> = Vec<G2>
                 Value::VecG2(_) | Value::VecG2Affine(_) => v
                     .par_iter()
-                    .zip(other.into_vec_g2_mut().par_iter_mut())
+                    .zip(other.to_vec_g2_mut().par_iter_mut())
                     .for_each(|(a, b)| *b *= C::F::from_usize(*a)),
                 // Vec<Index> * Vec<GT> = Vec<GT>
                 Value::VecGT(_) => v
                     .par_iter()
-                    .zip(other.into_vec_gt_mut().par_iter_mut())
+                    .zip(other.to_vec_gt_mut().par_iter_mut())
                     .for_each(|(a, b)| *b *= C::F::from_usize(*a)),
                 // Vec<Index> * Vec<T>
                 Value::Vec(_) => v
                     .par_iter()
-                    .zip(other.into_vec_mut().par_iter_mut())
+                    .zip(other.to_vec_mut().par_iter_mut())
                     .for_each(|(a, b)| Value::Index(*a).value_mul(b)),
                 Value::Poly(_) => {
                     panic!("Cannot multiply Vec<Index> and Poly");
@@ -602,22 +598,22 @@ impl<C: Backend> Value<C> {
                 // Vec<Scalar> * Vec<Group1> = Vec<Group1>
                 Value::VecG1(_) | Value::VecG1Affine(_) => v
                     .par_iter()
-                    .zip(other.into_vec_g1_mut().par_iter_mut())
+                    .zip(other.to_vec_g1_mut().par_iter_mut())
                     .for_each(|(a, b)| *b *= *a),
                 // Vec<Scalar> * Vec<G2> = Vec<G2>
                 Value::VecG2(_) | Value::VecG2Affine(_) => v
                     .par_iter()
-                    .zip(other.into_vec_g2_mut().par_iter_mut())
+                    .zip(other.to_vec_g2_mut().par_iter_mut())
                     .for_each(|(a, b)| *b *= *a),
                 // Vec<Scalar> * Vec<GT> = Vec<GT>
                 Value::VecGT(_) => v
                     .par_iter()
-                    .zip(other.into_vec_gt_mut().par_iter_mut())
+                    .zip(other.to_vec_gt_mut().par_iter_mut())
                     .for_each(|(a, b)| *b *= *a),
                 // Vec<Scalar> * Vec<T>
                 Value::Vec(_) => v
                     .par_iter()
-                    .zip(other.into_vec_mut().par_iter_mut())
+                    .zip(other.to_vec_mut().par_iter_mut())
                     .for_each(|(a, b)| Value::Scalar(*a).value_mul(b)),
                 _ => panic!("Expected vec index, found {}", other),
             },
@@ -662,7 +658,7 @@ impl<C: Backend> Value<C> {
                 // Vec<Group1> * Vec<T>
                 Value::Vec(_) => v
                     .par_iter()
-                    .zip(other.into_vec_mut().par_iter_mut())
+                    .zip(other.to_vec_mut().par_iter_mut())
                     .for_each(|(a, b)| Value::g1(*a).value_mul(b)),
                 _ => panic!("Cannot multiply VecG1 and {}", other),
             },
@@ -707,7 +703,7 @@ impl<C: Backend> Value<C> {
                 // Vec<G2> * Vec<T>
                 Value::Vec(_) => v
                     .par_iter()
-                    .zip(other.into_vec_mut().par_iter_mut())
+                    .zip(other.to_vec_mut().par_iter_mut())
                     .for_each(|(a, b)| Value::g2(*a).value_mul(b)),
                 _ => panic!("Cannot multiply VecG2 and {}", other),
             },
@@ -746,13 +742,13 @@ impl<C: Backend> Value<C> {
                 // Vec<GT> * Vec<T>
                 Value::Vec(_) => v
                     .par_iter()
-                    .zip(other.into_vec_mut().par_iter_mut())
+                    .zip(other.to_vec_mut().par_iter_mut())
                     .for_each(|(a, b)| Value::gt(*a).value_mul(b)),
                 _ => panic!("Expected scalar, found {}", other),
             },
             Value::Vec(v) => v
                 .par_iter()
-                .zip(other.into_vec_mut().par_iter_mut())
+                .zip(other.to_vec_mut().par_iter_mut())
                 .for_each(|(a, b)| a.value_mul(b)),
             Value::Unit => panic!("Cannot multiply Unit"),
             // && is multiplication in the GB encoding (Bool values are 0/1)
@@ -764,7 +760,7 @@ impl<C: Backend> Value<C> {
     }
 
     /// Value exponentiation, saves result in other
-    pub fn value_pow(&self, other: &mut Self) {
+    pub(crate) fn value_pow(&self, other: &mut Self) {
         #[inline]
         fn pow64(mut base: usize, mut exp: usize) -> usize {
             let mut acc = 1usize;
@@ -781,7 +777,7 @@ impl<C: Backend> Value<C> {
         }
         match (self, &other) {
             // Index ^ Index = Index
-            (Value::Index(a), Value::Index(i)) => *other.into_index_mut() = pow64(*a, *i),
+            (Value::Index(a), Value::Index(i)) => *other.to_index_mut() = pow64(*a, *i),
             // Scalar ^ Index
             (Value::Scalar(a), Value::Index(i)) => {
                 let mut a = *a;
@@ -801,13 +797,14 @@ impl<C: Backend> Value<C> {
                 *other = Value::vec_scalar(vs);
             }
 
-            // Vec<T> ^ Index
-            (Value::Vec(vs), Value::Index(_)) => {
-                let mut vs = vs.clone();
-                vs.to_mut()
-                    .par_iter_mut()
-                    .for_each(|v| Value::value_pow(other, v));
-                *other = Value::Vec(vs);
+            // A univariate polynomial ^ Index
+            (Value::Poly(p), Value::Index(i)) => {
+                let power = p.to_univariate().pow(*i as u64);
+                *other = Value::poly(VirtualPolynomial::from_poly(PolyVariant::DenseUni(power)));
+            }
+            // Any other vector base or exponent: element by element, in operand order.
+            (a, b) if a.is_vec() || b.is_vec() => {
+                *other = Value::map_elements(a, b, Value::value_pow);
             }
             (a, b) => panic!("Mismatched values {} ^ {}", a, b),
         }

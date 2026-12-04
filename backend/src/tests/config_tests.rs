@@ -1,4 +1,4 @@
-use crate::algebra::{radix2, vec_div, vec_mul};
+use crate::algebra::{batch_inverse, radix2};
 use crate::backends::ArkBls12_381;
 use crate::backends::{G2Points, Key};
 use crate::{Backend, Field, Group, Pairing};
@@ -10,14 +10,12 @@ use std::panic::catch_unwind;
 type C = ArkBls12_381;
 type P = <C as Backend>::P;
 
-/// `vec_div(f1, f2)` must leave `f2 = f1 / f2`, i.e. agree elementwise with
-/// scalar division. Regression test: the implementation used to batch-invert
-/// twice, which is the identity, so it silently computed `f1 * f2` instead.
+/// `batch_inverse` inverts every entry as scalar inversion does (across its chunk boundaries),
+/// and a zero entry is an error that leaves the input unchanged.
 #[test]
-fn vec_div_agrees_with_scalar_div() {
+fn batch_inverse_agrees_with_scalar_inverse() {
     let mut rng = test_rng();
-    let f1: Vec<Fr> = (0..2500).map(|_| Fr::rand(&mut rng)).collect();
-    let f2: Vec<Fr> = (0..2500)
+    let values: Vec<Fr> = (0..2500)
         .map(|_| {
             loop {
                 let x = Fr::rand(&mut rng);
@@ -28,26 +26,16 @@ fn vec_div_agrees_with_scalar_div() {
         })
         .collect();
 
-    let mut quotient = f2.clone();
-    vec_div(&f1, &mut quotient).unwrap();
-    let expected: Vec<Fr> = f1
-        .iter()
-        .zip(&f2)
-        .map(|(a, b)| *a * b.inverse().unwrap())
-        .collect();
-    assert_eq!(quotient, expected);
+    let mut inverses = values.clone();
+    batch_inverse(&mut inverses).unwrap();
+    let expected: Vec<Fr> = values.iter().map(|v| v.inverse().unwrap()).collect();
+    assert_eq!(inverses, expected);
 
-    // The defining property: multiplying the quotient back by the divisor
-    // recovers the dividend. The double-inversion bug fails this.
-    let mut roundtrip = quotient;
-    vec_mul(&f2, &mut roundtrip);
-    assert_eq!(roundtrip, f1);
-
-    let mut with_zero = f2.clone();
+    let mut with_zero = values.clone();
     with_zero[1234] = Fr::zero();
     let before = with_zero.clone();
-    assert!(vec_div(&f1, &mut with_zero).is_err());
-    assert_eq!(with_zero, before, "a failed division leaves the divisor");
+    assert!(batch_inverse(&mut with_zero).is_err());
+    assert_eq!(with_zero, before, "a failed inversion leaves the input");
 }
 
 /// The generic radix-2 FFT (the default `Field::fft`, used by backends with no

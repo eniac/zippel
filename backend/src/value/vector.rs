@@ -65,13 +65,73 @@ fn g2_points<C: Backend>(v: &Value<C>) -> crate::G2Points<C> {
 }
 
 impl<C: Backend> Value<C> {
+    /// `op(a, b)` element by element, in operand order, where `a` or `b` (or both) is a
+    /// vector: a vector against a non-vector pairs each element with the non-vector, two
+    /// vectors pair elements by position. `op` writes its result into its second argument,
+    /// as the binary value operations do; nested vectors recurse through `op`.
+    ///
+    /// # Errors
+    /// The first error `op` returns.
+    ///
+    /// # Panics
+    /// Panics if neither is a vector, or if two vectors differ in length (typing makes them
+    /// equal).
+    pub(crate) fn zip_elements<E: Send>(
+        a: &Self,
+        b: &Self,
+        op: impl Fn(&Self, &mut Self) -> Result<(), E> + Sync + Send,
+    ) -> Result<Self, E> {
+        let pairs: Vec<(Self, Self)> = match (a.is_vec(), b.is_vec()) {
+            (true, true) => {
+                let (xs, ys) = (a.clone().into_elements(), b.clone().into_elements());
+                assert_eq!(xs.len(), ys.len(), "element-wise operands of one length");
+                xs.into_iter().zip(ys).collect()
+            }
+            (true, false) => a
+                .clone()
+                .into_elements()
+                .into_iter()
+                .map(|x| (x, b.clone()))
+                .collect(),
+            (false, true) => b
+                .clone()
+                .into_elements()
+                .into_iter()
+                .map(|y| (a.clone(), y))
+                .collect(),
+            (false, false) => panic!("element-wise operation on {a} and {b}, neither a vector"),
+        };
+        let results = pairs
+            .into_par_iter()
+            .map(|(x, mut y)| op(&x, &mut y).map(|()| y))
+            .collect::<Result<Vec<_>, E>>()?;
+        Ok(Value::value_vec(results))
+    }
+
+    /// [`Self::zip_elements`] for an operation that cannot fail.
+    pub(crate) fn map_elements(
+        a: &Self,
+        b: &Self,
+        op: impl Fn(&Self, &mut Self) + Sync + Send,
+    ) -> Self {
+        match Self::zip_elements(a, b, |x, y| {
+            op(x, y);
+            Ok::<(), std::convert::Infallible>(())
+        }) {
+            Ok(v) => v,
+            Err(never) => match never {},
+        }
+    }
+}
+
+impl<C: Backend> Value<C> {
     /// Owning form of [`Value::concat`]: returns the concatenation of `self` and
     /// `other`.
     ///
     /// # Panics
     /// Panics under the same conditions as [`Value::concat`].
     #[inline]
-    pub fn value_concat(self, other: Self) -> Self {
+    pub(crate) fn value_concat(self, other: Self) -> Self {
         let mut other = other;
         self.concat(&mut other);
         other
@@ -123,7 +183,7 @@ impl<C: Backend> Value<C> {
             (Value::Vec(a), Value::Index(b)) => a[*b].clone(),
             (Value::Vec(a), Value::Vec(b)) => Value::Vec(
                 b.par_iter()
-                    .map(|i| a[i.clone().into_index()].clone())
+                    .map(|i| a[i.clone().to_index()].clone())
                     .collect(),
             ),
             (Value::Record(_), _) => {
@@ -186,31 +246,31 @@ impl<C: Backend> Value<C> {
             Value::VecG1(a) => {
                 r.promote_to_vec();
                 let mut a = a.into_vec();
-                a.append(r.into_vec_g1_mut());
+                a.append(r.to_vec_g1_mut());
                 *r = Value::vec_g1(a);
             }
             Value::VecG2(a) => {
                 r.promote_to_vec();
                 let mut a = a.into_vec();
-                a.append(r.into_vec_g2_mut());
+                a.append(r.to_vec_g2_mut());
                 *r = Value::vec_g2(a);
             }
             Value::VecGT(a) => {
                 r.promote_to_vec();
                 let mut a = a.into_vec();
-                a.append(r.into_vec_gt_mut());
+                a.append(r.to_vec_gt_mut());
                 *r = Value::vec_gt(a);
             }
             Value::VecG1Affine(a) => {
                 r.promote_to_vec();
                 let mut a = a.into_vec();
-                a.append(r.into_vec_g1_affine_mut());
+                a.append(r.to_vec_g1_affine_mut());
                 *r = Value::vec_g1_affine(a);
             }
             Value::VecG2Affine(a) => {
                 r.promote_to_vec();
                 let mut a = a.into_vec();
-                a.append(r.into_vec_g2_affine_mut());
+                a.append(r.to_vec_g2_affine_mut());
                 *r = Value::vec_g2_affine(a);
             }
             Value::VecIndex(a) => match &r {
@@ -254,43 +314,43 @@ impl<C: Backend> Value<C> {
             Value::G1(a) => {
                 r.promote_to_vec();
                 let mut a = vec![*a];
-                a.append(r.into_vec_g1_mut());
+                a.append(r.to_vec_g1_mut());
                 *r = Value::vec_g1(a);
             }
             Value::G2(a) => {
                 r.promote_to_vec();
                 let mut a = vec![*a];
-                a.append(r.into_vec_g2_mut());
+                a.append(r.to_vec_g2_mut());
                 *r = Value::vec_g2(a);
             }
             Value::GT(a) => {
                 r.promote_to_vec();
                 let mut a = vec![*a];
-                a.append(r.into_vec_gt_mut());
+                a.append(r.to_vec_gt_mut());
                 *r = Value::vec_gt(a);
             }
             Value::G1Affine(a) => {
                 r.promote_to_vec();
                 let mut a = vec![*a];
-                a.append(r.into_vec_g1_affine_mut());
+                a.append(r.to_vec_g1_affine_mut());
                 *r = Value::vec_g1_affine(a);
             }
             Value::G2Affine(a) => {
                 r.promote_to_vec();
                 let mut a = vec![*a];
-                a.append(r.into_vec_g2_affine_mut());
+                a.append(r.to_vec_g2_affine_mut());
                 *r = Value::vec_g2_affine(a);
             }
             Value::Index(a) => {
                 r.promote_to_vec();
                 let mut a = vec![a];
-                a.append(r.into_vec_index_mut());
+                a.append(r.to_vec_index_mut());
                 *r = Value::VecIndex(a.into());
             }
             Value::Vec(a) => match &r {
                 Value::Vec(_) => {
                     let mut a = a;
-                    a.to_mut().append(r.into_vec_mut());
+                    a.to_mut().append(r.to_vec_mut());
                     *r = Value::Vec(a);
                 }
                 Value::VecScalar(_) => {
@@ -300,34 +360,32 @@ impl<C: Backend> Value<C> {
                 }
                 Value::VecG1(_) => {
                     let mut slf = Value::Vec(a);
-                    slf.into_vec_g1_mut().append(r.into_vec_g1_mut());
+                    slf.to_vec_g1_mut().append(r.to_vec_g1_mut());
                     *r = slf;
                 }
                 Value::VecG2(_) => {
                     let mut slf = Value::Vec(a);
-                    slf.into_vec_g2_mut().append(r.into_vec_g2_mut());
+                    slf.to_vec_g2_mut().append(r.to_vec_g2_mut());
                     *r = slf;
                 }
                 Value::VecGT(_) => {
                     let mut slf = Value::Vec(a);
-                    slf.into_vec_gt_mut().append(r.into_vec_gt_mut());
+                    slf.to_vec_gt_mut().append(r.to_vec_gt_mut());
                     *r = slf;
                 }
                 Value::VecG1Affine(_) => {
                     let mut slf = Value::Vec(a);
-                    slf.into_vec_g1_affine_mut()
-                        .append(r.into_vec_g1_affine_mut());
+                    slf.to_vec_g1_affine_mut().append(r.to_vec_g1_affine_mut());
                     *r = slf;
                 }
                 Value::VecG2Affine(_) => {
                     let mut slf = Value::Vec(a);
-                    slf.into_vec_g2_affine_mut()
-                        .append(r.into_vec_g2_affine_mut());
+                    slf.to_vec_g2_affine_mut().append(r.to_vec_g2_affine_mut());
                     *r = slf;
                 }
                 Value::VecIndex(_) => {
                     let mut slf = Value::Vec(a);
-                    slf.into_vec_index_mut().append(r.into_vec_index_mut());
+                    slf.to_vec_index_mut().append(r.to_vec_index_mut());
                     *r = slf;
                 }
                 _ => {
@@ -365,20 +423,20 @@ impl<C: Backend> Value<C> {
                 vec_value
             }
             ATyp::Base(ABase::Fin(_r)) => match vec_value {
-                Value::Vec(v) => Value::VecIndex(v.into_iter().map(|i| i.into_index()).collect()),
+                Value::Vec(v) => Value::VecIndex(v.into_iter().map(|i| i.to_index()).collect()),
                 Value::VecIndex(_) => vec_value,
                 _ => panic!("Expected Vec or VecIndex, found {}", vec_value),
             },
             ATyp::Base(ABase::G1) => {
-                vec_value.into_vec_g1_mut();
+                vec_value.to_vec_g1_mut();
                 vec_value
             }
             ATyp::Base(ABase::G2) => {
-                vec_value.into_vec_g2_mut();
+                vec_value.to_vec_g2_mut();
                 vec_value
             }
             ATyp::Base(ABase::GT) => {
-                vec_value.into_vec_gt_mut();
+                vec_value.to_vec_gt_mut();
                 vec_value
             }
             ATyp::Base(ABase::Unit)

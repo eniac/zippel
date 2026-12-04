@@ -502,7 +502,7 @@ fn test_into_scalar() {
 #[test]
 fn test_into_index() {
     let val = Value::<TestConfig>::Index(7);
-    let idx = val.into_index();
+    let idx = val.to_index();
     assert_eq!(idx, 7);
 }
 
@@ -777,7 +777,7 @@ fn test_mle_operations() {
     match mle {
         Value::Poly(p) => {
             assert!(matches!(
-                &*p.normalize().unwrap(),
+                &*p.normalize(),
                 PolyVariant::DenseMle(_) | PolyVariant::SparseMle(_)
             ));
             assert_eq!(p.num_vars(), 3);
@@ -1148,18 +1148,22 @@ fn test_div_by_non_constant_poly_panics() {
     let _result = &scalar_val / &poly_val;
 }
 
-// A product that does not normalize has no canonical transcript encoding, and
-// absorbing one fails loudly.
+// A product of MLE factors in two variables is a true multivariate polynomial (a
+// `General<2, 2>`): it is absorbed by its monomials, whatever the order of its factors.
 #[test]
-#[should_panic(expected = "a polynomial is absorbed in normalized form")]
-fn an_unexpanded_product_cannot_be_absorbed() {
+fn a_product_of_tables_is_absorbed_by_its_monomials() {
     use crate::VirtualPolynomial;
-    use crate::poly::variant::DenseMle;
-    use crate::value::value_to_bytes;
+    use crate::value::value_to_bytes_at;
 
-    let mle = DenseMle::new(2, (1..=4u64).map(Fr::from).collect());
-    let base = VirtualPolynomial::from_poly(PolyVariant::DenseMle(mle));
-    value_to_bytes(&Value::<TestConfig>::Poly(Arc::new(base.poly_mul(&base))));
+    let table = |values: [u64; 4]| VirtualPolynomial::dense_mle(2, values.map(Fr::from).to_vec());
+    let (f, g) = (table([1, 2, 3, 4]), table([5, 6, 7, 9]));
+    let typ = ATyp::vpoly(2, 2);
+    let bytes =
+        |p: VirtualPolynomial<Fr>| value_to_bytes_at(&Value::<TestConfig>::Poly(Arc::new(p)), &typ);
+    let expanded =
+        VirtualPolynomial::from_poly(PolyVariant::SparseMultivariate(f.poly_mul(&g).expand()));
+    assert_eq!(bytes(f.poly_mul(&g)), bytes(g.poly_mul(&f)));
+    assert_eq!(bytes(f.poly_mul(&g)), bytes(expanded));
 }
 
 #[cfg(test)]
@@ -1785,30 +1789,33 @@ fn polynomial_equality_ignores_storage() {
     ));
 }
 
-/// Products of MLE factors in several variables do not normalize: the same product is equal
-/// to itself, and two different products are undecided rather than reported unequal. In one
-/// variable they normalize to univariate coefficients, so equality is decided.
+/// Products of MLE factors in several variables do not normalize, yet equality is always
+/// decided: the same products are equal, different ones are compared multiplied out (equal
+/// when distributivity makes them so, unequal otherwise), and in one variable they normalize
+/// to univariate coefficients.
 #[test]
-fn polynomial_equality_of_mle_products_is_decided_or_refused() {
+fn polynomial_equality_of_mle_products_is_decided() {
     use crate::poly::virtual_polynomial::VirtualPolynomial;
     let fr = |xs: &[u64]| xs.iter().map(|&x| Fr::from(x)).collect::<Vec<_>>();
-    let f = VirtualPolynomial::dense_mle(2, fr(&[1, 2, 5, 7]));
-    let g = VirtualPolynomial::dense_mle(2, fr(&[3, 4, 6, 9]));
-    assert_eq!(
-        f.poly_mul(&g).same_polynomial(&g.poly_mul(&f)).ok(),
-        Some(true)
-    );
-    assert!(f.poly_mul(&g).same_polynomial(&f.poly_mul(&f)).is_err());
-    let f = VirtualPolynomial::dense_mle(1, fr(&[1, 2]));
-    let g = VirtualPolynomial::dense_mle(1, fr(&[3, 4]));
-    assert_eq!(
-        f.poly_mul(&g).same_polynomial(&g.poly_mul(&f)).ok(),
-        Some(true)
-    );
-    assert_eq!(
-        f.poly_mul(&g).same_polynomial(&f.poly_mul(&f)).ok(),
-        Some(false)
-    );
+    for n in [1, 2, 3] {
+        let len = 1 << n;
+        let f = VirtualPolynomial::dense_mle(n, fr(&(1..=len as u64).collect::<Vec<_>>()));
+        let g = VirtualPolynomial::dense_mle(
+            n,
+            fr(&(1..=len as u64).map(|x| x * x + 3).collect::<Vec<_>>()),
+        );
+        assert!(f.poly_mul(&g).same_polynomial(&g.poly_mul(&f)), "n = {n}");
+        assert!(!f.poly_mul(&g).same_polynomial(&f.poly_mul(&f)), "n = {n}");
+        let distributed = f.poly_mul(&g).poly_add(&f.poly_mul(&f));
+        assert!(
+            distributed.same_polynomial(&f.poly_mul(&g.poly_add(&f))),
+            "n = {n}"
+        );
+        assert!(
+            !distributed.same_polynomial(&f.poly_mul(&g.poly_add(&g))),
+            "n = {n}"
+        );
+    }
 }
 
 /// A G1 vector declared as MSM bases multiplies scalars as its plain points do, on a

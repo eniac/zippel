@@ -309,19 +309,6 @@ pub(crate) fn dense_sum<F: Field>(
 }
 
 impl<'a, F: Field> Table<'a, F> {
-    /// The value every one of the `len` entries has, if they are all equal (an empty sparse
-    /// table's is zero).
-    pub(crate) fn constant(self, len: usize) -> Option<F> {
-        match self {
-            Table::Dense([first, rest @ ..]) => rest.iter().all(|v| v == first).then_some(*first),
-            Table::Dense([]) => None,
-            Table::Sparse([]) => Some(F::zero()),
-            Table::Sparse(entries @ [(_, first), ..]) => {
-                (entries.len() == len && entries.iter().all(|(_, v)| v == first)).then_some(*first)
-            }
-        }
-    }
-
     /// All `2^num_vars` values, a sparse table's unlisted ones zero.
     pub(crate) fn to_dense(self, num_vars: usize) -> Vec<F> {
         match self {
