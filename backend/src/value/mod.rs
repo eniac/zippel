@@ -1,3 +1,6 @@
+// Every match lists its variants: a new variant must say what each operation does with it.
+#![cfg_attr(not(test), deny(clippy::wildcard_enum_match_arm))]
+
 /// Group point vectors with optional precomputations an operation may use.
 pub mod points;
 /// Vectors that share their storage: O(1) clones and slices, copy-on-write.
@@ -105,41 +108,32 @@ impl<C: Backend> Eq for Value<C> {}
 /// [`Value::equ`].
 impl<C: Backend> PartialEq for Value<C> {
     fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
-            // For projective group elements, normalize before comparing
-            (Value::G1(a), Value::G1(b)) => a.normalize() == b.normalize(),
-            (Value::G2(a), Value::G2(b)) => a.normalize() == b.normalize(),
-            (Value::VecG1(a), Value::VecG1(b)) => {
-                a.len() == b.len()
-                    && a.iter()
-                        .zip(b.iter())
-                        .all(|(x, y)| x.normalize() == y.normalize())
+        match self {
+            Value::Index(a) => matches!(other, Value::Index(b) if a == b),
+            Value::Scalar(a) => matches!(other, Value::Scalar(b) if a == b),
+            Value::VecIndex(a) => matches!(other, Value::VecIndex(b) if a == b),
+            Value::VecScalar(a) => matches!(other, Value::VecScalar(b) if a == b),
+            // Projective points compare by their normal form.
+            Value::G1(a) => matches!(other, Value::G1(b) if a.normalize() == b.normalize()),
+            Value::G2(a) => matches!(other, Value::G2(b) if a.normalize() == b.normalize()),
+            Value::VecG1(a) => {
+                matches!(other, Value::VecG1(b) if a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.normalize() == y.normalize()))
             }
-            (Value::VecG2(a), Value::VecG2(b)) => {
-                a.len() == b.len()
-                    && a.iter()
-                        .zip(b.iter())
-                        .all(|(x, y)| x.normalize() == y.normalize())
+            Value::VecG2(a) => {
+                matches!(other, Value::VecG2(b) if a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.normalize() == y.normalize()))
             }
-            // For all other variants, use structural equality
-            (Value::Index(a), Value::Index(b)) => a == b,
-            (Value::Scalar(a), Value::Scalar(b)) => a == b,
-            (Value::VecIndex(a), Value::VecIndex(b)) => a == b,
-            (Value::VecScalar(a), Value::VecScalar(b)) => a == b,
-            (Value::GT(a), Value::GT(b)) => a == b,
-            (Value::VecGT(a), Value::VecGT(b)) => a == b,
-            (Value::G1Affine(a), Value::G1Affine(b)) => a == b,
-            (Value::G2Affine(a), Value::G2Affine(b)) => a == b,
-            (Value::VecG1Affine(a), Value::VecG1Affine(b)) => a == b,
-            (Value::VecG2Affine(a), Value::VecG2Affine(b)) => a == b,
-            (Value::Vec(a), Value::Vec(b)) => a == b,
-            (Value::Record(a), Value::Record(b)) => a == b,
+            Value::GT(a) => matches!(other, Value::GT(b) if a == b),
+            Value::VecGT(a) => matches!(other, Value::VecGT(b) if a == b),
+            Value::G1Affine(a) => matches!(other, Value::G1Affine(b) if a == b),
+            Value::G2Affine(a) => matches!(other, Value::G2Affine(b) if a == b),
+            Value::VecG1Affine(a) => matches!(other, Value::VecG1Affine(b) if a == b),
+            Value::VecG2Affine(a) => matches!(other, Value::VecG2Affine(b) if a == b),
+            Value::Vec(a) => matches!(other, Value::Vec(b) if a == b),
+            Value::Record(a) => matches!(other, Value::Record(b) if a == b),
             // Identity: see above.
-            (Value::Poly(a), Value::Poly(b)) => Arc::ptr_eq(a, b),
-            (Value::Unit, Value::Unit) => true,
-            (Value::Bool(a), Value::Bool(b)) => a == b,
-            // Different variants are not equal
-            _ => false,
+            Value::Poly(a) => matches!(other, Value::Poly(b) if Arc::ptr_eq(a, b)),
+            Value::Unit => matches!(other, Value::Unit),
+            Value::Bool(a) => matches!(other, Value::Bool(b) if a == b),
         }
     }
 }
@@ -251,28 +245,50 @@ pub fn value_to_bytes_at<C: Backend>(value: &Value<C>, typ: &ATyp) -> Vec<u8> {
 
 /// [`write_value`], each polynomial written by its declared type.
 fn write_value_at<C: Backend>(value: &Value<C>, typ: &ATyp, out: &mut Vec<u8>) {
-    match (value, typ) {
-        (Value::Poly(poly), ATyp::Poly(shape)) => poly.write_bytes_as(shape, out),
+    match value {
+        Value::Poly(poly) => match typ {
+            ATyp::Poly(shape) => poly.write_bytes_as(shape, out),
+            ATyp::Base(_) | ATyp::Vec(..) | ATyp::Record(_) => write_value(value, out),
+        },
         // An index standing for a field element is written as that element.
-        (Value::Index(i), ATyp::Base(ABase::Scalar)) => C::F::from_usize(*i).write_bytes(out),
-        (Value::VecIndex(v), ATyp::Vec(elem, _)) if **elem == ATyp::Base(ABase::Scalar) => {
+        Value::Index(i) if *typ == ATyp::scalar() => C::F::from_usize(*i).write_bytes(out),
+        Value::VecIndex(v) if matches!(typ, ATyp::Vec(elem, _) if **elem == ATyp::scalar()) => {
             v.iter().for_each(|i| C::F::from_usize(*i).write_bytes(out));
         }
-        (Value::Vec(values), ATyp::Vec(elem, _)) => {
-            values.iter().for_each(|v| write_value_at(v, elem, out));
-        }
-        (Value::Record(fields), ATyp::Record(types)) => {
-            out.extend((fields.len() as u64).to_le_bytes());
-            for (name, value) in fields.iter() {
-                out.extend((name.len() as u64).to_le_bytes());
-                out.extend(name.as_bytes());
-                let typ = types
-                    .get(name)
-                    .expect("a record value has its type's fields");
-                write_value_at(value, typ, out);
+        Value::Vec(values) => match typ {
+            ATyp::Vec(elem, _) => values.iter().for_each(|v| write_value_at(v, elem, out)),
+            ATyp::Base(_) | ATyp::Record(_) | ATyp::Poly(_) => write_value(value, out),
+        },
+        Value::Record(fields) => match typ {
+            ATyp::Record(types) => {
+                out.extend((fields.len() as u64).to_le_bytes());
+                for (name, value) in fields.iter() {
+                    out.extend((name.len() as u64).to_le_bytes());
+                    out.extend(name.as_bytes());
+                    let typ = types
+                        .get(name)
+                        .expect("a record value has its type's fields");
+                    write_value_at(value, typ, out);
+                }
             }
-        }
-        _ => write_value(value, out),
+            ATyp::Base(_) | ATyp::Vec(..) | ATyp::Poly(_) => write_value(value, out),
+        },
+        Value::Index(_)
+        | Value::Scalar(_)
+        | Value::VecIndex(_)
+        | Value::VecScalar(_)
+        | Value::G1(_)
+        | Value::G2(_)
+        | Value::GT(_)
+        | Value::VecG1(_)
+        | Value::VecG2(_)
+        | Value::VecGT(_)
+        | Value::G1Affine(_)
+        | Value::G2Affine(_)
+        | Value::VecG1Affine(_)
+        | Value::VecG2Affine(_)
+        | Value::Unit
+        | Value::Bool(_) => write_value(value, out),
     }
 }
 
@@ -293,7 +309,17 @@ impl<C: Backend> Value<C> {
             Value::Record(fields) => {
                 Value::Record(fields.into_iter().map(|(k, v)| (k, v.compact())).collect())
             }
-            other => other,
+            other @ (Value::Index(_)
+            | Value::Scalar(_)
+            | Value::VecIndex(_)
+            | Value::G1(_)
+            | Value::G2(_)
+            | Value::GT(_)
+            | Value::G1Affine(_)
+            | Value::G2Affine(_)
+            | Value::Poly(_)
+            | Value::Unit
+            | Value::Bool(_)) => other,
         }
     }
 
@@ -457,7 +483,7 @@ impl<C: Backend> Value<C> {
                 }
                 Value::Record(record_fields)
             }
-            _ => panic!("Cannot create zero value for type {}", typ),
+            ATyp::Base(_) => panic!("Cannot create zero value for type {}", typ),
         }
     }
 
@@ -479,7 +505,9 @@ impl<C: Backend> Value<C> {
                 }
                 Value::Vec(v.into())
             }
-            _ => panic!("Cannot create one value for type {}", typ),
+            ATyp::Base(_) | ATyp::Record(_) => {
+                panic!("Cannot create one value for type {}", typ)
+            }
         }
     }
 
@@ -561,29 +589,38 @@ impl<C: Backend> Value<C> {
     #[must_use]
     pub fn conforms_to(&self, typ: &ATyp) -> bool {
         match typ {
-            ATyp::Base(base) => match (base, self) {
-                (ABase::Scalar, Value::Scalar(_) | Value::Index(_))
-                | (ABase::G1, Value::G1(_) | Value::G1Affine(_))
-                | (ABase::G2, Value::G2(_) | Value::G2Affine(_))
-                | (ABase::GT, Value::GT(_))
-                | (ABase::Unit, Value::Unit)
-                | (ABase::Bool, Value::Bool(_)) => true,
-                (ABase::Fin(range), Value::Index(i)) => in_range(range, *i),
-                _ => false,
+            ATyp::Base(base) => match base {
+                ABase::Scalar => matches!(self, Value::Scalar(_) | Value::Index(_)),
+                ABase::Fin(range) => matches!(self, Value::Index(i) if in_range(range, *i)),
+                ABase::G1 => matches!(self, Value::G1(_) | Value::G1Affine(_)),
+                ABase::G2 => matches!(self, Value::G2(_) | Value::G2Affine(_)),
+                ABase::GT => matches!(self, Value::GT(_)),
+                ABase::Unit => matches!(self, Value::Unit),
+                ABase::Bool => matches!(self, Value::Bool(_)),
             },
-            ATyp::Vec(elem, n) => match (&**elem, self) {
-                (ATyp::Base(ABase::Scalar), Value::VecScalar(v)) => v.len() == *n,
-                (ATyp::Base(ABase::Scalar), Value::VecIndex(v)) => v.len() == *n,
-                (ATyp::Base(ABase::Fin(range)), Value::VecIndex(v)) => {
-                    v.len() == *n && v.iter().all(|i| in_range(range, *i))
+            // A flat vector conforms when its elements' form does.
+            ATyp::Vec(elem, n) => match self {
+                Value::VecScalar(v) => v.len() == *n && **elem == ATyp::scalar(),
+                Value::VecIndex(v) => {
+                    v.len() == *n && v.iter().all(|i| Value::<C>::Index(*i).conforms_to(elem))
                 }
-                (ATyp::Base(ABase::G1), Value::VecG1(v)) => v.len() == *n,
-                (ATyp::Base(ABase::G1), Value::VecG1Affine(v)) => v.len() == *n,
-                (ATyp::Base(ABase::G2), Value::VecG2(v)) => v.len() == *n,
-                (ATyp::Base(ABase::G2), Value::VecG2Affine(v)) => v.len() == *n,
-                (ATyp::Base(ABase::GT), Value::VecGT(v)) => v.len() == *n,
-                (elem, Value::Vec(vs)) => vs.len() == *n && vs.iter().all(|v| v.conforms_to(elem)),
-                _ => false,
+                Value::VecG1(v) => v.len() == *n && **elem == ATyp::g1(),
+                Value::VecG1Affine(v) => v.len() == *n && **elem == ATyp::g1(),
+                Value::VecG2(v) => v.len() == *n && **elem == ATyp::g2(),
+                Value::VecG2Affine(v) => v.len() == *n && **elem == ATyp::g2(),
+                Value::VecGT(v) => v.len() == *n && **elem == ATyp::gt(),
+                Value::Vec(vs) => vs.len() == *n && vs.iter().all(|v| v.conforms_to(elem)),
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => false,
             },
             ATyp::Record(fields) => match self {
                 Value::Record(values) => {
@@ -592,17 +629,38 @@ impl<C: Backend> Value<C> {
                             .iter()
                             .all(|(name, typ)| values.get(name).is_some_and(|v| v.conforms_to(typ)))
                 }
-                _ => false,
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::VecIndex(_)
+                | Value::VecScalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Vec(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => false,
             },
-            ATyp::Poly(_) => {
-                matches!(self, Value::Poly(p) if p.conforms_to(typ))
-            }
+            ATyp::Poly(_) => matches!(self, Value::Poly(p) if p.conforms_to(typ)),
         }
     }
 }
 
 fn in_range(range: &CRange, i: usize) -> bool {
     range.start() <= i && i < range.end() && (i - range.start()).is_multiple_of(range.step())
+}
+
+/// The failure of operator `op` on an operand pair it has no rule for. Typed programs
+/// never reach it: the type checker rejects such pairs.
+fn mismatch<C: Backend>(op: &str, a: &Value<C>, b: &Value<C>) -> ! {
+    panic!("Mismatched values {a} {op} {b}")
 }
 
 impl<C: Backend> fmt::Display for Value<C> {

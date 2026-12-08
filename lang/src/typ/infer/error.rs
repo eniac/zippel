@@ -441,6 +441,10 @@ fn decorate(cause: &TypeError, mut d: Diagnostic) -> Diagnostic {
             d.primary_label = format!("`{}` is not defined for these operands", op);
             d = has_type(d, &a.span, kinded(a, kctx));
             d = has_type(d, &b.span, kinded(b, kctx));
+            if *op == BinOp::Sub && matches!((&a.node, &b.node), (CTyp::Fin(_), CTyp::Fin(_))) {
+                d = d
+                    .note("a difference of integers is an integer only when it cannot be negative");
+            }
             note_variable_count(d, &a.node, &b.node)
         }
         TypeError::Vec(kctx, elem, first) => {
@@ -587,10 +591,27 @@ fn candidates<'a>(sigs: impl Iterator<Item = &'a CSig>) -> Vec<String> {
 // ── Message helpers (used by the `#[error]` messages and the labels above) ──
 
 /// `t` with the kinds of its type variables: `F (Scalar<G>)` for a type variable,
-/// `[F; 2] (F: Scalar<G>)` for a type built from them, and `an integer` for `Fin`.
+/// `[F; 2] (F: Scalar<G>)` for a type built from them, and the integers of a `Fin` in words
+/// (`an integer in 0..3`): the range tells two integers apart.
 fn kinded(t: &CTyp, kctx: &Ctx<Tid, CKind>) -> String {
     match t {
-        CTyp::Fin(_) => "an integer".to_string(),
+        CTyp::Fin(CRange {
+            start, end: None, ..
+        }) => format!("the integer {start}"),
+        CTyp::Fin(CRange {
+            start,
+            step: None | Some(1),
+            end: Some(end),
+        }) => {
+            format!("an integer in {start}..{end}")
+        }
+        CTyp::Fin(CRange {
+            start,
+            step: Some(step),
+            end: Some(end),
+        }) => {
+            format!("an integer in {start}..{end} in steps of {step}")
+        }
         CTyp::FieldLiteral => "a field-only integer".to_string(),
         CTyp::Base(tid) => kctx
             .get(tid)

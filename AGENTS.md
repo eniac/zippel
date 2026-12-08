@@ -76,8 +76,8 @@ the body: `random<T>` samples blinding values, `challenge<T>` draws a
 Fiat–Shamir challenge, `<-` both computes and appends a value to the transcript,
 `let` is a local (non-transcript) binding, and `verify(...)` is the final check.
 A `<-` message cannot hold a polynomial: send `coef(p)` or evaluations, and rebuild
-with `poly`/`mle`. `==` and `!=` compare whole values (vectors included); in a
-`where` clause, `!=` states that something is non-zero (zerocheck's `v`'s leading
+with `poly`/`mle`. `==` and `!=` compare whole values (vectors included; a scalar
+compared with a polynomial is the constant polynomial); in a `where` clause, `!=` states that something is non-zero (zerocheck's `v`'s leading
 coefficient), which completeness can use.
 A sample is resampled while excluded: `F - v` excludes the entries of a vector
 `v` (`F - [0]` samples a nonzero value; for a challenge, `v` is one the verifier

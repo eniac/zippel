@@ -14,7 +14,23 @@ impl<C: Backend> Value<C> {
         match self {
             Value::Scalar(f) => *f,
             Value::Index(i) => C::F::from_usize(*i),
-            _ => panic!("Expected scalar, found {}", self),
+            Value::VecIndex(_)
+            | Value::VecScalar(_)
+            | Value::G1(_)
+            | Value::G2(_)
+            | Value::GT(_)
+            | Value::VecG1(_)
+            | Value::VecG2(_)
+            | Value::VecGT(_)
+            | Value::G1Affine(_)
+            | Value::G2Affine(_)
+            | Value::VecG1Affine(_)
+            | Value::VecG2Affine(_)
+            | Value::Vec(_)
+            | Value::Record(_)
+            | Value::Poly(_)
+            | Value::Unit
+            | Value::Bool(_) => panic!("Expected scalar, found {}", self),
         }
     }
 
@@ -26,7 +42,24 @@ impl<C: Backend> Value<C> {
     pub(crate) fn as_poly(&self) -> &VirtualPolynomial<C::F> {
         match self {
             Value::Poly(p) => p,
-            _ => panic!("Expected poly, found {}", self),
+            Value::Index(_)
+            | Value::Scalar(_)
+            | Value::VecIndex(_)
+            | Value::VecScalar(_)
+            | Value::G1(_)
+            | Value::G2(_)
+            | Value::GT(_)
+            | Value::VecG1(_)
+            | Value::VecG2(_)
+            | Value::VecGT(_)
+            | Value::G1Affine(_)
+            | Value::G2Affine(_)
+            | Value::VecG1Affine(_)
+            | Value::VecG2Affine(_)
+            | Value::Vec(_)
+            | Value::Record(_)
+            | Value::Unit
+            | Value::Bool(_) => panic!("Expected poly, found {}", self),
         }
     }
 
@@ -42,7 +75,23 @@ impl<C: Backend> Value<C> {
                 *self = Value::Scalar(C::F::from_usize(*i));
                 self.to_scalar_mut()
             }
-            _ => panic!("Expected mut scalar, found {}", self),
+            Value::VecIndex(_)
+            | Value::VecScalar(_)
+            | Value::G1(_)
+            | Value::G2(_)
+            | Value::GT(_)
+            | Value::VecG1(_)
+            | Value::VecG2(_)
+            | Value::VecGT(_)
+            | Value::G1Affine(_)
+            | Value::G2Affine(_)
+            | Value::VecG1Affine(_)
+            | Value::VecG2Affine(_)
+            | Value::Vec(_)
+            | Value::Record(_)
+            | Value::Poly(_)
+            | Value::Unit
+            | Value::Bool(_) => panic!("Expected mut scalar, found {}", self),
         }
     }
 
@@ -59,7 +108,23 @@ impl<C: Backend> Value<C> {
                 *self = Value::g1((**g).into());
                 self.to_g1_mut()
             }
-            _ => panic!("Expected mut group1, found {}", self),
+            Value::Index(_)
+            | Value::Scalar(_)
+            | Value::VecIndex(_)
+            | Value::VecScalar(_)
+            | Value::G2(_)
+            | Value::GT(_)
+            | Value::VecG1(_)
+            | Value::VecG2(_)
+            | Value::VecGT(_)
+            | Value::G2Affine(_)
+            | Value::VecG1Affine(_)
+            | Value::VecG2Affine(_)
+            | Value::Vec(_)
+            | Value::Record(_)
+            | Value::Poly(_)
+            | Value::Unit
+            | Value::Bool(_) => panic!("Expected mut group1, found {}", self),
         }
     }
 
@@ -76,7 +141,23 @@ impl<C: Backend> Value<C> {
                 *self = Value::g2((**g).into());
                 self.to_g2_mut()
             }
-            _ => panic!("Expected mut group2, found {}", self),
+            Value::Index(_)
+            | Value::Scalar(_)
+            | Value::VecIndex(_)
+            | Value::VecScalar(_)
+            | Value::G1(_)
+            | Value::GT(_)
+            | Value::VecG1(_)
+            | Value::VecG2(_)
+            | Value::VecGT(_)
+            | Value::G1Affine(_)
+            | Value::VecG1Affine(_)
+            | Value::VecG2Affine(_)
+            | Value::Vec(_)
+            | Value::Record(_)
+            | Value::Poly(_)
+            | Value::Unit
+            | Value::Bool(_) => panic!("Expected mut group2, found {}", self),
         }
     }
 
@@ -88,7 +169,24 @@ impl<C: Backend> Value<C> {
     pub(crate) fn to_gt_mut(&mut self) -> &mut GT<C> {
         match self {
             Value::GT(g) => Arc::make_mut(g),
-            _ => panic!("Expected mut groupt, found {}", self),
+            Value::Index(_)
+            | Value::Scalar(_)
+            | Value::VecIndex(_)
+            | Value::VecScalar(_)
+            | Value::G1(_)
+            | Value::G2(_)
+            | Value::VecG1(_)
+            | Value::VecG2(_)
+            | Value::VecGT(_)
+            | Value::G1Affine(_)
+            | Value::G2Affine(_)
+            | Value::VecG1Affine(_)
+            | Value::VecG2Affine(_)
+            | Value::Vec(_)
+            | Value::Record(_)
+            | Value::Poly(_)
+            | Value::Unit
+            | Value::Bool(_) => panic!("Expected mut groupt, found {}", self),
         }
     }
 
@@ -110,7 +208,22 @@ impl<C: Backend> Value<C> {
                 *self = Value::vec_scalar(v.par_iter().map(|v| v.into_scalar()).collect());
                 self.into_vec_scalar_mut()
             }
-            _ => panic!("Expected mut vec scalar, found {}", self),
+            Value::Index(_)
+            | Value::Scalar(_)
+            | Value::G1(_)
+            | Value::G2(_)
+            | Value::GT(_)
+            | Value::VecG1(_)
+            | Value::VecG2(_)
+            | Value::VecGT(_)
+            | Value::G1Affine(_)
+            | Value::G2Affine(_)
+            | Value::VecG1Affine(_)
+            | Value::VecG2Affine(_)
+            | Value::Record(_)
+            | Value::Poly(_)
+            | Value::Unit
+            | Value::Bool(_) => panic!("Expected mut vec scalar, found {}", self),
         }
     }
 
@@ -129,6 +242,10 @@ impl<C: Backend> Value<C> {
             Value::Vec(v) => v.to_mut(),
             Value::VecIndex(v) => {
                 *self = Value::Vec(v.par_iter().map(|i| Value::Index(*i)).collect());
+                self.to_vec_mut()
+            }
+            Value::VecScalar(v) => {
+                *self = Value::Vec(v.par_iter().map(|x| Value::Scalar(*x)).collect());
                 self.to_vec_mut()
             }
             Value::VecG1(v) => {
@@ -151,7 +268,17 @@ impl<C: Backend> Value<C> {
                 *self = Value::Vec(v.par_iter().map(|i| Value::g2_affine(*i)).collect());
                 self.to_vec_mut()
             }
-            _ => panic!("Expected mut vec, found {}", self),
+            Value::Index(_)
+            | Value::Scalar(_)
+            | Value::G1(_)
+            | Value::G2(_)
+            | Value::GT(_)
+            | Value::G1Affine(_)
+            | Value::G2Affine(_)
+            | Value::Record(_)
+            | Value::Poly(_)
+            | Value::Unit
+            | Value::Bool(_) => panic!("Expected mut vec, found {}", self),
         }
     }
 
@@ -174,13 +301,44 @@ impl<C: Backend> Value<C> {
                         .map(|val| match val {
                             Value::G1(g) => **g,
                             Value::G1Affine(g) => (**g).into(),
-                            _ => panic!("Expected G1 element in vec, found {}", val),
+                            Value::Index(_)
+                            | Value::Scalar(_)
+                            | Value::VecIndex(_)
+                            | Value::VecScalar(_)
+                            | Value::G2(_)
+                            | Value::GT(_)
+                            | Value::VecG1(_)
+                            | Value::VecG2(_)
+                            | Value::VecGT(_)
+                            | Value::G2Affine(_)
+                            | Value::VecG1Affine(_)
+                            | Value::VecG2Affine(_)
+                            | Value::Vec(_)
+                            | Value::Record(_)
+                            | Value::Poly(_)
+                            | Value::Unit
+                            | Value::Bool(_) => panic!("Expected G1 element in vec, found {}", val),
                         })
                         .collect(),
                 );
                 self.to_vec_g1_mut()
             }
-            _ => panic!("Expected mut vec group1, found {}", self),
+            Value::Index(_)
+            | Value::Scalar(_)
+            | Value::VecIndex(_)
+            | Value::VecScalar(_)
+            | Value::G1(_)
+            | Value::G2(_)
+            | Value::GT(_)
+            | Value::VecG2(_)
+            | Value::VecGT(_)
+            | Value::G1Affine(_)
+            | Value::G2Affine(_)
+            | Value::VecG2Affine(_)
+            | Value::Record(_)
+            | Value::Poly(_)
+            | Value::Unit
+            | Value::Bool(_) => panic!("Expected mut vec group1, found {}", self),
         }
     }
 
@@ -203,13 +361,44 @@ impl<C: Backend> Value<C> {
                         .map(|val| match val {
                             Value::G2(g) => **g,
                             Value::G2Affine(g) => (**g).into(),
-                            _ => panic!("Expected G2 element in vec, found {}", val),
+                            Value::Index(_)
+                            | Value::Scalar(_)
+                            | Value::VecIndex(_)
+                            | Value::VecScalar(_)
+                            | Value::G1(_)
+                            | Value::GT(_)
+                            | Value::VecG1(_)
+                            | Value::VecG2(_)
+                            | Value::VecGT(_)
+                            | Value::G1Affine(_)
+                            | Value::VecG1Affine(_)
+                            | Value::VecG2Affine(_)
+                            | Value::Vec(_)
+                            | Value::Record(_)
+                            | Value::Poly(_)
+                            | Value::Unit
+                            | Value::Bool(_) => panic!("Expected G2 element in vec, found {}", val),
                         })
                         .collect(),
                 );
                 self.to_vec_g2_mut()
             }
-            _ => panic!("Expected mut vec group2, found {}", self),
+            Value::Index(_)
+            | Value::Scalar(_)
+            | Value::VecIndex(_)
+            | Value::VecScalar(_)
+            | Value::G1(_)
+            | Value::G2(_)
+            | Value::GT(_)
+            | Value::VecG1(_)
+            | Value::VecGT(_)
+            | Value::G1Affine(_)
+            | Value::G2Affine(_)
+            | Value::VecG1Affine(_)
+            | Value::Record(_)
+            | Value::Poly(_)
+            | Value::Unit
+            | Value::Bool(_) => panic!("Expected mut vec group2, found {}", self),
         }
     }
 
@@ -227,13 +416,46 @@ impl<C: Backend> Value<C> {
                     v.iter()
                         .map(|val| match val {
                             Value::GT(g) => **g,
-                            _ => panic!("Expected GT element in vec, found {}", val),
+                            Value::Index(_)
+                            | Value::Scalar(_)
+                            | Value::VecIndex(_)
+                            | Value::VecScalar(_)
+                            | Value::G1(_)
+                            | Value::G2(_)
+                            | Value::VecG1(_)
+                            | Value::VecG2(_)
+                            | Value::VecGT(_)
+                            | Value::G1Affine(_)
+                            | Value::G2Affine(_)
+                            | Value::VecG1Affine(_)
+                            | Value::VecG2Affine(_)
+                            | Value::Vec(_)
+                            | Value::Record(_)
+                            | Value::Poly(_)
+                            | Value::Unit
+                            | Value::Bool(_) => panic!("Expected GT element in vec, found {}", val),
                         })
                         .collect(),
                 );
                 self.to_vec_gt_mut()
             }
-            _ => panic!("Expected mut vec groupt, found {}", self),
+            Value::Index(_)
+            | Value::Scalar(_)
+            | Value::VecIndex(_)
+            | Value::VecScalar(_)
+            | Value::G1(_)
+            | Value::G2(_)
+            | Value::GT(_)
+            | Value::VecG1(_)
+            | Value::VecG2(_)
+            | Value::G1Affine(_)
+            | Value::G2Affine(_)
+            | Value::VecG1Affine(_)
+            | Value::VecG2Affine(_)
+            | Value::Record(_)
+            | Value::Poly(_)
+            | Value::Unit
+            | Value::Bool(_) => panic!("Expected mut vec groupt, found {}", self),
         }
     }
 
@@ -249,7 +471,23 @@ impl<C: Backend> Value<C> {
                 *self = Value::vec_g1_affine(C::G1::normalize_batch(v));
                 self.to_vec_g1_affine_mut()
             }
-            _ => panic!("Expected mut vec group1, found {}", self),
+            Value::Index(_)
+            | Value::Scalar(_)
+            | Value::VecIndex(_)
+            | Value::VecScalar(_)
+            | Value::G1(_)
+            | Value::G2(_)
+            | Value::GT(_)
+            | Value::VecG2(_)
+            | Value::VecGT(_)
+            | Value::G1Affine(_)
+            | Value::G2Affine(_)
+            | Value::VecG2Affine(_)
+            | Value::Vec(_)
+            | Value::Record(_)
+            | Value::Poly(_)
+            | Value::Unit
+            | Value::Bool(_) => panic!("Expected mut vec group1, found {}", self),
         }
     }
 
@@ -265,7 +503,23 @@ impl<C: Backend> Value<C> {
                 *self = Value::vec_g2_affine(C::G2::normalize_batch(v));
                 self.to_vec_g2_affine_mut()
             }
-            _ => panic!("Expected mut vec group2, found {}", self),
+            Value::Index(_)
+            | Value::Scalar(_)
+            | Value::VecIndex(_)
+            | Value::VecScalar(_)
+            | Value::G1(_)
+            | Value::G2(_)
+            | Value::GT(_)
+            | Value::VecG1(_)
+            | Value::VecGT(_)
+            | Value::G1Affine(_)
+            | Value::G2Affine(_)
+            | Value::VecG1Affine(_)
+            | Value::Vec(_)
+            | Value::Record(_)
+            | Value::Poly(_)
+            | Value::Unit
+            | Value::Bool(_) => panic!("Expected mut vec group2, found {}", self),
         }
     }
 
@@ -279,7 +533,24 @@ impl<C: Backend> Value<C> {
     pub(crate) fn to_vec_index_mut(&mut self) -> &mut Vec<usize> {
         match self {
             Value::VecIndex(v) => v.to_mut(),
-            _ => panic!("Expected mut vec index, found {}", self),
+            Value::Index(_)
+            | Value::Scalar(_)
+            | Value::VecScalar(_)
+            | Value::G1(_)
+            | Value::G2(_)
+            | Value::GT(_)
+            | Value::VecG1(_)
+            | Value::VecG2(_)
+            | Value::VecGT(_)
+            | Value::G1Affine(_)
+            | Value::G2Affine(_)
+            | Value::VecG1Affine(_)
+            | Value::VecG2Affine(_)
+            | Value::Vec(_)
+            | Value::Record(_)
+            | Value::Poly(_)
+            | Value::Unit
+            | Value::Bool(_) => panic!("Expected mut vec index, found {}", self),
         }
     }
 
@@ -290,7 +561,24 @@ impl<C: Backend> Value<C> {
     pub(crate) fn to_index(&self) -> usize {
         match self {
             Value::Index(i) => *i,
-            _ => panic!("Expected index, found {}", self),
+            Value::Scalar(_)
+            | Value::VecIndex(_)
+            | Value::VecScalar(_)
+            | Value::G1(_)
+            | Value::G2(_)
+            | Value::GT(_)
+            | Value::VecG1(_)
+            | Value::VecG2(_)
+            | Value::VecGT(_)
+            | Value::G1Affine(_)
+            | Value::G2Affine(_)
+            | Value::VecG1Affine(_)
+            | Value::VecG2Affine(_)
+            | Value::Vec(_)
+            | Value::Record(_)
+            | Value::Poly(_)
+            | Value::Unit
+            | Value::Bool(_) => panic!("Expected index, found {}", self),
         }
     }
 
@@ -301,7 +589,24 @@ impl<C: Backend> Value<C> {
     pub(crate) fn to_index_mut(&mut self) -> &mut usize {
         match self {
             Value::Index(i) => i,
-            _ => panic!("Expected mut index, found {}", self),
+            Value::Scalar(_)
+            | Value::VecIndex(_)
+            | Value::VecScalar(_)
+            | Value::G1(_)
+            | Value::G2(_)
+            | Value::GT(_)
+            | Value::VecG1(_)
+            | Value::VecG2(_)
+            | Value::VecGT(_)
+            | Value::G1Affine(_)
+            | Value::G2Affine(_)
+            | Value::VecG1Affine(_)
+            | Value::VecG2Affine(_)
+            | Value::Vec(_)
+            | Value::Record(_)
+            | Value::Poly(_)
+            | Value::Unit
+            | Value::Bool(_) => panic!("Expected mut index, found {}", self),
         }
     }
 

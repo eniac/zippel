@@ -1,6 +1,6 @@
 //! Division on values: `/` and `%` on indices, scalars, vectors and polynomials.
 
-use super::Value;
+use super::{Value, mismatch};
 use crate::algebra::batch_inverse;
 use crate::poly::variant::PolyError;
 use crate::{Backend, DivisionByZero, Field, Group};
@@ -62,7 +62,22 @@ impl<C: Backend> Value<C> {
                     .to_vec_mut()
                     .par_iter_mut()
                     .try_for_each(|b| self.value_div(b))?,
-                _ => Value::Scalar(C::F::from_usize(*a)).value_div(other)?,
+                Value::Scalar(_)
+                | Value::VecScalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => Value::Scalar(C::F::from_usize(*a)).value_div(other)?,
             },
             Value::Scalar(a) => match &other {
                 // Scalar / index, cast index to Scalar
@@ -94,7 +109,18 @@ impl<C: Backend> Value<C> {
                 Value::Record(_) => {
                     panic!("Cannot divide Scalar and Record")
                 }
-                _ => panic!("Expected scalar, found {}", other),
+                Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Unit
+                | Value::Bool(_) => panic!("Expected scalar, found {}", other),
             },
             Value::G1(a) => match &other {
                 // Group1 / scalar
@@ -115,7 +141,20 @@ impl<C: Backend> Value<C> {
                     .par_iter_mut()
                     .try_for_each(|b| self.value_div(b))?,
 
-                _ => panic!("Expected scalar, found {}", other),
+                Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => panic!("Expected scalar, found {}", other),
             },
             Value::G2(a) => match &other {
                 // G2 / scalar
@@ -136,7 +175,20 @@ impl<C: Backend> Value<C> {
                     .par_iter_mut()
                     .try_for_each(|b| self.value_div(b))?,
 
-                _ => panic!("Expected scalar, found {}", other),
+                Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => panic!("Expected scalar, found {}", other),
             },
             Value::G1Affine(a) => Self::value_div(&Value::g1((**a).into()), other)?,
             Value::G2Affine(a) => Self::value_div(&Value::g2((**a).into()), other)?,
@@ -159,7 +211,20 @@ impl<C: Backend> Value<C> {
                     .par_iter_mut()
                     .try_for_each(|b| self.value_div(b))?,
 
-                _ => panic!("Expected scalar, found {}", other),
+                Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => panic!("Expected scalar, found {}", other),
             },
             Value::VecIndex(v) => match &other {
                 // Vec<Index> / Index
@@ -197,8 +262,21 @@ impl<C: Backend> Value<C> {
                     .par_iter()
                     .zip(other.to_vec_mut().par_iter_mut())
                     .try_for_each(|(a, b)| Value::Index(*a).value_div(b))?,
-
-                _ => panic!("Expected vec index, found {}", other),
+                // Typing's `Vec<A> / c`: each element over the polynomial.
+                Value::Poly(_) => *other = Value::zip_elements(self, other, Value::value_div)?,
+                Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Record(_)
+                | Value::Unit
+                | Value::Bool(_) => panic!("Expected vec index, found {}", other),
             },
             Value::VecScalar(v) => match &other {
                 // Vec<Scalar> / Index
@@ -223,10 +301,23 @@ impl<C: Backend> Value<C> {
                     .par_iter()
                     .zip(other.to_vec_mut().par_iter_mut())
                     .try_for_each(|(a, b)| Value::Scalar(*a).value_div(b))?,
+                // Typing's `Vec<A> / c`: each element over the polynomial.
+                Value::Poly(_) => *other = Value::zip_elements(self, other, Value::value_div)?,
                 Value::Record(_) => {
                     panic!("Cannot divide Vec<Scalar> and Record")
                 }
-                _ => panic!("Expected vec index, found {}", other),
+                Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Unit
+                | Value::Bool(_) => panic!("Expected vec index, found {}", other),
             },
             Value::VecG1(v) => match &other {
                 // Vec<G1> / scalar
@@ -262,7 +353,19 @@ impl<C: Backend> Value<C> {
                 Value::Record(_) => {
                     panic!("Cannot divide Vec<G1> and Record")
                 }
-                _ => panic!("Expected scalar, found {}", other),
+                Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => panic!("Expected scalar, found {}", other),
             },
             Value::VecG2(v) => match &other {
                 // Vec<G2> / scalar
@@ -298,7 +401,19 @@ impl<C: Backend> Value<C> {
                 Value::Record(_) => {
                     panic!("Cannot divide Vec<G2> and Record")
                 }
-                _ => panic!("Expected scalar, found {}", other),
+                Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => panic!("Expected scalar, found {}", other),
             },
             Value::VecG1Affine(v) => Self::value_div(
                 &Value::vec_g1(v.par_iter().map(|a| (*a).into()).collect()),
@@ -340,12 +455,44 @@ impl<C: Backend> Value<C> {
                     .zip(other.to_vec_mut().par_iter_mut())
                     .try_for_each(|(a, b)| Value::gt(*a).value_div(b))?,
 
-                _ => panic!("Expected scalar, found {}", other),
+                Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => panic!("Expected scalar, found {}", other),
             },
-            Value::Vec(v) => v
-                .par_iter()
-                .zip(other.to_vec_mut().par_iter_mut())
-                .try_for_each(|(a, b)| a.value_div(b))?,
+            Value::Vec(v) => match &other {
+                Value::Vec(_)
+                | Value::VecIndex(_)
+                | Value::VecScalar(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_) => v
+                    .par_iter()
+                    .zip(other.to_vec_mut().par_iter_mut())
+                    .try_for_each(|(a, b)| a.value_div(b))?,
+                // Typing's `Vec<A> / c`: each element over `c`.
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::Poly(_) => *other = Value::zip_elements(self, other, Value::value_div)?,
+                Value::Record(_) | Value::Unit | Value::Bool(_) => mismatch("/", self, other),
+            },
             Value::Poly(p) => match &other {
                 Value::Poly(o) => {
                     *other = Value::poly(poly_quotient(p.poly_div(o))?);
@@ -354,10 +501,25 @@ impl<C: Backend> Value<C> {
                     let inverse = scalar_inverse(&other.into_scalar())?;
                     *other = Value::poly(p.poly_mul_scalar(inverse));
                 }
+                // Typing's `c / Vec<A>`: the polynomial over each element.
+                Value::VecIndex(_) | Value::VecScalar(_) | Value::Vec(_) => {
+                    *other = Value::zip_elements(self, other, Value::value_div)?;
+                }
                 Value::Record(_) => {
                     panic!("Cannot divide Poly and Record")
                 }
-                _ => panic!("Expected poly, found {}", other),
+                Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Unit
+                | Value::Bool(_) => panic!("Expected poly, found {}", other),
             },
             Value::Record(_) => {
                 panic!("Cannot divide records")
@@ -379,39 +541,142 @@ impl<C: Backend> Value<C> {
     /// # Panics
     /// Panics unless both are indices, univariate polynomials, or vectors of them.
     pub(crate) fn value_rem(&self, other: &mut Self) -> Result<(), DivisionByZero> {
-        match (self, &other) {
-            (Value::Index(a), Value::Index(b)) => *other = Value::Index(index_rem(*a, *b)?),
-            (Value::Index(i), Value::VecIndex(_)) => {
-                other.to_vec_index_mut().par_iter_mut().try_for_each(|v| {
-                    *v = index_rem(*i, *v)?;
-                    Ok(())
-                })?;
-            }
-            (Value::VecIndex(vs), Value::Index(i)) => {
-                let remainders = vs
-                    .par_iter()
-                    .map(|v| index_rem(*v, *i))
-                    .collect::<Result<Vec<_>, _>>()?;
-                *other = Value::VecIndex(remainders.into());
-            }
-            (Value::VecIndex(vs), Value::VecIndex(_)) => {
-                other
-                    .to_vec_index_mut()
-                    .par_iter_mut()
-                    .zip(vs.par_iter())
-                    .try_for_each(|(v, i)| {
-                        *v = index_rem(*i, *v)?;
+        // A vector against anything, or anything against a vector, is element by element,
+        // in operand order.
+        match self {
+            Value::Index(a) => match &other {
+                Value::Index(b) => *other = Value::Index(index_rem(*a, *b)?),
+                Value::VecIndex(_) => {
+                    other.to_vec_index_mut().par_iter_mut().try_for_each(|v| {
+                        *v = index_rem(*a, *v)?;
                         Ok(())
                     })?;
-            }
-            (Value::Poly(a), Value::Poly(b)) => {
-                *other = Value::poly(poly_quotient(a.poly_rem(b))?);
-            }
-            // Any other vector operand: element by element, in operand order.
-            (a, b) if a.is_vec() || b.is_vec() => {
-                *other = Value::zip_elements(a, b, |x, y| x.value_rem(y))?;
-            }
-            (_, _) => panic!("Cannot do {} % {}", self, other),
+                }
+                Value::VecScalar(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Vec(_) => *other = Value::zip_elements(self, other, Value::value_rem)?,
+                Value::Scalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch("%", self, other),
+            },
+            Value::VecIndex(vs) => match &other {
+                Value::Index(i) => {
+                    let remainders = vs
+                        .par_iter()
+                        .map(|v| index_rem(*v, *i))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    *other = Value::VecIndex(remainders.into());
+                }
+                Value::VecIndex(_) => {
+                    other
+                        .to_vec_index_mut()
+                        .par_iter_mut()
+                        .zip(vs.par_iter())
+                        .try_for_each(|(v, i)| {
+                            *v = index_rem(*i, *v)?;
+                            Ok(())
+                        })?;
+                }
+                Value::Scalar(_)
+                | Value::VecScalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Vec(_)
+                | Value::Poly(_) => *other = Value::zip_elements(self, other, Value::value_rem)?,
+                Value::Record(_) | Value::Unit | Value::Bool(_) => mismatch("%", self, other),
+            },
+            Value::Poly(a) => match &other {
+                Value::Poly(b) => *other = Value::poly(poly_quotient(a.poly_rem(b))?),
+                Value::VecIndex(_)
+                | Value::VecScalar(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Vec(_) => *other = Value::zip_elements(self, other, Value::value_rem)?,
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::Record(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch("%", self, other),
+            },
+            Value::VecScalar(_)
+            | Value::VecG1(_)
+            | Value::VecG2(_)
+            | Value::VecGT(_)
+            | Value::VecG1Affine(_)
+            | Value::VecG2Affine(_)
+            | Value::Vec(_) => match &other {
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::VecIndex(_)
+                | Value::VecScalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Vec(_)
+                | Value::Poly(_) => *other = Value::zip_elements(self, other, Value::value_rem)?,
+                Value::Record(_) | Value::Unit | Value::Bool(_) => mismatch("%", self, other),
+            },
+            Value::Scalar(_)
+            | Value::G1(_)
+            | Value::G2(_)
+            | Value::GT(_)
+            | Value::G1Affine(_)
+            | Value::G2Affine(_) => match &other {
+                Value::VecIndex(_)
+                | Value::VecScalar(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Vec(_) => *other = Value::zip_elements(self, other, Value::value_rem)?,
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch("%", self, other),
+            },
+            Value::Record(_) | Value::Unit | Value::Bool(_) => mismatch("%", self, other),
         }
         Ok(())
     }
