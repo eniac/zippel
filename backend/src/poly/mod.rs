@@ -3,7 +3,6 @@
 /// Concrete polynomial encodings (dense/sparse univariate, multilinear,
 /// sparse multivariate) and the arithmetic defined over them.
 pub mod variant;
-/// Polynomials as sums of products of encoded factors.
 pub mod virtual_polynomial;
 
 /// Loops over at most this many table entries (or hypercube tails) run sequentially, larger

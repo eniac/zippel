@@ -5,13 +5,11 @@
 
 /// The arkworks backends.
 pub mod arkworks;
-/// The zkcrypto `ff`/`group` backends.
 pub mod ff_group;
 /// The hybrid backend: arkworks scalars over curve25519-dalek's Ristretto.
 pub mod hybrid;
 /// Keys: point vectors reused as operands, and what a backend keeps for them.
 pub mod keys;
-/// Placeholder group and pairing for field-only or pairing-free backends.
 pub mod nothing;
 
 pub use arkworks::{
@@ -38,8 +36,8 @@ use std::hash::Hash;
 
 /// The algebra a protocol runs over: a scalar field, two source groups over it and a
 /// pairing between them. A backend without a pairing sets `G2 = G1` and `P` to
-/// [`NoPairing`]; one with no group at all (a field-only test backend) fills both with
-/// [`NoGroup`].
+/// [`NoPairing`](nothing::NoPairing); one with no group at all (a field-only test backend) fills both with
+/// [`NoGroup`](nothing::NoGroup).
 pub trait Backend:
     Clone + Copy + Send + Sync + 'static + Eq + PartialEq + fmt::Display + fmt::Debug + Hash
 {
@@ -52,7 +50,7 @@ pub trait Backend:
     /// The pairing.
     type P: Pairing<G1 = Self::G1, G2 = Self::G2>;
     /// What this backend keeps for first-source-group points declared as a key
-    /// (see [`crate::keys`]); [`NoPreComputation`] for nothing.
+    /// (see [`keys`]); [`NoPreComputation`] for nothing.
     type G1PreComputation: PreComputation<G1Affine<Self>>;
     /// What this backend keeps for second-source-group points declared as a key.
     type G2PreComputation: PreComputation<G2Affine<Self>>;

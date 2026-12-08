@@ -37,6 +37,7 @@ cargo fmt --all -- --check                # Rust formatting
 cargo clippy --workspace --all-targets    # lints
 cargo clippy -p experiments --all-targets --features dhat  # heap-profiling code
 cargo zfmt --check examples/*/*.zippel    # Zippel formatting
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps  # doc links
 cargo test --workspace                    # tests (CI splits them across jobs)
 cargo zrunr run <name> --size NAME=VALUE  # supply every declared size
 ```

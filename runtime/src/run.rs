@@ -287,7 +287,7 @@ impl<C: Backend> MutexGraph<C> {
     /// # Panics
     ///
     /// Panics if a node is executed twice, runs without an operand (see
-    /// [`MutexGraph::evaluate`]) or, with debug assertions and no error,
+    /// `MutexGraph::evaluate`) or, with debug assertions and no error,
     /// never runs; if a transcript value cannot be serialized for the
     /// sponge, or if a mutex is poisoned.
     pub fn run_graph<Ch: Challenger<C> + Send>(

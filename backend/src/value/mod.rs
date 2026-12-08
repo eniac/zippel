@@ -44,7 +44,7 @@ use std::sync::Arc;
 /// group elements and polynomials are behind an `Arc`, and only scalars,
 /// indices and other small values are inline, so `clone()` shares data and
 /// never copies it. The runtime passes values by clone, and writes copy first
-/// when data is shared ([`Shared::to_mut`], `Arc::make_mut`). Build the
+/// when data is shared (`Shared::to_mut`, `Arc::make_mut`). Build the
 /// `Arc`-held variants with [`Value::g1`], [`Value::g1_affine`],
 /// [`Value::g2`], [`Value::g2_affine`], [`Value::gt`] and [`Value::poly`].
 #[derive(Debug, Clone)]
@@ -237,7 +237,7 @@ pub fn value_to_bytes<C: Backend>(value: &Value<C>) -> Vec<u8> {
 
 /// The canonical byte encoding of `value` as a value of type `typ`: as [`value_to_bytes`],
 /// except that the declared type, not the representation, decides: each polynomial is
-/// written in the basis its type names ([`VirtualPolynomial::write_bytes_as`]), and an index
+/// written in the basis its type names (`VirtualPolynomial::write_bytes_as`), and an index
 /// (or index vector) declared as field elements is written as field elements. The transcript
 /// absorbs every argument and message this way.
 ///

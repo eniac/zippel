@@ -43,7 +43,7 @@ impl<C: Backend> NodeState<C> {
 }
 
 /// A [`UDag`] ready to run once: each compute node carries its
-/// [`NodeState`], and the scheduling tables are precomputed.
+/// `NodeState`, and the scheduling tables are precomputed.
 ///
 /// The jobs of one `rayon::scope` drive it concurrently (see
 /// [`MutexGraph::run_graph`]). A node refuses to run twice, so a
@@ -64,7 +64,7 @@ pub struct MutexGraph<C: Backend> {
 
 impl<C: Backend> MutexGraph<C> {
     /// Wrap a scheduled DAG for execution: give every compute node a fresh
-    /// [`NodeState`] and compute the scheduling tables.
+    /// `NodeState` and compute the scheduling tables.
     ///
     /// # Panics
     ///

@@ -166,7 +166,7 @@ impl Group for ArkFrRistrettoPoint {
 
 /// The hybrid backend's precomputation for first-source-group points: dalek's per-point lookup
 /// tables (64 points each) for MSMs over the whole vector. Measured faster than dalek's
-/// Pippenger only up to [`MSM_TABLES_MAX_POINTS`] points on the reference host: about 16%
+/// Pippenger only up to `MSM_TABLES_MAX_POINTS` points on the reference host: about 16%
 /// at 512, none at 1024, slower above as the tables leave the cache.
 pub struct RistrettoMsmTables {
     tables: VartimeRistrettoPrecomputation,
@@ -213,7 +213,7 @@ impl RistrettoMsmTables {
 }
 
 /// Ristretto255 from curve25519-dalek with arkworks' Curve25519 scalar field: the group
-/// libspartan uses, with [`ArkCurve25519`]'s field arithmetic. No pairing.
+/// libspartan uses, with [`ArkCurve25519`](super::ArkCurve25519)'s field arithmetic. No pairing.
 #[derive(Clone, Debug, Copy, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct ArkFrRistretto {}
 

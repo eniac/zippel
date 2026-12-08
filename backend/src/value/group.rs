@@ -244,11 +244,11 @@ impl<C: Backend> Value<C> {
         other
     }
 
-    /// Owning form of [`Value::value_pair`]: consumes both operands and returns the
+    /// Owning form of `Value::value_pair`: consumes both operands and returns the
     /// target group result.
     ///
     /// # Panics
-    /// Panics under the same conditions as [`Value::value_pair`].
+    /// Panics under the same conditions as `Value::value_pair`.
     #[inline]
     pub fn pair(self, other: Self) -> Self {
         let mut other = other;

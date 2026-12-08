@@ -210,7 +210,7 @@ impl<F: Field> VirtualPolynomial<F> {
     /// Whether `self` and `other` are the same polynomial, whatever their storage (dense or
     /// sparse tables, coefficient or evaluation form): their difference normalizes to zero. The
     /// language's `==` on polynomials; for true multivariate polynomials that multiplies the
-    /// difference out ([`Self::expand`]).
+    /// difference out (`Self::expand`).
     pub fn same_polynomial(&self, other: &Self) -> bool {
         self.num_vars == other.num_vars && self.poly_sub(other).normalize().is_zero()
     }
@@ -377,10 +377,10 @@ impl<F: Field> VirtualPolynomial<F> {
     /// This polynomial as one [`PolyVariant`], its canonical form for what it is:
     /// - a lone factor is itself, borrowed;
     /// - with no factor, or in no variables, its value as a constant;
-    /// - a sum of multilinear extensions ([`Shape::MleSum`]): one table;
+    /// - a sum of multilinear extensions (`Shape::MleSum`): one table;
     /// - in one variable: univariate coefficients ([`Self::to_univariate`]);
     /// - otherwise, a true multivariate polynomial (products of tables, multivariate factors,
-    ///   mixes): its monomials ([`Self::expand`]).
+    ///   mixes): its monomials (`Self::expand`).
     pub fn normalize(&self) -> Cow<'_, PolyVariant<F>> {
         if let [(coeff, factors)] = self.products.as_slice()
             && coeff.is_one()
@@ -402,7 +402,7 @@ impl<F: Field> VirtualPolynomial<F> {
 
     /// A one-variable polynomial as univariate coefficients: each distinct factor converted
     /// once ([`PolyVariant::to_univariate`]), each product multiplied out once (long ones in
-    /// evaluation form, see [`DenseUni::sum_of_products`]).
+    /// evaluation form, see `DenseUni::sum_of_products`).
     ///
     /// # Panics
     /// Panics unless this polynomial has one variable.
@@ -438,7 +438,7 @@ impl<F: Field> VirtualPolynomial<F> {
     /// - `Uni(d)`: univariate factors only, each product of degree at most `d`;
     /// - `Mle(n)`: `n`-variable multilinear factors, at most one per product;
     /// - `General(n, d)`: `n`-variable factors (in one variable, univariate ones too), each
-    ///   product of degree at most `d` in each variable ([`Self::degree_bound`]).
+    ///   product of degree at most `d` in each variable (`Self::degree_bound`).
     ///
     /// Any other type gives `false`.
     pub fn conforms_to(&self, typ: &crate::ATyp) -> bool {

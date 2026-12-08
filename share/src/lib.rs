@@ -9,7 +9,6 @@
 mod context;
 /// Assertion and unwrapping macros used across the workspace test suites.
 pub mod macros;
-/// Launch an external program so that it dies with the process that launched it.
 pub mod process;
 /// Grow the stack on demand in recursive passes.
 pub mod stack;

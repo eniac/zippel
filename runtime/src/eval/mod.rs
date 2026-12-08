@@ -483,7 +483,7 @@ fn is_vector_value<C: Backend>(v: &Value<C>) -> bool {
 }
 
 /// Where `Op::Random` (and, outside a run, `Op::Challenge`) draws from: any RNG,
-/// or [`PureBody`] where nothing may sample.
+/// or `PureBody` where nothing may sample.
 pub trait Sampler<C: Backend> {
     /// A uniformly random value of type `typ`, resampled while `exclusion`
     /// excludes it.

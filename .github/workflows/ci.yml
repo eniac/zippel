@@ -55,6 +55,12 @@ jobs:
       - name: cargo clippy (experiments, dhat feature)
         run: cargo clippy --locked -p experiments --all-targets --features dhat
 
+      # Doc comments link to items; a broken or private link fails here.
+      - name: cargo doc
+        run: cargo doc --locked --workspace --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+
       - name: zippel-fmt --check examples
         run: cargo run --locked -p fmt --bin zippel-fmt -- --check examples/*/*.zippel
 
