@@ -313,7 +313,7 @@ impl TypeError {
 // ── Conversion to diagnostics ─────────────────────────────────────────
 
 /// Anchored at the innermost located expression, headed by the error's message, with labels
-/// from [`primary_label`] and [`decorate`]. Every type error is located where it is raised
+/// from `primary_label` and `decorate`. Every type error is located where it is raised
 /// (inference locates each at the node it fails on).
 impl From<&TypeError> for Diagnostic {
     fn from(e: &TypeError) -> Self {

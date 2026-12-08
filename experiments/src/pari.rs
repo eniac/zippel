@@ -777,11 +777,7 @@ mod cross_tests {
                     ];
                     assert!(
                         verifier
-                            .verify_with(
-                                native.clone(),
-                                crate::lend(&inputs),
-                                &mut challenges()
-                            )
+                            .verify_with(native.clone(), crate::lend(&inputs), &mut challenges())
                             .unwrap(),
                         "K = {k}: Zippel rejects the native proof"
                     );

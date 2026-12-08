@@ -85,7 +85,6 @@ impl Challenges {
 }
 
 impl<const BYTES: usize> Challenges<BYTES> {
-
     /// The bytes of the next challenge.
     #[must_use]
     pub fn next_bytes(&mut self) -> [u8; BYTES] {

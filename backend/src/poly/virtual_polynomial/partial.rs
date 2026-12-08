@@ -115,7 +115,7 @@ impl<F: Field> VirtualPolynomial<F> {
     /// variables.
     ///
     /// Encoding: a constant stays a constant; a sum of multilinear extensions
-    /// ([`Shape::MleSum`]) is a multilinear extension, each table summed by its kept bits;
+    /// (`Shape::MleSum`) is a multilinear extension, each table summed by its kept bits;
     /// with one variable kept, anything else is univariate coefficients (products of
     /// multilinear factors summed pair by pair of table entries, other polynomials evaluated
     /// at `t = 0..=degree` and interpolated); otherwise the sum of the restrictions.

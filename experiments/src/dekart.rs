@@ -60,7 +60,7 @@ pub mod shared {
         pub srs: Srs,
         /// n values, each < 2^ell.
         pub values: Vec<u64>,
-        /// Statement: com_f = Σ_i z_i·[ℓ_i(τ)]_1 + ρ·[ξ]_1 (with f(ω^0) = 0).
+        /// Statement: com_f = Σ_i z_i·\[ℓ_i(τ)\]_1 + ρ·\[ξ\]_1 (with f(ω^0) = 0).
         pub rho: Fr,
         pub com_f: G1Affine,
     }

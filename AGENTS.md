@@ -115,10 +115,11 @@ cargo fmt --all -- --check              # Rust formatting
 cargo clippy --workspace --all-targets  # lints
 cargo clippy -p experiments --all-targets --features dhat  # lints the heap-profiling code
 cargo zfmt --check examples/*/*.zippel  # .zippel formatting (--write to reformat)
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps  # broken doc links
 ```
 
 `zrun`, `zrunr`, `zcheck`, and `zfmt` are aliases in `.cargo/config.toml` (e.g.
-`zcheck` = `run -q -p check --bin zippel-check --`). The last four commands plus
+`zcheck` = `run -q -p check --bin zippel-check --`). The last five commands plus
 `cargo test --workspace` and every example with
 `cargo zrunr run <name> --size NAME=VALUE ...` are what CI runs
 (`.github/workflows/ci.yml`: one lint job, three test jobs, one examples job;

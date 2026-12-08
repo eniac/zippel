@@ -21,7 +21,6 @@
 #![warn(clippy::tests_outside_test_module)]
 /// The `Field`, `Group` and `Pairing` traits a backend implements.
 pub mod algebra;
-/// The `Backend` trait, keys, and the backends Zippel ships.
 pub mod backends;
 /// The IR: typed operations and their types.
 pub mod ir;
