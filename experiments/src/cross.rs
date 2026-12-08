@@ -1,11 +1,13 @@
 //! Cross-verification against native baselines (see `docs/CROSS_VERIFY_PLAN.md`).
 //!
-//! Cross-tests supply the same seeded [`Challenges`] sequence to both
-//! implementations. Zippel accepts it as a [`Challenger`], and Spartan accepts it
-//! through its native `ProofTranscript` traits. Other vendored transcripts draw
-//! from `Challenges::default()` under `cfg(test)`. Benchmarks and Spartan's
-//! ordinary native tests keep their real Fiat–Shamir transcripts. These fixed
-//! challenges check proof arithmetic and conversion, not transcript binding.
+//! Both sides of a cross-test draw the same fixed [`Challenges`] sequence. Zippel takes
+//! it as a [`Challenger`]. A native that takes its sponge as a parameter takes it
+//! directly, and libspartan takes it through its `ProofTranscript` trait. The other
+//! vendored baselines get it from a transcript stand-in that test builds put in place
+//! of their own ([`FixedChallengeTranscript`] for merlin,
+//! [`FixedChallengeBlake2bTranscript`] for Dory; see [`crate::upstream`]). Benchmarks
+//! keep the real transcripts. Fixed challenges check proof arithmetic and conversion,
+//! not transcript binding.
 
 use backend::{Backend, Field, Value};
 use lang::id::Tid;
@@ -14,16 +16,6 @@ use share::Ctx;
 use std::path::PathBuf;
 use zippel::runtime::Challenger;
 use zippel::{CompileOptions, CompiledProver, CompiledVerifier, ParsedSource};
-
-impl<G: ark_ec::CurveGroup> crate::upstream::ark_spartan::transcript::ProofTranscript<G>
-    for Challenges
-{
-    fn append_message(&mut self, _: &'static [u8], _: &[u8]) {}
-
-    fn challenge_scalar(&mut self, _: &'static [u8]) -> G::ScalarField {
-        self.next_scalar()
-    }
-}
 
 impl crate::upstream::libspartan::transcript::ProofTranscript for Challenges {
     fn append_message(&mut self, _: &'static [u8], _: &[u8]) {}
@@ -69,11 +61,15 @@ pub fn compile<C: Backend>(
     )
 }
 
-/// A seeded challenge sequence. Each challenge is 64 bytes reduced modulo the field
-/// order, so every field implementation gets the same element.
+/// A seeded challenge sequence. Each challenge is the next `BYTES` bytes reduced modulo
+/// the field order, so every field implementation gets the same element. `BYTES` is what
+/// the native's transcript squeezes per challenge: 64 for most, 24 for PARI, which
+/// reduces its own 24 bytes from [`FixedChallengeTranscript`].
 #[derive(Clone)]
-pub struct Challenges(StdRng);
+pub struct Challenges<const BYTES: usize = 64>(StdRng);
 
+/// The constructors make 64-byte sequences only, so `Challenges::seeded(..)` needs no
+/// annotation; [`Self::squeezing`] changes the width.
 impl Challenges {
     /// The sequence for `seed`.
     #[must_use]
@@ -81,17 +77,79 @@ impl Challenges {
         Self(StdRng::seed_from_u64(seed))
     }
 
+    /// The same sequence, drawing `B` bytes per challenge.
+    #[must_use]
+    pub fn squeezing<const B: usize>(self) -> Challenges<B> {
+        Challenges(self.0)
+    }
+}
+
+impl<const BYTES: usize> Challenges<BYTES> {
+
     /// The bytes of the next challenge.
     #[must_use]
-    pub fn next_bytes(&mut self) -> [u8; 64] {
-        let mut bytes = [0; 64];
+    pub fn next_bytes(&mut self) -> [u8; BYTES] {
+        let mut bytes = [0; BYTES];
         self.0.fill_bytes(&mut bytes);
         bytes
+    }
+
+    /// Fills `dest` with the next bytes of the sequence: a `BYTES`-byte request is exactly
+    /// [`Self::next_bytes`].
+    fn fill(&mut self, dest: &mut [u8]) {
+        self.0.fill_bytes(dest);
     }
 
     /// The next challenge, in an arkworks field.
     pub fn next_scalar<F: ark_ff::PrimeField>(&mut self) -> F {
         F::from_le_bytes_mod_order(&self.next_bytes())
+    }
+}
+
+/// What the vendored baselines' merlin `Transcript` is in test builds (see
+/// [`crate::upstream::fiat_shamir`]): merlin's methods, with messages ignored and every
+/// challenge drawn from a fresh [`Challenges::default`] sequence.
+#[derive(Clone)]
+pub struct FixedChallengeTranscript(Challenges);
+
+impl FixedChallengeTranscript {
+    /// A transcript at the start of the sequence; the label is ignored.
+    #[must_use]
+    pub fn new(_label: &'static [u8]) -> Self {
+        Self(Challenges::default())
+    }
+
+    /// Ignored: the challenges do not depend on the messages.
+    pub fn append_message(&mut self, _label: &'static [u8], _message: &[u8]) {}
+
+    /// Ignored: the challenges do not depend on the messages.
+    pub fn append_u64(&mut self, _label: &'static [u8], _x: u64) {}
+
+    /// The next `dest.len()` bytes of the sequence.
+    pub fn challenge_bytes(&mut self, _label: &'static [u8], dest: &mut [u8]) {
+        self.0.fill(dest);
+    }
+}
+
+/// What the Dory port's `Blake2bTranscript` is in test builds (see
+/// [`crate::upstream::dory`]): its methods, with messages ignored and every challenge
+/// drawn from a fresh [`Challenges::default`] sequence.
+#[derive(Clone)]
+pub struct FixedChallengeBlake2bTranscript(Challenges);
+
+impl FixedChallengeBlake2bTranscript {
+    /// A transcript at the start of the sequence; the label is ignored.
+    #[must_use]
+    pub fn new(_domain_label: &[u8]) -> Self {
+        Self(Challenges::default())
+    }
+
+    /// Ignored: the challenges do not depend on the messages.
+    pub fn append_serde<S: ark_serialize::CanonicalSerialize>(&mut self, _label: &[u8], _s: &S) {}
+
+    /// The next challenge.
+    pub fn challenge_scalar(&mut self, _label: &[u8]) -> ark_bls12_381::Fr {
+        self.0.next_scalar()
     }
 }
 
@@ -103,7 +161,7 @@ impl Default for Challenges {
 }
 
 /// Zippel's absorbed values are ignored: the challenges are fixed.
-impl<C: Backend> Challenger<C> for Challenges {
+impl<C: Backend, const BYTES: usize> Challenger<C> for Challenges<BYTES> {
     fn instance(&mut self, _: &Value<C>, _: &backend::ATyp) {}
 
     fn message(&mut self, _: &Value<C>, _: &backend::ATyp) {}

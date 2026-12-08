@@ -31,7 +31,7 @@ use ark_ff::PrimeField;
 use ark_serialize::*;
 use core::cmp::max;
 use errors::{ProofVerifyError, R1CSError};
-use merlin::Transcript;
+use crate::upstream::fiat_shamir::Transcript; // upstream: use merlin::Transcript;
 use r1csinstance::{
   R1CSCommitment, R1CSCommitmentGens, R1CSDecommitment, R1CSEvalProof, R1CSInstance,
 };
@@ -321,14 +321,14 @@ impl<G: CurveGroup> SNARK<G> {
     vars: VarsAssignment<G::ScalarField>,
     inputs: &InputsAssignment<G::ScalarField>,
     gens: &SNARKGens<G>,
-    transcript: &mut impl ProofTranscript<G>,
+    transcript: &mut Transcript,
   ) -> Self {
     let timer_prove = Timer::new("SNARK::prove");
 
     // we create a Transcript object seeded with a random F
     // to aid the prover produce its randomness
     let mut random_tape = RandomTape::<G>::new(b"proof");
-    <_ as ProofTranscript<G>>::append_protocol_name(
+    <Transcript as ProofTranscript<G>>::append_protocol_name(
       transcript,
       SNARK::<G>::protocol_name(),
     );
@@ -370,9 +370,9 @@ impl<G: CurveGroup> SNARK<G> {
     let timer_eval = Timer::new("eval_sparse_polys");
     let inst_evals = {
       let (Ar, Br, Cr) = inst.inst.evaluate(&rx, &ry);
-      <_ as ProofTranscript<G>>::append_scalar(transcript, b"Ar_claim", &Ar);
-      <_ as ProofTranscript<G>>::append_scalar(transcript, b"Ar_claim", &Br);
-      <_ as ProofTranscript<G>>::append_scalar(transcript, b"Ar_claim", &Cr);
+      <Transcript as ProofTranscript<G>>::append_scalar(transcript, b"Ar_claim", &Ar);
+      <Transcript as ProofTranscript<G>>::append_scalar(transcript, b"Ar_claim", &Br);
+      <Transcript as ProofTranscript<G>>::append_scalar(transcript, b"Ar_claim", &Cr);
       (Ar, Br, Cr)
     };
     timer_eval.stop();
@@ -408,11 +408,11 @@ impl<G: CurveGroup> SNARK<G> {
     &self,
     comm: &ComputationCommitment<G>,
     input: &InputsAssignment<G::ScalarField>,
-    transcript: &mut impl ProofTranscript<G>,
+    transcript: &mut Transcript,
     gens: &SNARKGens<G>,
   ) -> Result<(), ProofVerifyError> {
     let timer_verify = Timer::new("SNARK::verify");
-    <_ as ProofTranscript<G>>::append_protocol_name(
+    <Transcript as ProofTranscript<G>>::append_protocol_name(
       transcript,
       SNARK::<G>::protocol_name(),
     );
@@ -434,9 +434,9 @@ impl<G: CurveGroup> SNARK<G> {
 
     let timer_eval_proof = Timer::new("verify_eval_proof");
     let (Ar, Br, Cr) = &self.inst_evals;
-    <_ as ProofTranscript<G>>::append_scalar(transcript, b"Ar_claim", Ar);
-    <_ as ProofTranscript<G>>::append_scalar(transcript, b"Ar_claim", Br);
-    <_ as ProofTranscript<G>>::append_scalar(transcript, b"Ar_claim", Cr);
+    <Transcript as ProofTranscript<G>>::append_scalar(transcript, b"Ar_claim", Ar);
+    <Transcript as ProofTranscript<G>>::append_scalar(transcript, b"Ar_claim", Br);
+    <Transcript as ProofTranscript<G>>::append_scalar(transcript, b"Ar_claim", Cr);
     self.r1cs_eval_proof.verify(
       &comm.comm,
       &rx,
@@ -490,14 +490,14 @@ impl<G: CurveGroup> NIZK<G> {
     vars: VarsAssignment<G::ScalarField>,
     input: &InputsAssignment<G::ScalarField>,
     gens: &NIZKGens<G>,
-    transcript: &mut impl ProofTranscript<G>,
+    transcript: &mut Transcript,
   ) -> Self {
     let timer_prove = Timer::new("NIZK::prove");
     // we create a Transcript object seeded with a random F
     // to aid the prover produce its randomness
     let mut random_tape = RandomTape::new(b"proof");
 
-    <_ as ProofTranscript<G>>::append_protocol_name(
+    <Transcript as ProofTranscript<G>>::append_protocol_name(
       transcript,
       NIZK::<G>::protocol_name(),
     );
@@ -545,12 +545,12 @@ impl<G: CurveGroup> NIZK<G> {
     &self,
     inst: &Instance<G::ScalarField>,
     input: &InputsAssignment<G::ScalarField>,
-    transcript: &mut impl ProofTranscript<G>,
+    transcript: &mut Transcript,
     gens: &NIZKGens<G>,
   ) -> Result<(), ProofVerifyError> {
     let timer_verify = Timer::new("NIZK::verify");
 
-    <_ as ProofTranscript<G>>::append_protocol_name(
+    <Transcript as ProofTranscript<G>>::append_protocol_name(
       transcript,
       NIZK::<G>::protocol_name(),
     );

@@ -11,7 +11,7 @@ use ark_ff::{Field, PrimeField};
 use ark_serialize::*;
 use ark_std::One;
 use core::iter;
-use merlin::Transcript;
+use crate::upstream::fiat_shamir::Transcript; // upstream: use merlin::Transcript;
 
 #[derive(Debug, CanonicalSerialize, CanonicalDeserialize)]
 pub struct BulletReductionProof<G: CurveGroup> {
@@ -31,7 +31,7 @@ impl<G: CurveGroup> BulletReductionProof<G> {
   /// The lengths of the vectors must all be the same, and must all be
   /// either 0 or a power of 2.
   pub fn prove(
-    transcript: &mut impl ProofTranscript<G>,
+    transcript: &mut Transcript,
     Q: &G,
     G_vec: &[G],
     H: &G,
@@ -110,10 +110,10 @@ impl<G: CurveGroup> BulletReductionProof<G> {
 
       let R = <G as VariableBaseMSM>::msm_bigint(bases.as_ref(), scalars.as_ref());
 
-      <_ as ProofTranscript<G>>::append_point(transcript, b"L", &L);
-      <_ as ProofTranscript<G>>::append_point(transcript, b"R", &R);
+      <Transcript as ProofTranscript<G>>::append_point(transcript, b"L", &L);
+      <Transcript as ProofTranscript<G>>::append_point(transcript, b"R", &R);
 
-      let u = <_ as ProofTranscript<G>>::challenge_scalar(transcript, b"u");
+      let u = <Transcript as ProofTranscript<G>>::challenge_scalar(transcript, b"u");
 
       let u_inv = u.inverse().unwrap();
 
@@ -153,7 +153,7 @@ impl<G: CurveGroup> BulletReductionProof<G> {
   fn verification_scalars(
     &self,
     n: usize,
-    transcript: &mut impl ProofTranscript<G>,
+    transcript: &mut Transcript,
   ) -> Result<
     (
       Vec<G::ScalarField>,
@@ -175,9 +175,9 @@ impl<G: CurveGroup> BulletReductionProof<G> {
     // 1. Recompute x_k,...,x_1 based on the proof transcript
     let mut challenges = Vec::with_capacity(lg_n);
     for (L, R) in self.L_vec.iter().zip(self.R_vec.iter()) {
-      <_ as ProofTranscript<G>>::append_point(transcript, b"L", L);
-      <_ as ProofTranscript<G>>::append_point(transcript, b"R", R);
-      challenges.push(<_ as ProofTranscript<G>>::challenge_scalar(
+      <Transcript as ProofTranscript<G>>::append_point(transcript, b"L", L);
+      <Transcript as ProofTranscript<G>>::append_point(transcript, b"R", R);
+      challenges.push(<Transcript as ProofTranscript<G>>::challenge_scalar(
         transcript, b"u",
       ));
     }
@@ -221,7 +221,7 @@ impl<G: CurveGroup> BulletReductionProof<G> {
     &self,
     n: usize,
     a: &[G::ScalarField],
-    transcript: &mut impl ProofTranscript<G>,
+    transcript: &mut Transcript,
     Gamma: &G,
     G: &[G],
   ) -> Result<(G, G, G::ScalarField), ProofVerifyError> {

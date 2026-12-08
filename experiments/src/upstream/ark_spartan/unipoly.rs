@@ -3,7 +3,7 @@ use super::transcript::{AppendToTranscript, ProofTranscript};
 use ark_ec::CurveGroup;
 use ark_ff::PrimeField;
 use ark_serialize::*;
-use merlin::Transcript;
+use crate::upstream::fiat_shamir::Transcript; // upstream: use merlin::Transcript;
 
 // ax^2 + bx + c stored as vec![c,b,a]
 // ax^3 + bx^2 + cx + d stored as vec![d,c,b,a]
@@ -114,10 +114,10 @@ impl<F: PrimeField> CompressedUniPoly<F> {
 }
 
 impl<G: CurveGroup> AppendToTranscript<G> for UniPoly<G::ScalarField> {
-  fn append_to_transcript(&self, label: &'static [u8], transcript: &mut impl ProofTranscript<G>) {
+  fn append_to_transcript(&self, label: &'static [u8], transcript: &mut Transcript) {
     transcript.append_message(label, b"UniPoly_begin");
     for i in 0..self.coeffs.len() {
-      <_ as ProofTranscript<G>>::append_scalar(transcript, b"coeff", &self.coeffs[i]);
+      <Transcript as ProofTranscript<G>>::append_scalar(transcript, b"coeff", &self.coeffs[i]);
     }
     transcript.append_message(label, b"UniPoly_end");
   }

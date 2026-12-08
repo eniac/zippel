@@ -4,7 +4,7 @@ use super::transcript::ProofTranscript;
 use ark_ec::CurveGroup;
 use ark_ff::UniformRand;
 use ark_std::test_rng;
-use merlin::Transcript;
+use crate::upstream::fiat_shamir::Transcript; // upstream: use merlin::Transcript;
 
 pub struct RandomTape<G> {
   tape: Transcript,

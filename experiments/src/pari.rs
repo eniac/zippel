@@ -674,6 +674,12 @@ mod cross_tests {
     use ark_std::rand::{SeedableRng, rngs::StdRng};
     use backend::{ArkBls12_381, Value};
 
+    /// The fixed challenges as PARI draws them: its transcript squeezes 24 bytes per
+    /// challenge.
+    fn challenges() -> Challenges<24> {
+        Challenges::default().squeezing()
+    }
+
     type V = Value<ArkBls12_381>;
 
     fn g1(v: &V) -> G1Affine {
@@ -774,7 +780,7 @@ mod cross_tests {
                             .verify_with(
                                 native.clone(),
                                 crate::lend(&inputs),
-                                &mut Challenges::default()
+                                &mut challenges()
                             )
                             .unwrap(),
                         "K = {k}: Zippel rejects the native proof"
@@ -783,14 +789,14 @@ mod cross_tests {
                     wrong[1] = Value::Scalar(scalar(&wrong[1]) + Fr::one());
                     assert!(
                         !verifier
-                            .verify_with(wrong, crate::lend(&inputs), &mut Challenges::default())
+                            .verify_with(wrong, crate::lend(&inputs), &mut challenges())
                             .unwrap(),
                         "K = {k}: Zippel accepts a wrong v_a"
                     );
                 }
                 Direction::ZippelToNative => {
                     let ours = prover
-                        .prove_with(crate::lend(&inputs), &mut Challenges::default())
+                        .prove_with(crate::lend(&inputs), &mut challenges())
                         .unwrap();
                     assert_eq!(ours.len(), 4, "K = {k}: Zippel's message count");
                     let proof = Proof {

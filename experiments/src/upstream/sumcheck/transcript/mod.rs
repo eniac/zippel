@@ -14,7 +14,7 @@ pub use errors::TranscriptError;
 
 use ark_ff::PrimeField;
 use ark_serialize::CanonicalSerialize;
-use merlin::Transcript;
+use crate::upstream::fiat_shamir::Transcript; // upstream: use merlin::Transcript;
 use std::marker::PhantomData;
 
 /// An IOP transcript consists of a Merlin transcript and a flag `is_empty` to
@@ -30,10 +30,6 @@ use std::marker::PhantomData;
 pub struct IOPTranscript<F: PrimeField> {
     transcript: Transcript,
     is_empty: bool,
-    /// Not upstream: in test builds, challenges come from `Challenges::default()`
-    /// instead of the hash, for cross-verification against Zippel.
-    #[cfg(test)]
-    challenges: crate::cross::Challenges,
     #[doc(hidden)]
     phantom: PhantomData<F>,
 }
@@ -45,8 +41,6 @@ impl<F: PrimeField> IOPTranscript<F> {
         Self {
             transcript: Transcript::new(label),
             is_empty: true,
-            #[cfg(test)]
-            challenges: crate::cross::Challenges::default(),
             phantom: PhantomData,
         }
     }
@@ -93,14 +87,9 @@ impl<F: PrimeField> IOPTranscript<F> {
             ));
         }
 
-        #[cfg(test)]
-        let challenge = self.challenges.next_scalar();
-        #[cfg(not(test))]
-        let challenge = {
-            let mut buf = [0u8; 64];
-            self.transcript.challenge_bytes(label, &mut buf);
-            F::from_le_bytes_mod_order(&buf)
-        };
+        let mut buf = [0u8; 64];
+        self.transcript.challenge_bytes(label, &mut buf);
+        let challenge = F::from_le_bytes_mod_order(&buf);
         self.append_serializable_element(label, &challenge)?;
         Ok(challenge)
     }

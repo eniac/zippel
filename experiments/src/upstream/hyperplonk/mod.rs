@@ -13,9 +13,7 @@
 //!     free functions, since only the multilinear-KZG instantiation is used.
 //!   - Errors collapse into `PolyIOPErrors`; timers are dropped.
 //!   - `prove`/`verify` take the transcript as an argument (upstream builds
-//!     `IOPTranscript::new(b"hyperplonk")` inside), and the transcript has a
-//!     test-only replay hook, so a proof can be recomputed under another
-//!     implementation's challenges.
+//!     `IOPTranscript::new(b"hyperplonk")` inside).
 //!   - `MockCircuit::new` takes an rng instead of `test_rng()`.
 //!   - SRS generation uses arkworks 0.6's `batch_mul` in place of 0.4's
 //!     `FixedBase` tables.
