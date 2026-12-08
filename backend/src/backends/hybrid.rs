@@ -2,7 +2,7 @@
 //! scalar field, so polynomial arithmetic stays in arkworks and only group operations
 //! use dalek; and its key, dalek's MSM tables.
 
-use super::{Backend, G1Points, Key, Keyed, NoKey};
+use super::{Backend, G1Points, NoPreComputation, PreComputation};
 use crate::algebra::Group;
 use crate::backends::nothing::NoPairing;
 use ark_ff::{PrimeField, UniformRand};
@@ -164,28 +164,35 @@ impl Group for ArkFrRistrettoPoint {
     }
 }
 
-/// The hybrid backend's key for first-source-group points: dalek's per-point lookup
+/// The hybrid backend's precomputation for first-source-group points: dalek's per-point lookup
 /// tables (64 points each) for MSMs over the whole vector. Measured faster than dalek's
-/// Pippenger only up to [`MSM_KEY_MAX_POINTS`] points on the reference host: about 16%
+/// Pippenger only up to [`MSM_TABLES_MAX_POINTS`] points on the reference host: about 16%
 /// at 512, none at 1024, slower above as the tables leave the cache.
-pub struct RistrettoMsmKey {
+pub struct RistrettoMsmTables {
     tables: VartimeRistrettoPrecomputation,
     len: usize,
 }
 
-/// The most points a [`RistrettoMsmKey`] is kept for.
-const MSM_KEY_MAX_POINTS: usize = 512;
+/// The most points a [`RistrettoMsmTables`] is kept for.
+const MSM_TABLES_MAX_POINTS: usize = 512;
 
-impl Key<ArkFrRistrettoPoint> for RistrettoMsmKey {
+impl PreComputation<ArkFrRistrettoPoint> for RistrettoMsmTables {
+    type View<'a> = &'a Self;
+
     fn prepare(points: &[ArkFrRistrettoPoint]) -> Option<Self> {
-        (points.len() <= MSM_KEY_MAX_POINTS).then(|| RistrettoMsmKey {
+        (points.len() <= MSM_TABLES_MAX_POINTS).then(|| RistrettoMsmTables {
             tables: VartimeRistrettoPrecomputation::new(points.iter().map(|p| p.0)),
             len: points.len(),
         })
     }
+
+    /// The tables, for the whole vector only: they answer MSMs over all their points.
+    fn view(&self, range: std::ops::Range<usize>) -> Option<&Self> {
+        (range == (0..self.len)).then_some(self)
+    }
 }
 
-impl RistrettoMsmKey {
+impl RistrettoMsmTables {
     /// `Σ scalars[i]·points[i]` over every point the tables were built for.
     ///
     /// # Panics
@@ -218,19 +225,19 @@ impl fmt::Display for ArkFrRistretto {
 
 impl Backend for ArkFrRistretto {
     type Analysis = Self;
-    type G1Key = RistrettoMsmKey;
-    type G2Key = NoKey;
+    type G1PreComputation = RistrettoMsmTables;
+    type G2PreComputation = NoPreComputation;
     type F = ark_curve25519::Fr;
     type G1 = ArkFrRistrettoPoint;
     type G2 = ArkFrRistrettoPoint;
     type P = NoPairing<ArkFrRistrettoPoint>;
     const HAS_PAIRING: bool = false;
 
-    /// By the key's tables when the operand is the whole vector they describe.
+    /// By the precomputed tables when they serve the operand (see [`RistrettoMsmTables`]).
     fn msm_g1(points: &G1Points<Self>, scalars: &[ark_curve25519::Fr]) -> ArkFrRistrettoPoint {
-        match points.key() {
-            Some(Keyed { key, view: None }) => key.msm(scalars),
-            _ => ArkFrRistrettoPoint::msm(points, scalars),
+        match points.precomputed() {
+            Some(tables) => tables.msm(scalars),
+            None => ArkFrRistrettoPoint::msm(points, scalars),
         }
     }
 }

@@ -27,11 +27,11 @@ fn point_group<C: Backend>(v: &Value<C>) -> PointGroup {
     }
 }
 
-/// Whether `v` is a point vector with a key.
-fn has_key<C: Backend>(v: &Value<C>) -> bool {
+/// Whether `v` is a point vector its key's precomputation serves.
+fn is_precomputed<C: Backend>(v: &Value<C>) -> bool {
     match v {
-        Value::VecG1Affine(a) => a.key().is_some(),
-        Value::VecG2Affine(a) => a.key().is_some(),
+        Value::VecG1Affine(a) => a.precomputed().is_some(),
+        Value::VecG2Affine(a) => a.precomputed().is_some(),
         _ => false,
     }
 }
@@ -222,7 +222,7 @@ impl<C: Backend> Value<C> {
     pub fn concat(self, r: &mut Self) {
         // Points of one group, one side a vector with a key, concatenate through the key
         // type, which keeps what of the keys still applies (`Points::concat`).
-        if has_key(&self) || has_key(r) {
+        if is_precomputed(&self) || is_precomputed(r) {
             match (point_group(&self), point_group(r)) {
                 (PointGroup::G1, PointGroup::G1) => {
                     *r = Value::VecG1Affine(g1_points(&self).concat(&g1_points(r)));

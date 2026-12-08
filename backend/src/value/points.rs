@@ -2,7 +2,7 @@
 //! harness declares reused (see [`crate::backends::keys`]). A vector value is its points;
 //! only the backend's bulk operations read the key.
 
-use crate::backends::keys::{Key, KeySide, Keyed};
+use crate::backends::keys::{PreComputation, Side};
 use crate::value::shared::Shared;
 use rayon::prelude::*;
 use std::fmt;
@@ -29,15 +29,6 @@ impl<T, K> Points<T, K> {
             points: Shared::from(points),
             key,
         }
-    }
-
-    /// The key, and the part of its buffer this vector views.
-    #[must_use]
-    pub fn key(&self) -> Option<Keyed<'_, K>> {
-        self.key.as_deref().map(|key| Keyed {
-            key,
-            view: self.points.range(),
-        })
     }
 
     /// A view of `range` (relative to this view), sharing the buffer and its key.
@@ -90,22 +81,33 @@ impl<T: Clone + Send + Sync, K> Points<T, K> {
     }
 }
 
-impl<T: Clone + Send + Sync, K: Key<T>> Points<T, K> {
-    /// `self` followed by `other`. When either has a key, the result has what the key type
-    /// keeps of the two for the concatenation ([`Key::concat`]).
+impl<T, K: PreComputation<T>> Points<T, K> {
+    /// What of the key's precomputation serves the points this vector views, if any.
+    #[must_use]
+    pub fn precomputed(&self) -> Option<K::View<'_>> {
+        let range = self.points.range().unwrap_or(0..self.len());
+        self.key.as_deref()?.view(range)
+    }
+
+    /// This vector as a side of a concatenation: what serves its points, or the points.
+    fn side(&self) -> Side<'_, K, T> {
+        self.precomputed()
+            .map_or(Side::Points(self), Side::PreComputed)
+    }
+}
+
+impl<T: Clone + Send + Sync, K: PreComputation<T>> Points<T, K> {
+    /// `self` followed by `other`. When a precomputation serves either, the result has
+    /// what the precomputation type keeps of the two ([`PreComputation::concat`]).
     #[must_use]
     pub fn concat(&self, other: &Self) -> Self {
         let points: Vec<T> = self.iter().chain(other.iter()).cloned().collect();
-        if self.key.is_none() && other.key.is_none() {
+        let (left, right) = (self.side(), other.side());
+        if matches!((&left, &right), (Side::Points(_), Side::Points(_))) {
             return points.into();
         }
-        let key = K::concat(self.side(), other.side());
+        let key = K::concat(left, right);
         Points::keyed(points, |_| key)
-    }
-
-    /// This vector as a side of a concatenation: its key, or its points.
-    fn side(&self) -> KeySide<'_, K, T> {
-        self.key().map_or(KeySide::Points(self), KeySide::Keyed)
     }
 }
 
@@ -186,27 +188,42 @@ impl<T: Hash, K> Hash for Points<T, K> {
 mod tests {
     use super::*;
 
-    fn keyed(points: Vec<u64>) -> Points<u64, &'static str> {
-        Points::keyed(points, |_| Some("key"))
+    /// A precomputation that serves any range of its points, viewed as that range.
+    struct Ranges;
+
+    impl PreComputation<u64> for Ranges {
+        type View<'a> = Range<usize>;
+
+        fn prepare(_: &[u64]) -> Option<Self> {
+            Some(Ranges)
+        }
+
+        fn view(&self, range: Range<usize>) -> Option<Range<usize>> {
+            Some(range)
+        }
+    }
+
+    fn keyed(points: Vec<u64>) -> Points<u64, Ranges> {
+        Points::keyed(points, Ranges::prepare)
     }
 
     #[test]
     fn a_view_keeps_its_buffers_key_at_its_range() {
         let p = keyed(vec![1, 2, 3, 4]);
-        assert_eq!(p.key().map(|k| (*k.key, k.view)), Some(("key", None)));
+        assert_eq!(p.precomputed(), Some(0..4));
         let view = p.select(&[1, 2]);
         assert_eq!(&*view, &[2, 3]);
-        assert_eq!(view.key().map(|k| k.view), Some(Some(1..3)));
-        assert_eq!(view.slice(1..2).key().map(|k| k.view), Some(Some(2..3)));
+        assert_eq!(view.precomputed(), Some(1..3));
+        assert_eq!(view.slice(1..2).precomputed(), Some(2..3));
     }
 
     #[test]
     fn a_copy_has_no_key() {
         let p = keyed(vec![1, 2, 3]);
-        assert!(p.select(&[2, 0]).key().is_none());
-        assert!(p.slice(1..3).compact().key().is_none());
+        assert!(p.select(&[2, 0]).precomputed().is_none());
+        assert!(p.slice(1..3).compact().precomputed().is_none());
         assert!(
-            p.clone().compact().key().is_some(),
+            p.clone().compact().precomputed().is_some(),
             "a whole buffer is kept"
         );
     }
@@ -216,7 +233,7 @@ mod tests {
         let mut p = keyed(vec![1, 2]);
         assert_eq!(p, Points::from(vec![1, 2]));
         p.to_mut().push(3);
-        assert!(p.key().is_none());
+        assert!(p.precomputed().is_none());
         assert_eq!(&*p, &[1, 2, 3]);
     }
 }
