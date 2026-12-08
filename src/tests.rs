@@ -188,7 +188,7 @@ fn the_verifier_rejects_a_proof_that_makes_it_divide_by_zero() {
 #[test]
 fn a_prover_that_divides_by_zero_fails() {
     let protocol = compile_src(
-        "proto inverts<F: Field>(witness a: F) where a == a {
+        "proto inverts<F: Field>(instance a: F) where a == a {
             m <- 1 / a;
             verify(m == m)
         }",
@@ -675,7 +675,7 @@ fn polynomials_over_the_same_variables_combine_in_analysis_and_runtime() {
 /// `==` on polynomials means the same polynomial in both the completeness
 /// analysis and the runtime, whatever the storage: equal polynomials stored as
 /// a univariate, a dense table or a sparse table compare equal, and a join of
-/// two encodings keeps each value.
+/// two encodings keeps each value. A scalar or integer compares as the constant polynomial.
 #[test]
 fn polynomial_equality_agrees_in_analysis_and_runtime() {
     use ark_ff::UniformRand;
@@ -710,6 +710,11 @@ fn polynomial_equality_agrees_in_analysis_and_runtime() {
             )),
         ),
         ("x", Value::Scalar(x)),
+        (
+            "k",
+            Value::poly(backend::VirtualPolynomial::dense_mle(1, vec![a, a])),
+        ),
+        ("s", Value::Scalar(a)),
     ]);
     // (relation, body, whether the honest run verifies)
     for (relation, body, verifies) in [
@@ -726,11 +731,16 @@ fn polynomial_equality_agrees_in_analysis_and_runtime() {
             "let v = [u, m];\n let w = v[0];\n y <- w(x);\n verify(y == u(x))",
             true,
         ),
+        ("k == s", "verify(k == s)", true),
+        ("k == s", "verify(s == k)", true),
+        ("k == s", "verify(k - s == 0)", true),
+        ("x == x", "verify(m == x)", false),
     ] {
         let protocol = compile_src(&format!(
             "proto eq<F: Field>(
                 instance u: Uni<F, 3>, instance m: Mle<F, 1>, instance ms: Mle<F, 1>,
-                instance m2: Mle<F, 1>, instance x: F,
+                instance m2: Mle<F, 1>, instance x: F, instance k: Mle<F, 1>,
+                instance s: F,
             ) where {relation} {{
                 {body}
             }}"
@@ -873,7 +883,7 @@ mod challenger {
     fn a_challenger_drives_schnorr() {
         let protocol = schnorr();
         let x = F::from(5u64);
-        let g = <C as Backend>::G1::generator();
+        let g = <<C as Backend>::G1 as backend::Group>::generator();
         let h = g * x;
         let inputs = || {
             Ctx::from_iter([
@@ -1116,4 +1126,38 @@ fn re_encoding_messages_changes_the_challenge() {
         verifier.verify(forged, HashMap::<&str, _>::new()),
         Ok(false)
     ));
+}
+
+/// `*` and `/` between a vector and a non-vector run with the vector on either side, for
+/// nested vectors and polynomials, and a scalar vector times a point read from a key
+/// (an affine point) runs as with a projective one. A dot product with a nested vector sums
+/// the element products, and an index concatenates with field elements as an index vector does.
+#[test]
+fn vector_operations_run_for_every_operand_order_and_point_form() {
+    let point = <<ArkBls12_381 as Backend>::G1 as backend::Group>::generator();
+    let affine = backend::Group::normalize(&point);
+    let keys = Value::vec_g1_key(vec![affine, affine]);
+    let cases = [
+        "let m = [[a, a], [a, a]]; verify(m * a == [[a * a, a * a], [a * a, a * a]])",
+        "let m = [[a, a], [a, a]]; verify(a * m == [[a * a, a * a], [a * a, a * a]])",
+        "let m = [[a, a], [a, a]]; verify(m / a == [[1, 1], [1, 1]])",
+        "let m = [[a, a], [a, a]]; verify(a / m == [[1, 1], [1, 1]])",
+        "let q = poly([a, a]); verify(q * [a, a] == [q * a, q * a])",
+        "let q = poly([a, a]); verify([a, a] * q == [q * a, q * a])",
+        "let q = poly([a, a]); verify(q / [a, a] == [q / a, q / a])",
+        "verify([a, a] * keys[0] == [keys[0] * a, keys[0] * a])",
+        "verify([i ++ [a] for i in 0..2] == [[0, a], [1, a]])",
+        "let m = [[a, 2 * a], [3 * a, 4 * a]]; verify(dot(m, m) == [10 * a * a, 20 * a * a])",
+        "let m = [[a, 2 * a], [3 * a, 4 * a]]; verify(dot([a, a], m) == [4 * a * a, 6 * a * a])",
+        "let m = [[a, 2 * a], [3 * a, 4 * a]]; verify(dot(m, [a, a]) == [4 * a * a, 6 * a * a])",
+    ];
+    for body in cases {
+        let protocol = compile_src(&format!(
+            "proto p<G: Group, F: Scalar<G>>(instance a: F, vkey keys: [G; 2]) where a == a {{ {body} }}"
+        ));
+        let inputs = HashMap::from([("a", scalar(3)), ("keys", keys.clone())]);
+        let proof = protocol.project_prover().prove(inputs.clone()).expect(body);
+        let verifier = protocol.project_verifier().expect("project verifier");
+        assert!(matches!(verifier.verify(proof, inputs), Ok(true)), "{body}");
+    }
 }

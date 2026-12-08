@@ -84,10 +84,29 @@ impl<C: Backend> Value<C> {
     /// # Panics
     /// Panics if this is not a scalar.
     pub fn is_excluded_by(&self, exclusion: &Exclusion<Self, usize>) -> bool {
-        match (exclusion, self) {
-            (Exclusion::Values(values), Value::Scalar(x)) => value_scalars::<C>(values).contains(x),
-            (Exclusion::RootsOfUnity(n), Value::Scalar(x)) => x.pow(*n as u64) == C::F::one(),
-            _ => panic!("Expected a scalar sample, found {self}"),
+        match self {
+            Value::Scalar(x) => match exclusion {
+                Exclusion::Values(values) => value_scalars::<C>(values).contains(x),
+                Exclusion::RootsOfUnity(n) => x.pow(*n as u64) == C::F::one(),
+            },
+            Value::Index(_)
+            | Value::VecIndex(_)
+            | Value::VecScalar(_)
+            | Value::G1(_)
+            | Value::G2(_)
+            | Value::GT(_)
+            | Value::VecG1(_)
+            | Value::VecG2(_)
+            | Value::VecGT(_)
+            | Value::G1Affine(_)
+            | Value::G2Affine(_)
+            | Value::VecG1Affine(_)
+            | Value::VecG2Affine(_)
+            | Value::Vec(_)
+            | Value::Record(_)
+            | Value::Poly(_)
+            | Value::Unit
+            | Value::Bool(_) => panic!("Expected a scalar sample, found {self}"),
         }
     }
 }

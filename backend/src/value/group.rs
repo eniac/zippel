@@ -1,7 +1,7 @@
 //! Group operations on values: inner products (MSMs, multi-pairings) and pairings,
 //! using a key a vector carries when it speeds one up.
 
-use super::Value;
+use super::{Value, mismatch};
 use crate::{Backend, Field, GT, Group, Pairing};
 use rayon::prelude::*;
 
@@ -18,76 +18,283 @@ impl<C: Backend> Value<C> {
     /// either operand is a record.
     #[inline]
     pub(crate) fn value_pair(&self, other: &mut Self) {
-        match (self, &other) {
-            (Value::G1(a), Value::G2(b)) | (Value::G2(b), Value::G1(a)) => {
-                *other = Value::GT(<C::P as Pairing>::pairing(a, b).into())
-            }
-            (Value::G1Affine(a), Value::G2Affine(b)) | (Value::G2Affine(b), Value::G1Affine(a)) => {
-                *other = Value::GT(<C::P as Pairing>::pairing(&(**a).into(), &(**b).into()).into())
-            }
-            (Value::G1(a), Value::G2Affine(b)) => {
-                *other = Value::GT(<C::P as Pairing>::pairing(a, &(**b).into()).into())
-            }
-            (Value::G2(a), Value::G1Affine(b)) => {
-                *other = Value::GT(<C::P as Pairing>::pairing(&(**b).into(), a).into())
-            }
-            (Value::G1Affine(a), Value::G2(b)) => {
-                *other = Value::GT(<C::P as Pairing>::pairing(&(**a).into(), b).into())
-            }
-            (Value::G2Affine(a), Value::G1(b)) => {
-                *other = Value::GT(<C::P as Pairing>::pairing(b, &(**a).into()).into())
-            }
-            // Vectors
-            (Value::VecG1(a), Value::VecG2(b)) => {
-                *other = Value::vec_gt(<C::P as Pairing>::pairings(a, b))
-            }
-            (Value::VecG2(b), Value::VecG1(a)) => {
-                *other = Value::vec_gt(<C::P as Pairing>::pairings(a, b))
-            }
-            (Value::VecG1Affine(a), Value::VecG2Affine(b)) => {
-                *other = Value::vec_gt(<C::P as Pairing>::pairings(
-                    &a.iter().map(|a| (*a).into()).collect::<Vec<_>>(),
-                    &b.iter().map(|b| (*b).into()).collect::<Vec<_>>(),
-                ))
-            }
-            (Value::VecG2Affine(a), Value::VecG1Affine(b)) => {
-                *other = Value::vec_gt(<C::P as Pairing>::pairings(
-                    &b.iter().map(|b| (*b).into()).collect::<Vec<_>>(),
-                    &a.iter().map(|a| (*a).into()).collect::<Vec<_>>(),
-                ))
-            }
-            (Value::VecG1(a), Value::VecG2Affine(b)) => {
-                *other = Value::vec_gt(<C::P as Pairing>::pairings(
-                    a,
-                    &b.iter().map(|b| (*b).into()).collect::<Vec<_>>(),
-                ))
-            }
-            (Value::VecG2(a), Value::VecG1Affine(b)) => {
-                *other = Value::vec_gt(<C::P as Pairing>::pairings(
-                    &b.iter().map(|b| (*b).into()).collect::<Vec<_>>(),
-                    a,
-                ))
-            }
-            (Value::VecG1Affine(a), Value::VecG2(b)) => {
-                *other = Value::vec_gt(<C::P as Pairing>::pairings(
-                    &a.iter().map(|a| (*a).into()).collect::<Vec<_>>(),
-                    b,
-                ))
-            }
-            (Value::VecG2Affine(a), Value::VecG1(b)) => {
-                *other = Value::vec_gt(<C::P as Pairing>::pairings(
-                    b,
-                    &a.iter().map(|b| (*b).into()).collect::<Vec<_>>(),
-                ))
-            }
-            (Value::Record(_), _) | (_, Value::Record(_)) => {
-                panic!("Cannot pair records")
-            }
-            // A vector paired with a single element: element by element, in operand order.
-            (a, b) if a.is_vec() != b.is_vec() => {
-                *other = Value::map_elements(a, b, Value::value_pair);
-            }
-            _ => panic!("Cannot pair {} and {}", self, other),
+        // A vector against a single element, or a boxed vector against any vector, pairs
+        // element by element, in operand order.
+        match self {
+            Value::G1(a) => match &other {
+                Value::G2(b) => *other = Value::GT(<C::P as Pairing>::pairing(a, b).into()),
+                Value::G2Affine(b) => {
+                    *other = Value::GT(<C::P as Pairing>::pairing(a, &(**b).into()).into())
+                }
+                Value::VecIndex(_)
+                | Value::VecScalar(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Vec(_) => *other = Value::map_elements(self, other, Value::value_pair),
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::G1(_)
+                | Value::GT(_)
+                | Value::G1Affine(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch("pair", self, other),
+            },
+            Value::G1Affine(a) => match &other {
+                Value::G2(b) => {
+                    *other = Value::GT(<C::P as Pairing>::pairing(&(**a).into(), b).into())
+                }
+                Value::G2Affine(b) => {
+                    *other =
+                        Value::GT(<C::P as Pairing>::pairing(&(**a).into(), &(**b).into()).into());
+                }
+                Value::VecIndex(_)
+                | Value::VecScalar(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Vec(_) => *other = Value::map_elements(self, other, Value::value_pair),
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::G1(_)
+                | Value::GT(_)
+                | Value::G1Affine(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch("pair", self, other),
+            },
+            Value::G2(b) => match &other {
+                Value::G1(a) => *other = Value::GT(<C::P as Pairing>::pairing(a, b).into()),
+                Value::G1Affine(a) => {
+                    *other = Value::GT(<C::P as Pairing>::pairing(&(**a).into(), b).into())
+                }
+                Value::VecIndex(_)
+                | Value::VecScalar(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Vec(_) => *other = Value::map_elements(self, other, Value::value_pair),
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::G2Affine(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch("pair", self, other),
+            },
+            Value::G2Affine(b) => match &other {
+                Value::G1(a) => {
+                    *other = Value::GT(<C::P as Pairing>::pairing(a, &(**b).into()).into())
+                }
+                Value::G1Affine(a) => {
+                    *other =
+                        Value::GT(<C::P as Pairing>::pairing(&(**a).into(), &(**b).into()).into());
+                }
+                Value::VecIndex(_)
+                | Value::VecScalar(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Vec(_) => *other = Value::map_elements(self, other, Value::value_pair),
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::G2Affine(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch("pair", self, other),
+            },
+            Value::VecG1(a) => match &other {
+                Value::VecG2(b) => *other = Value::vec_gt(<C::P as Pairing>::pairings(a, b)),
+                Value::VecG2Affine(b) => {
+                    *other = Value::vec_gt(<C::P as Pairing>::pairings(
+                        a,
+                        &b.iter().map(|p| (*p).into()).collect::<Vec<_>>(),
+                    ))
+                }
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::Poly(_)
+                | Value::Vec(_) => *other = Value::map_elements(self, other, Value::value_pair),
+                Value::VecIndex(_)
+                | Value::VecScalar(_)
+                | Value::VecG1(_)
+                | Value::VecGT(_)
+                | Value::VecG1Affine(_)
+                | Value::Record(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch("pair", self, other),
+            },
+            Value::VecG1Affine(a) => match &other {
+                Value::VecG2(b) => {
+                    *other = Value::vec_gt(<C::P as Pairing>::pairings(
+                        &a.iter().map(|p| (*p).into()).collect::<Vec<_>>(),
+                        b,
+                    ))
+                }
+                Value::VecG2Affine(b) => {
+                    *other = Value::vec_gt(<C::P as Pairing>::pairings(
+                        &a.iter().map(|p| (*p).into()).collect::<Vec<_>>(),
+                        &b.iter().map(|p| (*p).into()).collect::<Vec<_>>(),
+                    ))
+                }
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::Poly(_)
+                | Value::Vec(_) => *other = Value::map_elements(self, other, Value::value_pair),
+                Value::VecIndex(_)
+                | Value::VecScalar(_)
+                | Value::VecG1(_)
+                | Value::VecGT(_)
+                | Value::VecG1Affine(_)
+                | Value::Record(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch("pair", self, other),
+            },
+            Value::VecG2(b) => match &other {
+                Value::VecG1(a) => *other = Value::vec_gt(<C::P as Pairing>::pairings(a, b)),
+                Value::VecG1Affine(a) => {
+                    *other = Value::vec_gt(<C::P as Pairing>::pairings(
+                        &a.iter().map(|p| (*p).into()).collect::<Vec<_>>(),
+                        b,
+                    ))
+                }
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::Poly(_)
+                | Value::Vec(_) => *other = Value::map_elements(self, other, Value::value_pair),
+                Value::VecIndex(_)
+                | Value::VecScalar(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::VecG2Affine(_)
+                | Value::Record(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch("pair", self, other),
+            },
+            Value::VecG2Affine(b) => match &other {
+                Value::VecG1(a) => {
+                    *other = Value::vec_gt(<C::P as Pairing>::pairings(
+                        a,
+                        &b.iter().map(|p| (*p).into()).collect::<Vec<_>>(),
+                    ))
+                }
+                Value::VecG1Affine(a) => {
+                    *other = Value::vec_gt(<C::P as Pairing>::pairings(
+                        &a.iter().map(|p| (*p).into()).collect::<Vec<_>>(),
+                        &b.iter().map(|p| (*p).into()).collect::<Vec<_>>(),
+                    ))
+                }
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::Poly(_)
+                | Value::Vec(_) => *other = Value::map_elements(self, other, Value::value_pair),
+                Value::VecIndex(_)
+                | Value::VecScalar(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::VecG2Affine(_)
+                | Value::Record(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch("pair", self, other),
+            },
+            Value::Vec(_) => match &other {
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::VecIndex(_)
+                | Value::VecScalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Vec(_)
+                | Value::Poly(_) => *other = Value::map_elements(self, other, Value::value_pair),
+                Value::Record(_) | Value::Unit | Value::Bool(_) => mismatch("pair", self, other),
+            },
+            Value::VecIndex(_) | Value::VecScalar(_) | Value::VecGT(_) => match &other {
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::Poly(_)
+                | Value::Vec(_) => *other = Value::map_elements(self, other, Value::value_pair),
+                Value::VecIndex(_)
+                | Value::VecScalar(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Record(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch("pair", self, other),
+            },
+            Value::Index(_) | Value::Scalar(_) | Value::GT(_) | Value::Poly(_) => match &other {
+                Value::VecIndex(_)
+                | Value::VecScalar(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Vec(_) => *other = Value::map_elements(self, other, Value::value_pair),
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch("pair", self, other),
+            },
+            Value::Record(_) | Value::Unit | Value::Bool(_) => mismatch("pair", self, other),
         }
     }
 
@@ -105,131 +312,250 @@ impl<C: Backend> Value<C> {
     /// iteration truncates to the shorter operand instead.
     #[inline]
     pub fn value_dot(&self, other: &mut Self) {
-        match (&self, &other) {
-            // An affine G2 vector pairs through the backend, which may use its key.
-            (Value::VecG1(a), Value::VecG2Affine(b)) | (Value::VecG2Affine(b), Value::VecG1(a)) => {
-                *other = Value::GT(C::multi_pairing(a, b).into());
-            }
-            (Value::VecG1Affine(a), Value::VecG2Affine(b))
-            | (Value::VecG2Affine(b), Value::VecG1Affine(a)) => {
-                let g1 = a.iter().map(|a| (*a).into()).collect::<Vec<_>>();
-                *other = Value::GT(C::multi_pairing(&g1, b).into());
-            }
-            (Value::VecG1(a), Value::VecG2(b)) => {
-                *other = Value::GT(<C::P as Pairing>::multi_pairing(a, b).into())
-            }
-            (Value::VecG2(b), Value::VecG1(a)) => {
-                *other = Value::GT(<C::P as Pairing>::multi_pairing(a, b).into())
-            }
-            (Value::VecG1Affine(a), Value::VecG2(b)) => {
-                let g1 = a.iter().map(|a| (*a).into()).collect::<Vec<_>>();
-                *other = Value::GT(<C::P as Pairing>::multi_pairing(&g1, b).into())
-            }
-            (Value::VecG2(b), Value::VecG1Affine(a)) => {
-                let g1 = a.iter().map(|a| (*a).into()).collect::<Vec<_>>();
-                *other = Value::GT(<C::P as Pairing>::multi_pairing(&g1, b).into())
-            }
-            (Value::VecIndex(a), Value::VecG1Affine(b))
-            | (Value::VecG1Affine(b), Value::VecIndex(a)) => {
-                let vf: Vec<C::F> = a
-                    .par_iter()
-                    .map(|a| C::F::from_usize(*a))
-                    .collect::<Vec<_>>();
-                *other = Value::g1(C::msm_g1(b, &vf));
-            }
-            (Value::VecIndex(a), Value::VecG2Affine(b))
-            | (Value::VecG2Affine(b), Value::VecIndex(a)) => {
-                let vf: Vec<C::F> = a
-                    .par_iter()
-                    .map(|a| C::F::from_usize(*a))
-                    .collect::<Vec<_>>();
-                *other = Value::g2(C::msm_g2(b, &vf));
-            }
-            (Value::VecIndex(a), Value::VecGT(b)) | (Value::VecGT(b), Value::VecIndex(a)) => {
-                let vf: Vec<C::F> = a
-                    .par_iter()
-                    .map(|a| C::F::from_usize(*a))
-                    .collect::<Vec<_>>();
-                *other = Value::GT(GT::<C>::msm(b, &vf).into());
-            }
-            (Value::VecScalar(a), Value::VecG1Affine(b))
-            | (Value::VecG1Affine(b), Value::VecScalar(a)) => *other = Value::g1(C::msm_g1(b, a)),
-            (Value::VecScalar(a), Value::VecG2Affine(b))
-            | (Value::VecG2Affine(b), Value::VecScalar(a)) => *other = Value::g2(C::msm_g2(b, a)),
-            (Value::VecScalar(a), Value::VecGT(b)) | (Value::VecGT(b), Value::VecScalar(a)) => {
-                *other = Value::GT(GT::<C>::msm(b, a).into())
-            }
-            (Value::VecG1(b), Value::VecIndex(_)) => {
-                let vg = C::G1::normalize_batch(b);
-                Self::value_dot(&Value::vec_g1_affine(vg), other);
-            }
-            (Value::VecIndex(_), Value::VecG1(b)) => {
-                let vg = C::G1::normalize_batch(b);
-                *other = Value::vec_g1_affine(vg);
-                Self::value_dot(self, other);
-            }
-            // For all `VecG{1,2} <-> VecScalar/VecIndex` dot paths we
-            // normalize the projective basis to affine via Montgomery's
-            // batch trick (one inversion for the whole batch) before
-            // dispatching to the affine MSM. The previous per-element
-            // `(*a).into()` collect did N inversions and dominated
-            // prover wall-clock at large K (≈90% of MSM time at
-            // K=4096 on BLS12-381).
-            (Value::VecG2(b), Value::VecIndex(_)) => {
-                let vg = C::G2::normalize_batch(b);
-                Self::value_dot(&Value::vec_g2_affine(vg), other);
-            }
-            (Value::VecG1(b), Value::VecScalar(_)) => {
-                let vg = C::G1::normalize_batch(b);
-                Self::value_dot(&Value::vec_g1_affine(vg), other);
-            }
-            (Value::VecScalar(_), Value::VecG1(b)) => {
-                let vg = C::G1::normalize_batch(b);
-                *other = Value::vec_g1_affine(vg);
-                Self::value_dot(self, other);
-            }
-            (Value::VecG2(b), Value::VecScalar(_)) => {
-                let vg = C::G2::normalize_batch(b);
-                Self::value_dot(&Value::vec_g2_affine(vg), other);
-            }
-            (Value::VecScalar(_), Value::VecG2(b)) => {
-                let vg = C::G2::normalize_batch(b);
-                *other = Value::vec_g2_affine(vg);
-                Self::value_dot(self, other);
-            }
-            (Value::VecIndex(a), Value::VecIndex(b)) => {
-                *other = Value::Index(a.par_iter().zip(b.par_iter()).map(|(a, b)| *a * *b).sum())
-            }
-            (Value::VecIndex(v), _) => {
-                let vl = v
-                    .par_iter()
-                    .map(|a| C::F::from_usize(*a))
-                    .collect::<Vec<_>>();
-                Self::value_dot(&Value::vec_scalar(vl), other);
-            }
-            (Value::VecScalar(v), _) => {
-                let vf = other.into_vec_scalar_mut();
-                *other = Value::Scalar(
-                    (*vf)
-                        .par_iter()
-                        .zip(v.par_iter())
-                        .map(|(a, b)| {
-                            let mut a = *a;
-                            a *= *b;
-                            a
-                        })
-                        .reduce(C::F::zero, |mut a, b| {
-                            a += b;
-                            a
-                        }),
-                );
-            }
-            (Value::Vec(a), _) => a
-                .par_iter()
-                .zip(other.to_vec_mut().par_iter_mut())
-                .for_each(|(a, b)| a.value_dot(b)),
-            (a, b) => panic!("Mismatched values {} . {}", a, b),
+        // Flat vectors of scalars and points take the batched paths (MSMs, multi-pairings);
+        // a boxed vector on either side multiplies element by element and sums.
+        match self {
+            Value::VecG1(a) => match &other {
+                Value::VecG2(b) => {
+                    *other = Value::GT(<C::P as Pairing>::multi_pairing(a, b).into())
+                }
+                // An affine G2 vector pairs through the backend, which may use its key.
+                Value::VecG2Affine(b) => *other = Value::GT(C::multi_pairing(a, b).into()),
+                // One inversion for the whole basis, then the affine MSM.
+                Value::VecIndex(_) | Value::VecScalar(_) => {
+                    Self::value_dot(&Value::vec_g1_affine(C::G1::normalize_batch(a)), other);
+                }
+                Value::Vec(_) => *other = self.dot_by_elements(other),
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch(".", self, other),
+            },
+            Value::VecG1Affine(a) => match &other {
+                Value::VecG2(b) => {
+                    let g1 = a.iter().map(|a| (*a).into()).collect::<Vec<_>>();
+                    *other = Value::GT(<C::P as Pairing>::multi_pairing(&g1, b).into());
+                }
+                Value::VecG2Affine(b) => {
+                    let g1 = a.iter().map(|a| (*a).into()).collect::<Vec<_>>();
+                    *other = Value::GT(C::multi_pairing(&g1, b).into());
+                }
+                Value::VecIndex(v) => *other = Value::g1(C::msm_g1(a, &scalars_of_indices::<C>(v))),
+                Value::VecScalar(v) => *other = Value::g1(C::msm_g1(a, v)),
+                Value::Vec(_) => *other = self.dot_by_elements(other),
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch(".", self, other),
+            },
+            Value::VecG2(b) => match &other {
+                Value::VecG1(a) => {
+                    *other = Value::GT(<C::P as Pairing>::multi_pairing(a, b).into())
+                }
+                Value::VecG1Affine(a) => {
+                    let g1 = a.iter().map(|a| (*a).into()).collect::<Vec<_>>();
+                    *other = Value::GT(<C::P as Pairing>::multi_pairing(&g1, b).into());
+                }
+                // One inversion for the whole basis, then the affine MSM.
+                Value::VecIndex(_) | Value::VecScalar(_) => {
+                    Self::value_dot(&Value::vec_g2_affine(C::G2::normalize_batch(b)), other);
+                }
+                Value::Vec(_) => *other = self.dot_by_elements(other),
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch(".", self, other),
+            },
+            Value::VecG2Affine(b) => match &other {
+                // An affine G2 vector pairs through the backend, which may use its key.
+                Value::VecG1(a) => *other = Value::GT(C::multi_pairing(a, b).into()),
+                Value::VecG1Affine(a) => {
+                    let g1 = a.iter().map(|a| (*a).into()).collect::<Vec<_>>();
+                    *other = Value::GT(C::multi_pairing(&g1, b).into());
+                }
+                Value::VecIndex(v) => *other = Value::g2(C::msm_g2(b, &scalars_of_indices::<C>(v))),
+                Value::VecScalar(v) => *other = Value::g2(C::msm_g2(b, v)),
+                Value::Vec(_) => *other = self.dot_by_elements(other),
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch(".", self, other),
+            },
+            Value::VecGT(b) => match &other {
+                Value::VecIndex(v) => {
+                    *other = Value::GT(GT::<C>::msm(b, &scalars_of_indices::<C>(v)).into())
+                }
+                Value::VecScalar(v) => *other = Value::GT(GT::<C>::msm(b, v).into()),
+                Value::Vec(_) => *other = self.dot_by_elements(other),
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch(".", self, other),
+            },
+            Value::VecIndex(a) => match &other {
+                Value::VecIndex(b) => {
+                    *other =
+                        Value::Index(a.par_iter().zip(b.par_iter()).map(|(a, b)| *a * *b).sum());
+                }
+                Value::VecScalar(_) | Value::VecG1(_) | Value::VecG2(_) => {
+                    Self::value_dot(&Value::vec_scalar(scalars_of_indices::<C>(a)), other);
+                }
+                Value::VecG1Affine(b) => {
+                    *other = Value::g1(C::msm_g1(b, &scalars_of_indices::<C>(a)))
+                }
+                Value::VecG2Affine(b) => {
+                    *other = Value::g2(C::msm_g2(b, &scalars_of_indices::<C>(a)))
+                }
+                Value::VecGT(b) => {
+                    *other = Value::GT(GT::<C>::msm(b, &scalars_of_indices::<C>(a)).into())
+                }
+                Value::Vec(_) => *other = self.dot_by_elements(other),
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch(".", self, other),
+            },
+            Value::VecScalar(v) => match &other {
+                Value::VecIndex(_) | Value::VecScalar(_) => {
+                    let vf = other.into_vec_scalar_mut();
+                    *other = Value::Scalar(
+                        (*vf)
+                            .par_iter()
+                            .zip(v.par_iter())
+                            .map(|(a, b)| *a * *b)
+                            .reduce(C::F::zero, |a, b| a + b),
+                    );
+                }
+                Value::VecG1Affine(b) => *other = Value::g1(C::msm_g1(b, v)),
+                Value::VecG2Affine(b) => *other = Value::g2(C::msm_g2(b, v)),
+                Value::VecGT(b) => *other = Value::GT(GT::<C>::msm(b, v).into()),
+                // One inversion for the whole basis, then the affine MSM.
+                Value::VecG1(b) => {
+                    *other = Value::vec_g1_affine(C::G1::normalize_batch(b));
+                    Self::value_dot(self, other);
+                }
+                Value::VecG2(b) => {
+                    *other = Value::vec_g2_affine(C::G2::normalize_batch(b));
+                    Self::value_dot(self, other);
+                }
+                Value::Vec(_) => *other = self.dot_by_elements(other),
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch(".", self, other),
+            },
+            Value::Vec(_) => match &other {
+                Value::VecIndex(_)
+                | Value::VecScalar(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Vec(_) => *other = self.dot_by_elements(other),
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch(".", self, other),
+            },
+            Value::Index(_)
+            | Value::Scalar(_)
+            | Value::G1(_)
+            | Value::G2(_)
+            | Value::GT(_)
+            | Value::G1Affine(_)
+            | Value::G2Affine(_)
+            | Value::Record(_)
+            | Value::Poly(_)
+            | Value::Unit
+            | Value::Bool(_) => mismatch(".", self, other),
         }
+    }
+
+    /// `Σ_i self_i * other_i`, element by element: the dot product where a boxed vector
+    /// has no batched path. Typing gives `Vec<A> . Vec<B>` the type of `A * B`.
+    ///
+    /// # Panics
+    /// If the vectors are empty or differ in length.
+    fn dot_by_elements(&self, other: &Self) -> Self {
+        Value::map_elements(self, other, Value::value_mul)
+            .into_elements()
+            .into_iter()
+            .reduce(|sum, product| sum + product)
+            .expect("a dot product of non-empty vectors")
     }
 
     /// Owning form of [`Value::value_dot`]: consumes both operands and returns the
@@ -255,4 +581,9 @@ impl<C: Backend> Value<C> {
         self.value_pair(&mut other);
         other
     }
+}
+
+/// Indices as field elements, for an MSM over index weights.
+fn scalars_of_indices<C: Backend>(indices: &[usize]) -> Vec<C::F> {
+    indices.par_iter().map(|i| C::F::from_usize(*i)).collect()
 }

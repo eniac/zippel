@@ -1,6 +1,6 @@
 //! Vectors: indexing and slicing, concatenation, and building or splitting vector values.
 
-use super::Value;
+use super::{Value, mismatch};
 use crate::ir::types::Lub;
 use crate::{ABase, ATyp, Backend, Field, Group};
 use lang::typ::Nothing;
@@ -23,7 +23,17 @@ fn point_group<C: Backend>(v: &Value<C>) -> PointGroup {
         Value::G2(_) | Value::G2Affine(_) | Value::VecG2(_) | Value::VecG2Affine(_) => {
             PointGroup::G2
         }
-        _ => PointGroup::Other,
+        Value::Index(_)
+        | Value::Scalar(_)
+        | Value::VecIndex(_)
+        | Value::VecScalar(_)
+        | Value::GT(_)
+        | Value::VecGT(_)
+        | Value::Vec(_)
+        | Value::Record(_)
+        | Value::Poly(_)
+        | Value::Unit
+        | Value::Bool(_) => PointGroup::Other,
     }
 }
 
@@ -32,7 +42,23 @@ fn is_precomputed<C: Backend>(v: &Value<C>) -> bool {
     match v {
         Value::VecG1Affine(a) => a.precomputed().is_some(),
         Value::VecG2Affine(a) => a.precomputed().is_some(),
-        _ => false,
+        Value::Index(_)
+        | Value::Scalar(_)
+        | Value::VecIndex(_)
+        | Value::VecScalar(_)
+        | Value::G1(_)
+        | Value::G2(_)
+        | Value::GT(_)
+        | Value::VecG1(_)
+        | Value::VecG2(_)
+        | Value::VecGT(_)
+        | Value::G1Affine(_)
+        | Value::G2Affine(_)
+        | Value::Vec(_)
+        | Value::Record(_)
+        | Value::Poly(_)
+        | Value::Unit
+        | Value::Bool(_) => false,
     }
 }
 
@@ -46,7 +72,21 @@ fn g1_points<C: Backend>(v: &Value<C>) -> crate::G1Points<C> {
         Value::G1(a) => vec![a.normalize()].into(),
         Value::G1Affine(a) => vec![**a].into(),
         Value::VecG1(a) => C::G1::normalize_batch(a).into(),
-        other => panic!("{other} has no G1 points"),
+        other @ (Value::Index(_)
+        | Value::Scalar(_)
+        | Value::VecIndex(_)
+        | Value::VecScalar(_)
+        | Value::G2(_)
+        | Value::GT(_)
+        | Value::VecG2(_)
+        | Value::VecGT(_)
+        | Value::G2Affine(_)
+        | Value::VecG2Affine(_)
+        | Value::Vec(_)
+        | Value::Record(_)
+        | Value::Poly(_)
+        | Value::Unit
+        | Value::Bool(_)) => panic!("{other} has no G1 points"),
     }
 }
 
@@ -60,7 +100,21 @@ fn g2_points<C: Backend>(v: &Value<C>) -> crate::G2Points<C> {
         Value::G2(a) => vec![a.normalize()].into(),
         Value::G2Affine(a) => vec![**a].into(),
         Value::VecG2(a) => C::G2::normalize_batch(a).into(),
-        other => panic!("{other} has no G2 points"),
+        other @ (Value::Index(_)
+        | Value::Scalar(_)
+        | Value::VecIndex(_)
+        | Value::VecScalar(_)
+        | Value::G1(_)
+        | Value::GT(_)
+        | Value::VecG1(_)
+        | Value::VecGT(_)
+        | Value::G1Affine(_)
+        | Value::VecG1Affine(_)
+        | Value::Vec(_)
+        | Value::Record(_)
+        | Value::Poly(_)
+        | Value::Unit
+        | Value::Bool(_)) => panic!("{other} has no G2 points"),
     }
 }
 
@@ -160,38 +214,190 @@ impl<C: Backend> Value<C> {
         // Field and group vectors select through `Shared::select`: a slice
         // `v[a..b]` (a contiguous index run) is a view of `v`'s buffer, any
         // other index list a copy.
-        match (self, r) {
-            (Value::VecIndex(a), Value::VecIndex(b)) => {
-                Value::VecIndex(b.par_iter().map(|i| a[*i]).collect())
-            }
-            (Value::VecIndex(a), Value::Index(b)) => Value::Index(a[*b]),
-            (Value::VecScalar(a), Value::VecIndex(b)) => Value::VecScalar(a.select(b)),
-            (Value::VecScalar(a), Value::Index(b)) => Value::Scalar(a[*b]),
-            (Value::VecG1(a), Value::VecIndex(b)) => Value::VecG1(a.select(b)),
-            (Value::VecG1(a), Value::Index(b)) => Value::g1(a[*b]),
-            (Value::VecG2(a), Value::VecIndex(b)) => Value::VecG2(a.select(b)),
-            (Value::VecG2(a), Value::Index(b)) => Value::g2(a[*b]),
-            (Value::VecGT(a), Value::VecIndex(b)) => Value::VecGT(a.select(b)),
-            (Value::VecGT(a), Value::Index(b)) => Value::GT(a[*b].into()),
-            (Value::VecG1Affine(a), Value::VecIndex(b)) => Value::VecG1Affine(a.select(b)),
-            (Value::VecG1Affine(a), Value::Index(b)) => Value::g1_affine(a[*b]),
-            (Value::VecG2Affine(a), Value::VecIndex(b)) => Value::VecG2Affine(a.select(b)),
-            (Value::VecG2Affine(a), Value::Index(b)) => Value::g2_affine(a[*b]),
-            (Value::Vec(a), Value::VecIndex(b)) => {
-                Value::Vec(b.par_iter().map(|i| a[*i].clone()).collect())
-            }
-            (Value::Vec(a), Value::Index(b)) => a[*b].clone(),
-            (Value::Vec(a), Value::Vec(b)) => Value::Vec(
-                b.par_iter()
-                    .map(|i| a[i.clone().to_index()].clone())
-                    .collect(),
+        match self {
+            Value::VecIndex(a) => match r {
+                Value::Index(b) => Value::Index(a[*b]),
+                Value::VecIndex(b) => Value::VecIndex(b.par_iter().map(|i| a[*i]).collect()),
+                Value::Scalar(_)
+                | Value::VecScalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Vec(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch("[]", self, r),
+            },
+            Value::VecScalar(a) => match r {
+                Value::Index(b) => Value::Scalar(a[*b]),
+                Value::VecIndex(b) => Value::VecScalar(a.select(b)),
+                Value::Scalar(_)
+                | Value::VecScalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Vec(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch("[]", self, r),
+            },
+            Value::VecG1(a) => match r {
+                Value::Index(b) => Value::g1(a[*b]),
+                Value::VecIndex(b) => Value::VecG1(a.select(b)),
+                Value::Scalar(_)
+                | Value::VecScalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Vec(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch("[]", self, r),
+            },
+            Value::VecG2(a) => match r {
+                Value::Index(b) => Value::g2(a[*b]),
+                Value::VecIndex(b) => Value::VecG2(a.select(b)),
+                Value::Scalar(_)
+                | Value::VecScalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Vec(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch("[]", self, r),
+            },
+            Value::VecGT(a) => match r {
+                Value::Index(b) => Value::GT(a[*b].into()),
+                Value::VecIndex(b) => Value::VecGT(a.select(b)),
+                Value::Scalar(_)
+                | Value::VecScalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Vec(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch("[]", self, r),
+            },
+            Value::VecG1Affine(a) => match r {
+                Value::Index(b) => Value::g1_affine(a[*b]),
+                Value::VecIndex(b) => Value::VecG1Affine(a.select(b)),
+                Value::Scalar(_)
+                | Value::VecScalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Vec(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch("[]", self, r),
+            },
+            Value::VecG2Affine(a) => match r {
+                Value::Index(b) => Value::g2_affine(a[*b]),
+                Value::VecIndex(b) => Value::VecG2Affine(a.select(b)),
+                Value::Scalar(_)
+                | Value::VecScalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Vec(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch("[]", self, r),
+            },
+            Value::Vec(a) => match r {
+                Value::Index(b) => a[*b].clone(),
+                Value::VecIndex(b) => Value::Vec(b.par_iter().map(|i| a[*i].clone()).collect()),
+                Value::Vec(b) => {
+                    Value::Vec(b.par_iter().map(|i| a[i.to_index()].clone()).collect())
+                }
+                Value::Scalar(_)
+                | Value::VecScalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch("[]", self, r),
+            },
+            Value::Record(_) => panic!(
+                "Records do not support indexed access. Use direct field access (record.field) instead."
             ),
-            (Value::Record(_), _) => {
-                panic!(
-                    "Records do not support indexed access. Use direct field access (record.field) instead."
-                )
-            }
-            (a, b) => panic!("Cannot do {}[{}]", a, b),
+            Value::Index(_)
+            | Value::Scalar(_)
+            | Value::G1(_)
+            | Value::G2(_)
+            | Value::GT(_)
+            | Value::G1Affine(_)
+            | Value::G2Affine(_)
+            | Value::Poly(_)
+            | Value::Unit
+            | Value::Bool(_) => mismatch("[]", self, r),
         }
     }
 
@@ -205,7 +411,18 @@ impl<C: Backend> Value<C> {
             Value::GT(g) => *self = Value::vec_gt(vec![**g]),
             Value::G1Affine(g) => *self = Value::vec_g1_affine(vec![**g]),
             Value::G2Affine(g) => *self = Value::vec_g2_affine(vec![**g]),
-            _ => {}
+            Value::VecIndex(_)
+            | Value::VecScalar(_)
+            | Value::VecG1(_)
+            | Value::VecG2(_)
+            | Value::VecGT(_)
+            | Value::VecG1Affine(_)
+            | Value::VecG2Affine(_)
+            | Value::Vec(_)
+            | Value::Record(_)
+            | Value::Poly(_)
+            | Value::Unit
+            | Value::Bool(_) => {}
         }
     }
 
@@ -232,47 +449,161 @@ impl<C: Backend> Value<C> {
                     *r = Value::VecG2Affine(g2_points(&self).concat(&g2_points(r)));
                     return;
                 }
-                _ => {}
+                (PointGroup::G1, PointGroup::G2 | PointGroup::Other)
+                | (PointGroup::G2, PointGroup::G1 | PointGroup::Other)
+                | (PointGroup::Other, PointGroup::G1 | PointGroup::G2 | PointGroup::Other) => {}
             }
         }
         // A vector left side is moved out: no copy when this is its only owner.
         match self {
-            Value::VecScalar(a) => {
-                r.promote_to_vec();
-                let mut a = a.into_vec();
-                a.append(r.into_vec_scalar_mut());
-                *r = Value::vec_scalar(a);
-            }
-            Value::VecG1(a) => {
-                r.promote_to_vec();
-                let mut a = a.into_vec();
-                a.append(r.to_vec_g1_mut());
-                *r = Value::vec_g1(a);
-            }
-            Value::VecG2(a) => {
-                r.promote_to_vec();
-                let mut a = a.into_vec();
-                a.append(r.to_vec_g2_mut());
-                *r = Value::vec_g2(a);
-            }
-            Value::VecGT(a) => {
-                r.promote_to_vec();
-                let mut a = a.into_vec();
-                a.append(r.to_vec_gt_mut());
-                *r = Value::vec_gt(a);
-            }
-            Value::VecG1Affine(a) => {
-                r.promote_to_vec();
-                let mut a = a.into_vec();
-                a.append(r.to_vec_g1_affine_mut());
-                *r = Value::vec_g1_affine(a);
-            }
-            Value::VecG2Affine(a) => {
-                r.promote_to_vec();
-                let mut a = a.into_vec();
-                a.append(r.to_vec_g2_affine_mut());
-                *r = Value::vec_g2_affine(a);
-            }
+            Value::VecScalar(a) => match &r {
+                Value::Scalar(_)
+                | Value::Index(_)
+                | Value::VecScalar(_)
+                | Value::VecIndex(_)
+                | Value::Vec(_) => {
+                    r.promote_to_vec();
+                    let mut a = a.into_vec();
+                    a.append(r.into_vec_scalar_mut());
+                    *r = Value::vec_scalar(a);
+                }
+                Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch("++", &Value::VecScalar(a), r),
+            },
+            Value::VecG1(a) => match &r {
+                Value::G1(_)
+                | Value::G1Affine(_)
+                | Value::VecG1(_)
+                | Value::VecG1Affine(_)
+                | Value::Vec(_) => {
+                    r.promote_to_vec();
+                    let mut a = a.into_vec();
+                    a.append(r.to_vec_g1_mut());
+                    *r = Value::vec_g1(a);
+                }
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::VecIndex(_)
+                | Value::VecScalar(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G2Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch("++", &Value::VecG1(a), r),
+            },
+            Value::VecG2(a) => match &r {
+                Value::G2(_)
+                | Value::G2Affine(_)
+                | Value::VecG2(_)
+                | Value::VecG2Affine(_)
+                | Value::Vec(_) => {
+                    r.promote_to_vec();
+                    let mut a = a.into_vec();
+                    a.append(r.to_vec_g2_mut());
+                    *r = Value::vec_g2(a);
+                }
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::VecIndex(_)
+                | Value::VecScalar(_)
+                | Value::G1(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch("++", &Value::VecG2(a), r),
+            },
+            Value::VecGT(a) => match &r {
+                Value::GT(_) | Value::VecGT(_) | Value::Vec(_) => {
+                    r.promote_to_vec();
+                    let mut a = a.into_vec();
+                    a.append(r.to_vec_gt_mut());
+                    *r = Value::vec_gt(a);
+                }
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::VecIndex(_)
+                | Value::VecScalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch("++", &Value::VecGT(a), r),
+            },
+            Value::VecG1Affine(a) => match &r {
+                Value::G1(_) | Value::G1Affine(_) | Value::VecG1(_) | Value::VecG1Affine(_) => {
+                    r.promote_to_vec();
+                    let mut a = a.into_vec();
+                    a.append(r.to_vec_g1_affine_mut());
+                    *r = Value::vec_g1_affine(a);
+                }
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::VecIndex(_)
+                | Value::VecScalar(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G2Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Vec(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch("++", &Value::VecG1Affine(a), r),
+            },
+            Value::VecG2Affine(a) => match &r {
+                Value::G2(_) | Value::G2Affine(_) | Value::VecG2(_) | Value::VecG2Affine(_) => {
+                    r.promote_to_vec();
+                    let mut a = a.into_vec();
+                    a.append(r.to_vec_g2_affine_mut());
+                    *r = Value::vec_g2_affine(a);
+                }
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::VecIndex(_)
+                | Value::VecScalar(_)
+                | Value::G1(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::Vec(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch("++", &Value::VecG2Affine(a), r),
+            },
             Value::VecIndex(a) => match &r {
                 Value::VecIndex(vs) => {
                     let mut v = Vec::with_capacity(a.len() + vs.len());
@@ -303,50 +634,172 @@ impl<C: Backend> Value<C> {
                     x.extend(b);
                     *r = Value::vec_scalar(x)
                 }
-                _ => panic!("Expected vec index, found {}", r),
+                Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => panic!("Expected vec index, found {}", r),
             },
-            Value::Scalar(a) => {
-                r.promote_to_vec();
-                let mut a = vec![a];
-                a.append(r.into_vec_scalar_mut());
-                *r = Value::vec_scalar(a);
-            }
-            Value::G1(a) => {
-                r.promote_to_vec();
-                let mut a = vec![*a];
-                a.append(r.to_vec_g1_mut());
-                *r = Value::vec_g1(a);
-            }
-            Value::G2(a) => {
-                r.promote_to_vec();
-                let mut a = vec![*a];
-                a.append(r.to_vec_g2_mut());
-                *r = Value::vec_g2(a);
-            }
-            Value::GT(a) => {
-                r.promote_to_vec();
-                let mut a = vec![*a];
-                a.append(r.to_vec_gt_mut());
-                *r = Value::vec_gt(a);
-            }
-            Value::G1Affine(a) => {
-                r.promote_to_vec();
-                let mut a = vec![*a];
-                a.append(r.to_vec_g1_affine_mut());
-                *r = Value::vec_g1_affine(a);
-            }
-            Value::G2Affine(a) => {
-                r.promote_to_vec();
-                let mut a = vec![*a];
-                a.append(r.to_vec_g2_affine_mut());
-                *r = Value::vec_g2_affine(a);
-            }
-            Value::Index(a) => {
-                r.promote_to_vec();
-                let mut a = vec![a];
-                a.append(r.to_vec_index_mut());
-                *r = Value::VecIndex(a.into());
-            }
+            Value::Scalar(a) => match &r {
+                Value::Scalar(_)
+                | Value::Index(_)
+                | Value::VecScalar(_)
+                | Value::VecIndex(_)
+                | Value::Vec(_) => {
+                    r.promote_to_vec();
+                    let mut a = vec![a];
+                    a.append(r.into_vec_scalar_mut());
+                    *r = Value::vec_scalar(a);
+                }
+                Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch("++", &Value::Scalar(a), r),
+            },
+            Value::G1(a) => match &r {
+                Value::G1(_)
+                | Value::G1Affine(_)
+                | Value::VecG1(_)
+                | Value::VecG1Affine(_)
+                | Value::Vec(_) => {
+                    r.promote_to_vec();
+                    let mut a = vec![*a];
+                    a.append(r.to_vec_g1_mut());
+                    *r = Value::vec_g1(a);
+                }
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::VecIndex(_)
+                | Value::VecScalar(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G2Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch("++", &Value::G1(a), r),
+            },
+            Value::G2(a) => match &r {
+                Value::G2(_)
+                | Value::G2Affine(_)
+                | Value::VecG2(_)
+                | Value::VecG2Affine(_)
+                | Value::Vec(_) => {
+                    r.promote_to_vec();
+                    let mut a = vec![*a];
+                    a.append(r.to_vec_g2_mut());
+                    *r = Value::vec_g2(a);
+                }
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::VecIndex(_)
+                | Value::VecScalar(_)
+                | Value::G1(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch("++", &Value::G2(a), r),
+            },
+            Value::GT(a) => match &r {
+                Value::GT(_) | Value::VecGT(_) | Value::Vec(_) => {
+                    r.promote_to_vec();
+                    let mut a = vec![*a];
+                    a.append(r.to_vec_gt_mut());
+                    *r = Value::vec_gt(a);
+                }
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::VecIndex(_)
+                | Value::VecScalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch("++", &Value::GT(a), r),
+            },
+            Value::G1Affine(a) => match &r {
+                Value::G1(_) | Value::G1Affine(_) | Value::VecG1(_) | Value::VecG1Affine(_) => {
+                    r.promote_to_vec();
+                    let mut a = vec![*a];
+                    a.append(r.to_vec_g1_affine_mut());
+                    *r = Value::vec_g1_affine(a);
+                }
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::VecIndex(_)
+                | Value::VecScalar(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G2Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Vec(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch("++", &Value::G1Affine(a), r),
+            },
+            Value::G2Affine(a) => match &r {
+                Value::G2(_) | Value::G2Affine(_) | Value::VecG2(_) | Value::VecG2Affine(_) => {
+                    r.promote_to_vec();
+                    let mut a = vec![*a];
+                    a.append(r.to_vec_g2_affine_mut());
+                    *r = Value::vec_g2_affine(a);
+                }
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::VecIndex(_)
+                | Value::VecScalar(_)
+                | Value::G1(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::Vec(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => mismatch("++", &Value::G2Affine(a), r),
+            },
+            // An index joins as a one-element index vector, which widens to field
+            // elements against field elements.
+            Value::Index(a) => Value::VecIndex(vec![a].into()).concat(r),
             Value::Vec(a) => match &r {
                 Value::Vec(_) => {
                     let mut a = a;
@@ -388,13 +841,25 @@ impl<C: Backend> Value<C> {
                     slf.to_vec_index_mut().append(r.to_vec_index_mut());
                     *r = slf;
                 }
-                _ => {
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => {
                     let mut a = a;
                     a.to_mut().push(r.clone());
                     *r = Value::Vec(a);
                 }
             },
-            _ => panic!("Not implemented"),
+            Value::Record(_) | Value::Poly(_) | Value::Unit | Value::Bool(_) => {
+                mismatch("++", &self, r)
+            }
         }
     }
 
@@ -425,7 +890,23 @@ impl<C: Backend> Value<C> {
             ATyp::Base(ABase::Fin(_r)) => match vec_value {
                 Value::Vec(v) => Value::VecIndex(v.into_iter().map(|i| i.to_index()).collect()),
                 Value::VecIndex(_) => vec_value,
-                _ => panic!("Expected Vec or VecIndex, found {}", vec_value),
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::VecScalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => panic!("Expected Vec or VecIndex, found {}", vec_value),
             },
             ATyp::Base(ABase::G1) => {
                 vec_value.to_vec_g1_mut();
@@ -472,7 +953,17 @@ impl<C: Backend> Value<C> {
                 .map(|g| Value::G2Affine(Arc::new(g)))
                 .collect(),
             Value::Vec(v) => v.into_vec(),
-            _ => panic!("Expected vector, found {}", self),
+            Value::Index(_)
+            | Value::Scalar(_)
+            | Value::G1(_)
+            | Value::G2(_)
+            | Value::GT(_)
+            | Value::G1Affine(_)
+            | Value::G2Affine(_)
+            | Value::Record(_)
+            | Value::Poly(_)
+            | Value::Unit
+            | Value::Bool(_) => panic!("Expected vector, found {}", self),
         }
     }
 }

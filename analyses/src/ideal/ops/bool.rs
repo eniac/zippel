@@ -80,14 +80,24 @@ pub fn neq_op<C: AnalysisBackend>(ctx: &mut EncodeCtx<'_, C>, var: &Var, x: &HOp
 }
 
 /// `x_j − y_j` for each coefficient slot `j` of the LUB type of `x` and `y`:
-/// `x == y` holds exactly when every difference is zero.
+/// `x == y` holds exactly when every difference is zero. A scalar compares with a polynomial
+/// as the constant polynomial, as the language's `==` types it.
 fn slot_differences<C: AnalysisBackend>(
     x_src: &PolySource<C>,
     y_src: &PolySource<C>,
 ) -> Vec<Polynomial<C::F>> {
-    let lub = ATyp::lub_equ(x_src.typ(), y_src.typ(), &Nothing).expect("equ_op: lub_equ failed");
-    let x_lifted = x_src.lift_to(&lub);
-    let y_lifted = y_src.lift_to(&lub);
+    let (x_lifted, y_lifted) = match (x_src.typ(), y_src.typ()) {
+        (p @ ATyp::Poly(_), ATyp::Base(ABase::Scalar | ABase::Fin(_))) => {
+            (x_src.lift_to(p), y_src.inject_constant_to(p))
+        }
+        (ATyp::Base(ABase::Scalar | ABase::Fin(_)), p @ ATyp::Poly(_)) => {
+            (x_src.inject_constant_to(p), y_src.lift_to(p))
+        }
+        (xt, yt) => {
+            let lub = ATyp::lub_equ(xt, yt, &Nothing).expect("equ_op: lub_equ failed");
+            (x_src.lift_to(&lub), y_src.lift_to(&lub))
+        }
+    };
     x_lifted
         .polys
         .iter()

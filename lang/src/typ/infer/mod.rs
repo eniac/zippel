@@ -372,7 +372,19 @@ impl CRef<'_> {
     ) -> Result<CTyp, TypeError> {
         let Cx { kctx, .. } = env.cx;
         let (ta, tb) = (env.typ(a), env.typ(b));
-        let t = CTyp::lub_op(op, &ta, &tb, kctx).map_err(|_| {
+        // A scalar compares with a polynomial as the constant polynomial, the way `+` combines
+        // them. Only the comparison accepts the pair: `lub_equ` also joins vector literal
+        // elements and branches, which must not mix polynomials and scalars.
+        let rule = match (&ta, &tb) {
+            (CTyp::Poly(..), CTyp::Base(_) | CTyp::Fin(_) | CTyp::FieldLiteral)
+            | (CTyp::Base(_) | CTyp::Fin(_) | CTyp::FieldLiteral, CTyp::Poly(..))
+                if matches!(op, BinOp::Equ | BinOp::Neq) =>
+            {
+                BinOp::Add
+            }
+            _ => op,
+        };
+        let t = CTyp::lub_op(rule, &ta, &tb, kctx).map_err(|_| {
             TypeError::Bin(
                 kctx.clone(),
                 op,

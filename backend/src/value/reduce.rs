@@ -59,7 +59,14 @@ impl<C: Backend> Value<C> {
                     .into_par_iter()
                     .reduce(|| Value::<C>::one(&elem_typ), |a, b| a * b)
             }
-            _ => {
+            BinOp::Sub
+            | BinOp::Div
+            | BinOp::Pow
+            | BinOp::Dot
+            | BinOp::Concat
+            | BinOp::Rem
+            | BinOp::Equ
+            | BinOp::Neq => {
                 let mut iter = elements.into_iter();
                 let first = iter.next().unwrap();
                 return iter.try_fold(first, |acc, x| acc.value_bin(op, x));

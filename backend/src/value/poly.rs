@@ -22,10 +22,41 @@ pub(super) fn value_scalars<C: Backend>(v: &Value<C>) -> std::borrow::Cow<'_, [C
             .map(|x| match x {
                 Value::Scalar(f) => *f,
                 Value::Index(i) => C::F::from_usize(*i),
-                _ => panic!("Expected scalar vector, found {v}"),
+                Value::VecIndex(_)
+                | Value::VecScalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Vec(_)
+                | Value::Record(_)
+                | Value::Poly(_)
+                | Value::Unit
+                | Value::Bool(_) => panic!("Expected scalar vector, found {v}"),
             })
             .collect(),
-        _ => panic!("Expected scalar vector, found {}", v),
+        Value::Index(_)
+        | Value::Scalar(_)
+        | Value::G1(_)
+        | Value::G2(_)
+        | Value::GT(_)
+        | Value::VecG1(_)
+        | Value::VecG2(_)
+        | Value::VecGT(_)
+        | Value::G1Affine(_)
+        | Value::G2Affine(_)
+        | Value::VecG1Affine(_)
+        | Value::VecG2Affine(_)
+        | Value::Record(_)
+        | Value::Poly(_)
+        | Value::Unit
+        | Value::Bool(_) => panic!("Expected scalar vector, found {}", v),
     }
 }
 
@@ -39,7 +70,24 @@ fn ilog2_ceil(n: usize) -> u32 {
 fn value_into_scalar_vec<C: Backend>(v: Value<C>) -> Vec<C::F> {
     match v {
         Value::VecScalar(xs) => xs.into_vec(),
-        other => value_scalars::<C>(&other).into_owned(),
+        other @ (Value::Index(_)
+        | Value::Scalar(_)
+        | Value::VecIndex(_)
+        | Value::G1(_)
+        | Value::G2(_)
+        | Value::GT(_)
+        | Value::VecG1(_)
+        | Value::VecG2(_)
+        | Value::VecGT(_)
+        | Value::G1Affine(_)
+        | Value::G2Affine(_)
+        | Value::VecG1Affine(_)
+        | Value::VecG2Affine(_)
+        | Value::Vec(_)
+        | Value::Record(_)
+        | Value::Poly(_)
+        | Value::Unit
+        | Value::Bool(_)) => value_scalars::<C>(&other).into_owned(),
     }
 }
 
@@ -124,9 +172,41 @@ impl<C: Backend> Value<C> {
             Value::Poly(poly) => poly,
             Value::VecScalar(_) | Value::VecIndex(_) => match self.value_poly_owned() {
                 Value::Poly(poly) => poly,
-                _ => unreachable!("a coefficient vector lifts to a polynomial"),
+                Value::Index(_)
+                | Value::Scalar(_)
+                | Value::VecIndex(_)
+                | Value::VecScalar(_)
+                | Value::G1(_)
+                | Value::G2(_)
+                | Value::GT(_)
+                | Value::VecG1(_)
+                | Value::VecG2(_)
+                | Value::VecGT(_)
+                | Value::G1Affine(_)
+                | Value::G2Affine(_)
+                | Value::VecG1Affine(_)
+                | Value::VecG2Affine(_)
+                | Value::Vec(_)
+                | Value::Record(_)
+                | Value::Unit
+                | Value::Bool(_) => unreachable!("a coefficient vector lifts to a polynomial"),
             },
-            other => panic!("expected a polynomial, found {other}"),
+            other @ (Value::Index(_)
+            | Value::Scalar(_)
+            | Value::G1(_)
+            | Value::G2(_)
+            | Value::GT(_)
+            | Value::VecG1(_)
+            | Value::VecG2(_)
+            | Value::VecGT(_)
+            | Value::G1Affine(_)
+            | Value::G2Affine(_)
+            | Value::VecG1Affine(_)
+            | Value::VecG2Affine(_)
+            | Value::Vec(_)
+            | Value::Record(_)
+            | Value::Unit
+            | Value::Bool(_)) => panic!("expected a polynomial, found {other}"),
         }
     }
 
@@ -145,7 +225,23 @@ impl<C: Backend> Value<C> {
         let point: Vec<C::F> = match other {
             Value::Scalar(x) => vec![*x],
             Value::Index(i) => vec![C::F::from_usize(*i)],
-            _ => value_scalars::<C>(other).into_owned(),
+            Value::VecIndex(_)
+            | Value::VecScalar(_)
+            | Value::G1(_)
+            | Value::G2(_)
+            | Value::GT(_)
+            | Value::VecG1(_)
+            | Value::VecG2(_)
+            | Value::VecGT(_)
+            | Value::G1Affine(_)
+            | Value::G2Affine(_)
+            | Value::VecG1Affine(_)
+            | Value::VecG2Affine(_)
+            | Value::Vec(_)
+            | Value::Record(_)
+            | Value::Poly(_)
+            | Value::Unit
+            | Value::Bool(_) => value_scalars::<C>(other).into_owned(),
         };
         *other = if point.len() == poly.num_vars() {
             Value::Scalar(poly.evaluate(&point).expect("a full point evaluates"))
@@ -173,7 +269,24 @@ impl<C: Backend> Value<C> {
             ATyp::Poly(PolyTyp::Uni { degree: m }) => {
                 let mut coeffs = match self {
                     Value::Poly(p) => p.to_univariate().into_coeffs(),
-                    _ => value_scalars::<C>(self).into_owned(),
+                    Value::Index(_)
+                    | Value::Scalar(_)
+                    | Value::VecIndex(_)
+                    | Value::VecScalar(_)
+                    | Value::G1(_)
+                    | Value::G2(_)
+                    | Value::GT(_)
+                    | Value::VecG1(_)
+                    | Value::VecG2(_)
+                    | Value::VecGT(_)
+                    | Value::G1Affine(_)
+                    | Value::G2Affine(_)
+                    | Value::VecG1Affine(_)
+                    | Value::VecG2Affine(_)
+                    | Value::Vec(_)
+                    | Value::Record(_)
+                    | Value::Unit
+                    | Value::Bool(_) => value_scalars::<C>(self).into_owned(),
                 };
                 assert!(
                     coeffs.len() <= m + 1,
@@ -195,12 +308,31 @@ impl<C: Backend> Value<C> {
                             panic!("coef: an Mle({n}) value is a sum of multilinear extensions")
                         }
                     },
-                    _ => value_scalars::<C>(self).into_owned(),
+                    Value::Index(_)
+                    | Value::Scalar(_)
+                    | Value::VecIndex(_)
+                    | Value::VecScalar(_)
+                    | Value::G1(_)
+                    | Value::G2(_)
+                    | Value::GT(_)
+                    | Value::VecG1(_)
+                    | Value::VecG2(_)
+                    | Value::VecGT(_)
+                    | Value::G1Affine(_)
+                    | Value::G2Affine(_)
+                    | Value::VecG1Affine(_)
+                    | Value::VecG2Affine(_)
+                    | Value::Vec(_)
+                    | Value::Record(_)
+                    | Value::Unit
+                    | Value::Bool(_) => value_scalars::<C>(self).into_owned(),
                 };
                 assert_eq!(table.len(), len, "coef: an Mle({n}) has 2^{n} evaluations");
                 table
             }
-            _ => panic!("coef of a {typ}: typing allows it on Uni and Mle only"),
+            ATyp::Base(_) | ATyp::Vec(..) | ATyp::Record(_) | ATyp::Poly(_) => {
+                panic!("coef of a {typ}: typing allows it on Uni and Mle only")
+            }
         };
         Value::vec_scalar(coeffs)
     }
@@ -229,7 +361,23 @@ impl<C: Backend> Value<C> {
                 let coeffs = v.iter().map(|i| C::F::from_usize(*i)).collect();
                 Value::poly(VirtualPolynomial::univariate(coeffs))
             }
-            _ => panic!("Expected vec scalar, found {}", self),
+            Value::Index(_)
+            | Value::Scalar(_)
+            | Value::G1(_)
+            | Value::G2(_)
+            | Value::GT(_)
+            | Value::VecG1(_)
+            | Value::VecG2(_)
+            | Value::VecGT(_)
+            | Value::G1Affine(_)
+            | Value::G2Affine(_)
+            | Value::VecG1Affine(_)
+            | Value::VecG2Affine(_)
+            | Value::Vec(_)
+            | Value::Record(_)
+            | Value::Poly(_)
+            | Value::Unit
+            | Value::Bool(_) => panic!("Expected vec scalar, found {}", self),
         }
     }
 
