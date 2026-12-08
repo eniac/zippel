@@ -737,7 +737,7 @@ mod op_integration {
     /// field shows with small numbers.
     mod tiny {
         use ark_ff::{Fp64, MontBackend, MontConfig, PrimeField};
-        use backend::backends::NoKey;
+        use backend::backends::NoPreComputation;
         use backend::{Backend, NoGroup, NoPairing};
         use std::fmt;
         use std::marker::PhantomData;
@@ -767,8 +767,8 @@ mod op_integration {
             type G1 = NoGroup<F>;
             type G2 = NoGroup<F>;
             type P = NoPairing<NoGroup<F>>;
-            type G1Key = NoKey;
-            type G2Key = NoKey;
+            type G1PreComputation = NoPreComputation;
+            type G2PreComputation = NoPreComputation;
             type Analysis = Self;
             const HAS_PAIRING: bool = false;
             const HAS_GROUP: bool = false;

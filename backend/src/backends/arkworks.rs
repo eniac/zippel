@@ -2,7 +2,7 @@
 //! Edwards curve, and pairing engine as [`Field`], [`Group`] and [`Pairing`], the
 //! pairing backends' G2 key, and the arkworks backends Zippel ships.
 
-use super::{Backend, G2Points, GT, Key, KeySide, Keyed, NoKey, plain_multi_pairing};
+use super::{Backend, G2Points, GT, NoPreComputation, PreComputation, Side, plain_multi_pairing};
 use crate::algebra::{Field, Group, Pairing};
 use crate::backends::nothing::NoPairing;
 use ark_ec::bls12::Bls12;
@@ -255,42 +255,41 @@ where
     }
 }
 
-/// The key a pairing backend keeps for second-source-group points (a verifier key):
-/// each point prepared for arkworks' Miller loop. A concatenation keeps its points'
-/// preparations.
-pub struct ArkPairingKey<P: ark_ec::pairing::Pairing>(Vec<P::G2Prepared>);
+/// The precomputation a pairing backend keeps for second-source-group points (a verifier key):
+/// each point prepared for arkworks' Miller loop. It serves any range of its points, and
+/// a concatenation keeps its points' preparations.
+pub struct ArkPreparedG2<P: ark_ec::pairing::Pairing>(Vec<P::G2Prepared>);
 
-impl<P: ark_ec::pairing::Pairing> ArkPairingKey<P> {
-    /// The preparations of the points at `view` (`None` for all of them).
-    fn at(&self, view: Option<Range<usize>>) -> &[P::G2Prepared] {
-        &self.0[view.unwrap_or(0..self.0.len())]
-    }
-}
+impl<P: ark_ec::pairing::Pairing> PreComputation<P::G2Affine> for ArkPreparedG2<P> {
+    type View<'a> = &'a [P::G2Prepared];
 
-impl<P: ark_ec::pairing::Pairing> Key<P::G2Affine> for ArkPairingKey<P> {
     fn prepare(points: &[P::G2Affine]) -> Option<Self> {
-        Some(ArkPairingKey(
+        Some(ArkPreparedG2(
             points.par_iter().map(|&p| P::G2Prepared::from(p)).collect(),
         ))
     }
 
-    /// The two sides' preparations, a side without a key prepared now.
+    fn view(&self, range: Range<usize>) -> Option<&[P::G2Prepared]> {
+        Some(&self.0[range])
+    }
+
+    /// The two sides' preparations, a side without any prepared now.
     fn concat(
-        left: KeySide<'_, Self, P::G2Affine>,
-        right: KeySide<'_, Self, P::G2Affine>,
+        left: Side<'_, Self, P::G2Affine>,
+        right: Side<'_, Self, P::G2Affine>,
     ) -> Option<Self> {
-        let prepared = |side: KeySide<'_, Self, P::G2Affine>| match side {
-            KeySide::Keyed(k) => k.key.at(k.view).to_vec(),
-            KeySide::Points(points) => points.par_iter().map(|&p| P::G2Prepared::from(p)).collect(),
+        let prepared = |side: Side<'_, Self, P::G2Affine>| match side {
+            Side::PreComputed(prepared) => prepared.to_vec(),
+            Side::Points(points) => points.par_iter().map(|&p| P::G2Prepared::from(p)).collect(),
         };
         let mut all = prepared(left);
         all.extend(prepared(right));
-        Some(ArkPairingKey(all))
+        Some(ArkPreparedG2(all))
     }
 }
 
-/// `Σ e(g1[i], g2[i])` over a key's prepared G2 points: the pairing backends'
-/// [`Backend::multi_pairing`] when the G2 operand has a key.
+/// `Σ e(g1[i], g2[i])` over prepared G2 points: the pairing backends'
+/// [`Backend::multi_pairing`] when the G2 operand's key serves it.
 ///
 /// arkworks' Miller loop consumes its preparations, and stored ones can only be cloned,
 /// so the pairs go through it a chunk at a time: the clones never exceed one chunk, and
@@ -298,36 +297,35 @@ impl<P: ark_ec::pairing::Pairing> Key<P::G2Affine> for ArkPairingKey<P> {
 /// `multi_pairing`.
 ///
 /// # Panics
-/// Panics if `g1` and the viewed points have different lengths.
+/// Panics if `g1` and `g2` have different lengths.
 pub fn keyed_multi_pairing<P: ark_ec::pairing::Pairing>(
     g1: &[P::G1],
-    key: Keyed<'_, ArkPairingKey<P>>,
+    g2: &[P::G2Prepared],
 ) -> PairingOutput<P> {
     const CHUNK: usize = 32;
-    let b = key.key.at(key.view);
     assert_eq!(
         g1.len(),
-        b.len(),
+        g2.len(),
         "pairing {} G1 elements with {} G2 elements",
         g1.len(),
-        b.len()
+        g2.len()
     );
     let a = <P::G1 as CurveGroup>::normalize_batch(g1);
     let f = a
         .par_chunks(CHUNK)
-        .zip(b.par_chunks(CHUNK))
+        .zip(g2.par_chunks(CHUNK))
         .map(|(a, b)| P::multi_miller_loop(a.iter().copied(), b.iter().cloned()).0)
         .reduce(P::TargetField::one, |x, y| x * y);
     P::final_exponentiation(MillerLoopOutput(f)).expect("final exponentiation of a Miller loop")
 }
 
-/// [`Backend::multi_pairing`] for an arkworks pairing backend whose `G2Key` is an [`ArkPairingKey`]:
-/// by the G2 operand's prepared points when it has a key.
+/// [`Backend::multi_pairing`] for an arkworks pairing backend whose `G2PreComputation` is an [`ArkPreparedG2`]:
+/// by the G2 operand's prepared points when its key serves it.
 macro_rules! keyed_pairing_backend {
     () => {
         fn multi_pairing(g1: &[Self::G1], g2: &G2Points<Self>) -> GT<Self> {
-            match g2.key() {
-                Some(key) => keyed_multi_pairing(g1, key),
+            match g2.precomputed() {
+                Some(prepared) => keyed_multi_pairing(g1, prepared),
                 None => plain_multi_pairing::<Self>(g1, g2),
             }
         }
@@ -368,8 +366,8 @@ pub struct ArkEd25519 {}
 
 impl Backend for ArkBls12_381 {
     type Analysis = Self;
-    type G1Key = NoKey;
-    type G2Key = ArkPairingKey<Bls12<ark_bls12_381::Config>>;
+    type G1PreComputation = NoPreComputation;
+    type G2PreComputation = ArkPreparedG2<Bls12<ark_bls12_381::Config>>;
     type F = ark_bls12_381::Fr;
     type G1 = ark_bls12_381::G1Projective;
     type G2 = ark_bls12_381::G2Projective;
@@ -380,8 +378,8 @@ impl Backend for ArkBls12_381 {
 
 impl Backend for ArkBn254 {
     type Analysis = Self;
-    type G1Key = NoKey;
-    type G2Key = ArkPairingKey<Bn<ark_bn254::Config>>;
+    type G1PreComputation = NoPreComputation;
+    type G2PreComputation = ArkPreparedG2<Bn<ark_bn254::Config>>;
     type F = ark_bn254::Fr;
     type G1 = ark_bn254::G1Projective;
     type G2 = ark_bn254::G2Projective;
@@ -392,8 +390,8 @@ impl Backend for ArkBn254 {
 
 impl Backend for ArkMNT4_298 {
     type Analysis = Self;
-    type G1Key = NoKey;
-    type G2Key = ArkPairingKey<MNT4<ark_mnt4_298::Config>>;
+    type G1PreComputation = NoPreComputation;
+    type G2PreComputation = ArkPreparedG2<MNT4<ark_mnt4_298::Config>>;
     type F = ark_mnt4_298::Fr;
     type G1 = ark_mnt4_298::G1Projective;
     type G2 = ark_mnt4_298::G2Projective;
@@ -404,8 +402,8 @@ impl Backend for ArkMNT4_298 {
 
 impl Backend for ArkCurve25519 {
     type Analysis = Self;
-    type G1Key = NoKey;
-    type G2Key = NoKey;
+    type G1PreComputation = NoPreComputation;
+    type G2PreComputation = NoPreComputation;
     type F = ark_curve25519::Fr;
     type G1 = ark_curve25519::EdwardsProjective;
     type G2 = ark_curve25519::EdwardsProjective;
@@ -415,8 +413,8 @@ impl Backend for ArkCurve25519 {
 
 impl Backend for ArkSecp256k1 {
     type Analysis = Self;
-    type G1Key = NoKey;
-    type G2Key = NoKey;
+    type G1PreComputation = NoPreComputation;
+    type G2PreComputation = NoPreComputation;
     type F = ark_secp256k1::Fr;
     type G1 = ark_secp256k1::Projective;
     type G2 = ark_secp256k1::Projective;
@@ -426,8 +424,8 @@ impl Backend for ArkSecp256k1 {
 
 impl Backend for ArkPallas {
     type Analysis = Self;
-    type G1Key = NoKey;
-    type G2Key = NoKey;
+    type G1PreComputation = NoPreComputation;
+    type G2PreComputation = NoPreComputation;
     type F = ark_pallas::Fr;
     type G1 = ark_pallas::Projective;
     type G2 = ark_pallas::Projective;
@@ -437,8 +435,8 @@ impl Backend for ArkPallas {
 
 impl Backend for ArkVesta {
     type Analysis = Self;
-    type G1Key = NoKey;
-    type G2Key = NoKey;
+    type G1PreComputation = NoPreComputation;
+    type G2PreComputation = NoPreComputation;
     type F = ark_vesta::Fr;
     type G1 = ark_vesta::Projective;
     type G2 = ark_vesta::Projective;
@@ -448,8 +446,8 @@ impl Backend for ArkVesta {
 
 impl Backend for ArkEd25519 {
     type Analysis = Self;
-    type G1Key = NoKey;
-    type G2Key = NoKey;
+    type G1PreComputation = NoPreComputation;
+    type G2PreComputation = NoPreComputation;
     type F = ark_ed25519::Fr;
     type G1 = ark_ed25519::EdwardsProjective;
     type G2 = ark_ed25519::EdwardsProjective;

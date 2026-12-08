@@ -20,17 +20,17 @@ pub use arkworks::{
 };
 pub use ff_group::{DalekRistretto, PastaPallas};
 pub use hybrid::ArkFrRistretto;
-pub use keys::{Key, KeySide, Keyed, NoKey};
+pub use keys::{NoPreComputation, PreComputation, Side};
 
 use crate::value::points::Points;
 
 /// First-source-group points with any data the backend keeps for them as a key
-/// ([`Backend::G1Key`]).
-pub type G1Points<C> = Points<G1Affine<C>, <C as Backend>::G1Key>;
+/// ([`Backend::G1PreComputation`]).
+pub type G1Points<C> = Points<G1Affine<C>, <C as Backend>::G1PreComputation>;
 
 /// Second-source-group points with any data the backend keeps for them as a key
-/// ([`Backend::G2Key`]).
-pub type G2Points<C> = Points<G2Affine<C>, <C as Backend>::G2Key>;
+/// ([`Backend::G2PreComputation`]).
+pub type G2Points<C> = Points<G2Affine<C>, <C as Backend>::G2PreComputation>;
 
 use crate::algebra::{Field, Group, Pairing};
 use std::fmt;
@@ -52,10 +52,10 @@ pub trait Backend:
     /// The pairing.
     type P: Pairing<G1 = Self::G1, G2 = Self::G2>;
     /// What this backend keeps for first-source-group points declared as a key
-    /// (see [`crate::keys`]); [`NoKey`] for nothing.
-    type G1Key: Key<G1Affine<Self>>;
+    /// (see [`crate::keys`]); [`NoPreComputation`] for nothing.
+    type G1PreComputation: PreComputation<G1Affine<Self>>;
     /// What this backend keeps for second-source-group points declared as a key.
-    type G2Key: Key<G2Affine<Self>>;
+    type G2PreComputation: PreComputation<G2Affine<Self>>;
     /// The backend the static analyses run on in place of this one: the arkworks
     /// backend with the same scalar field and the same capabilities (`Self` for an
     /// arkworks-field backend). The analyses see only the field, encoding group elements
@@ -70,8 +70,8 @@ pub trait Backend:
     /// Whether `G1` and `G2` are real groups; lowering rejects group values otherwise.
     const HAS_GROUP: bool = true;
 
-    /// `Σ scalars[i]·points[i]`. The default ignores the points' key; a backend whose
-    /// key speeds this up overrides it and reads [`Points::key`].
+    /// `Σ scalars[i]·points[i]`. The default ignores the points' precomputation; a backend
+    /// whose precomputation speeds this up overrides it and reads [`Points::precomputed`].
     ///
     /// # Panics
     /// Panics if the two have different lengths.
@@ -87,7 +87,7 @@ pub trait Backend:
         Self::G2::msm(points, scalars)
     }
 
-    /// `Σ e(g1[i], g2[i])`. The default, [`plain_multi_pairing`], ignores `g2`'s key.
+    /// `Σ e(g1[i], g2[i])`. The default, [`plain_multi_pairing`], ignores `g2`'s precomputation.
     ///
     /// # Panics
     /// Panics if the two have different lengths.

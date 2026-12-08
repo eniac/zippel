@@ -68,14 +68,14 @@ fn check_analysis_twin<C: Backend>() {
 /// # Panics
 /// At the first property that fails.
 fn check_keys<C: Backend, R: Rng + ?Sized>(rng: &mut R) {
-    use crate::backends::{G1Points, G2Points, Key, KeySide};
+    use crate::backends::{G1Points, G2Points, PreComputation, Side};
     for n in [1, 5, 40] {
         let g1: Vec<C::G1> = (0..n).map(|_| C::G1::rand(rng)).collect();
         let g2: Vec<C::G2> = (0..n).map(|_| C::G2::rand(rng)).collect();
         let (a1, a2) = (C::G1::normalize_batch(&g1), C::G2::normalize_batch(&g2));
         let scalars: Vec<C::F> = (0..n).map(|_| C::F::rand(rng)).collect();
-        let p1 = G1Points::<C>::keyed(a1.clone(), Key::prepare);
-        let p2 = G2Points::<C>::keyed(a2.clone(), Key::prepare);
+        let p1 = G1Points::<C>::keyed(a1.clone(), PreComputation::prepare);
+        let p2 = G2Points::<C>::keyed(a2.clone(), PreComputation::prepare);
         for r in [0..n, n / 2..n] {
             let (v1, v2) = (p1.slice(r.clone()), p2.slice(r.clone()));
             assert_eq!(
@@ -98,8 +98,11 @@ fn check_keys<C: Backend, R: Rng + ?Sized>(rng: &mut R) {
         }
         let (front, back) = (p2.slice(n / 2..n), p2.slice(0..n / 2));
         if C::HAS_PAIRING
-            && let (Some(f), Some(b)) = (front.key(), back.key())
-            && let Some(joined) = <C::G2Key as Key<_>>::concat(KeySide::Keyed(f), KeySide::Keyed(b))
+            && let (Some(f), Some(b)) = (front.precomputed(), back.precomputed())
+            && let Some(joined) = <C::G2PreComputation as PreComputation<_>>::concat(
+                Side::PreComputed(f),
+                Side::PreComputed(b),
+            )
         {
             let order: Vec<usize> = (n / 2..n).chain(0..n / 2).collect();
             let (o1, o2): (Vec<_>, Vec<_>) = order.iter().map(|&i| (g1[i], g2[i])).unzip();

@@ -1530,7 +1530,7 @@ fn ram_ref_slice_of_a_g2_key_matches_the_copy() {
         .map(|_| <TestConfig as Backend>::G1::rand(&mut rng))
         .collect();
     let g2: Vec<G2> = points[1..4].iter().map(|&p| p.into()).collect();
-    let keyed = p.key().map(|_| TestConfig::multi_pairing(&g1, p));
+    let keyed = p.precomputed().map(|_| TestConfig::multi_pairing(&g1, p));
     assert_eq!(
         keyed,
         Some(<<TestConfig as Backend>::P as crate::Pairing>::multi_pairing(&g1, &g2))

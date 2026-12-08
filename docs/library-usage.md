@@ -216,7 +216,7 @@ If your curve's types implement `ff::PrimeField` and
 `group::Group + group::GroupEncoding`, a marker type is all you need:
 
 ```rust
-use zippel::backend::backends::NoKey;
+use zippel::backend::backends::NoPreComputation;
 use zippel::backend::backends::ff_group::{FfPoint, FfScalar};
 use zippel::backend::{Backend, NoPairing};
 
@@ -234,8 +234,8 @@ impl Backend for MyCurve {
     type G1 = FfPoint<my_curve::Point>;
     type G2 = Self::G1;
     type P = NoPairing<Self::G1>;
-    type G1Key = NoKey;
-    type G2Key = NoKey;
+    type G1PreComputation = NoPreComputation;
+    type G2PreComputation = NoPreComputation;
     // The arkworks backend with the same scalar field.
     type Analysis = zippel::backend::ArkCurve25519;
     const HAS_PAIRING: bool = false;
@@ -248,14 +248,17 @@ engines need an arkworks field; a backend whose field already comes from
 arkworks names `Self`. This requirement goes away once the engines handle
 any field.
 
-`G1Key` and `G2Key` hold what the backend keeps for point vectors that a
+`G1PreComputation` and `G2PreComputation` hold what the backend keeps for point vectors that a
 harness declares as keys with `Value::vec_g1_key` or `Value::vec_g2_key`,
-such as commitment or verifier keys reused across operations. `NoKey`
-keeps nothing. A key type implements `backends::Key` (`prepare`, and
-optionally `concat`). The operations that use keys, `msm_g1`, `msm_g2` and
+such as commitment or verifier keys reused across operations. `NoPreComputation`
+keeps nothing. A precomputation type implements `backends::PreComputation`:
+`prepare`; `view`, the part that serves a range of the points (`None` when
+nothing does, such as tables that serve only the whole vector); and
+optionally `concat`. The operations that use it, `msm_g1`, `msm_g2` and
 `multi_pairing`, are `Backend` methods with plain default implementations;
-a backend overrides them to read `points.key()`. If a backend speeds up
-several operations, one key type holds the data for all of them.
+a backend overrides them to read `points.precomputed()`. If a backend speeds
+up several operations, one precomputation type holds the data for all of
+them.
 
 `FfPoint<G>` uses a generic Pippenger MSM. To use the curve's own MSM
 instead, implement
@@ -282,7 +285,7 @@ complete examples.
 - `Pairing`: `pairing` and `multi_pairing`. A backend without a pairing
   uses `NoPairing` and sets `HAS_PAIRING = false`. A prepared form of the
   second operand, which arkworks keeps for a verifier key, belongs in the
-  backend's `G2Key` rather than in the trait.
+  backend's `G2PreComputation` rather than in the trait.
 
 Rust's orphan rule means you need a newtype around any type your crate
 does not own, as `FfScalar` and `FfPoint` are.

@@ -18,7 +18,7 @@ mod test_division;
 #[cfg(test)]
 mod tests;
 
-use crate::backends::keys::Key;
+use crate::backends::keys::PreComputation;
 use crate::poly::virtual_polynomial::{Shape, VirtualPolynomial};
 use crate::value::points::Points;
 use crate::value::shared::Shared;
@@ -358,17 +358,23 @@ impl<C: Backend> Value<C> {
     }
 
     /// `points` declared as a key: an operand reused across operations (a commitment
-    /// key), for which the backend may keep data ([`Backend::G1Key`]).
+    /// key), for which the backend may keep data ([`Backend::G1PreComputation`]).
     #[must_use]
     pub fn vec_g1_key(points: Vec<G1Affine<C>>) -> Self {
-        Value::VecG1Affine(Points::keyed(points, <C::G1Key as Key<_>>::prepare))
+        Value::VecG1Affine(Points::keyed(
+            points,
+            <C::G1PreComputation as PreComputation<_>>::prepare,
+        ))
     }
 
     /// `points` declared as a key: an operand reused across operations (a verifier
-    /// key), for which the backend may keep data ([`Backend::G2Key`]).
+    /// key), for which the backend may keep data ([`Backend::G2PreComputation`]).
     #[must_use]
     pub fn vec_g2_key(points: Vec<G2Affine<C>>) -> Self {
-        Value::VecG2Affine(Points::keyed(points, <C::G2Key as Key<_>>::prepare))
+        Value::VecG2Affine(Points::keyed(
+            points,
+            <C::G2PreComputation as PreComputation<_>>::prepare,
+        ))
     }
 
     /// A vector of affine first-source-group points.
