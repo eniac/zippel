@@ -11,7 +11,7 @@ use ark_ff::PrimeField;
 use ark_serialize::*;
 use ark_std::Zero;
 use core::ops::Index;
-use merlin::Transcript;
+use crate::upstream::fiat_shamir::Transcript; // upstream: use merlin::Transcript;
 
 #[cfg(feature = "multicore")]
 use rayon::prelude::*;
@@ -312,7 +312,7 @@ impl<F> Index<usize> for DensePolynomial<F> {
 }
 
 impl<G: CurveGroup> AppendToTranscript<G> for PolyCommitment<G> {
-  fn append_to_transcript(&self, label: &'static [u8], transcript: &mut impl ProofTranscript<G>) {
+  fn append_to_transcript(&self, label: &'static [u8], transcript: &mut Transcript) {
     transcript.append_message(label, b"poly_commitment_begin");
     for i in 0..self.C.len() {
       transcript.append_point(b"poly_commitment_share", &self.C[i]);
@@ -338,10 +338,10 @@ impl<G: CurveGroup> PolyEvalProof<G> {
     Zr: &G::ScalarField,  // evaluation of \widetilde{Z}(r)
     blind_Zr_opt: Option<&G::ScalarField>, // specifies a blind for Zr
     gens: &PolyCommitmentGens<G>,
-    transcript: &mut impl ProofTranscript<G>,
+    transcript: &mut Transcript,
     random_tape: &mut RandomTape<G>,
   ) -> (PolyEvalProof<G>, G) {
-    <_ as ProofTranscript<G>>::append_protocol_name(
+    <Transcript as ProofTranscript<G>>::append_protocol_name(
       transcript,
       PolyEvalProof::<G>::protocol_name(),
     );
@@ -393,12 +393,12 @@ impl<G: CurveGroup> PolyEvalProof<G> {
   pub fn verify(
     &self,
     gens: &PolyCommitmentGens<G>,
-    transcript: &mut impl ProofTranscript<G>,
+    transcript: &mut Transcript,
     r: &[G::ScalarField], // point at which the polynomial is evaluated
     C_Zr: &G,             // commitment to \widetilde{Z}(r)
     comm: &PolyCommitment<G>,
   ) -> Result<(), ProofVerifyError> {
-    <_ as ProofTranscript<G>>::append_protocol_name(
+    <Transcript as ProofTranscript<G>>::append_protocol_name(
       transcript,
       PolyEvalProof::<G>::protocol_name(),
     );
@@ -421,7 +421,7 @@ impl<G: CurveGroup> PolyEvalProof<G> {
   pub fn verify_plain(
     &self,
     gens: &PolyCommitmentGens<G>,
-    transcript: &mut impl ProofTranscript<G>,
+    transcript: &mut Transcript,
     r: &[G::ScalarField], // point at which the polynomial is evaluated
     Zr: &G::ScalarField,  // evaluation \widetilde{Z}(r)
     comm: &PolyCommitment<G>,
