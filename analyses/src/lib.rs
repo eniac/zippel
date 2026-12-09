@@ -18,9 +18,6 @@
 // Unit tests live in a `#[cfg(test)]` module, apart from the code they test.
 #![warn(clippy::tests_outside_test_module)]
 
-#[cfg(test)]
-extern crate self as analyses;
-
 pub mod backend;
 /// Completeness analysis: verifier equations reduce to zero modulo the prover.
 pub mod completeness;

@@ -14,14 +14,6 @@
 // Unit tests live in a `#[cfg(test)]` module, apart from the code they test.
 #![warn(clippy::tests_outside_test_module)]
 
-// In #[cfg(test)] builds, alias the crate as `graph` so that test-only
-// modules included via `#[path]` from outside the crate root (e.g. the
-// `groebner_shared.rs` bench helper sourced by `speedup_bench.rs`) can
-// reference `graph::Var`, `graph::analyses::...`, etc. with the same
-// paths they use when compiled as external bench / integration test code.
-#[cfg(test)]
-extern crate self as graph;
-
 mod dep;
 /// Fiat-Shamir domain separation derived from a protocol's instance inputs.
 pub mod domain_separator;

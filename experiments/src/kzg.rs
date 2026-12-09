@@ -406,7 +406,7 @@ pub mod native_side {
 // KZG draws no challenges.
 // ---------------------------------------------------------------------------
 #[cfg(test)]
-mod cross_tests {
+mod tests {
     use crate::cross::Direction;
     use ark_bls12_381::{Bls12_381, Fr, G1Affine, G1Projective};
     use ark_ec::CurveGroup;

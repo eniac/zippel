@@ -25,7 +25,7 @@ fn make_inputs(sizes: &Ctx<lang::id::Tid, usize>) -> Ctx<Vid, Value<ArkBls12_381
     let base = VirtualPolynomial::dense_mle(num_vars, base_evals);
     let mut full_poly = base.clone();
     for _ in 1..max_degree {
-        full_poly = full_poly.poly_mul(&base);
+        full_poly = &full_poly * &base;
     }
     let poly = Value::poly(full_poly);
 

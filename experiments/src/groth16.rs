@@ -1009,7 +1009,7 @@ pub fn build_translated(num_constraints: usize) -> bridge::Translated {
 // protocol and the benchmark comparison is invalid.
 // ---------------------------------------------------------------------------
 #[cfg(test)]
-mod cross_tests {
+mod tests {
     use super::bridge::{Translated, witness_map};
     use super::build_translated;
     use super::native_side::{AffineKeys, Proof, prove, verify};

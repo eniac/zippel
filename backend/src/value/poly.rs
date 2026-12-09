@@ -152,7 +152,7 @@ impl<C: Backend> Value<C> {
     }
 
     /// `self` summed over every Boolean assignment to the variables outside `keep`, as a
-    /// polynomial in the kept ones (see [`VirtualPolynomial::sum_over_hypercube`] for its
+    /// polynomial in the kept ones (see `VirtualPolynomial::sum_over_hypercube` for its
     /// encoding).
     ///
     /// # Panics

@@ -181,6 +181,12 @@ unused helpers are still typechecked. Use `--size` to check specific sizes.
   `#[cfg(any(test, feature = "testing"))]` (`lang::testing`, `graph::testing`).
   Tests sit inside the `#[cfg(test)]` module, never at a source file's top
   level (`clippy::tests_outside_test_module`, set in each library's `lib.rs`).
+  Production code holds no test-only code: no `#[cfg(test)]` method, field,
+  branch, import or `cfg!(test)` outside a `tests` module. A helper only tests
+  need lives in the `tests` module as a free function (`poly/variant/tests.rs`'s
+  `to_dense`), and a method only its own tests call is deleted. The one
+  exception is `experiments`' cross-verification, whose test builds swap in
+  fixed-challenge transcripts (DECISIONS 2026-12-08).
 - Declarations are indexed by phase: `P: Phase` (`lang/src/ast/phase.rs`) is
   `Parsed` (what the parser produces: symbolic sizes, a source position on every
   part, unwritten parts absent) or `Concrete` (numeric sizes, no positions in

@@ -71,15 +71,15 @@ fn group_values<C: Backend>() -> Vec<(&'static str, Value<C>)> {
         ("g2", Value::g2(g2)),
         ("vec_g1", Value::vec_g1(vec![g1, g1 + g1])),
         ("vec_g2", Value::vec_g2(vec![g2, g2 + g2])),
-        ("g1_affine", Value::g1_affine(g1.normalize())),
-        ("g2_affine", Value::g2_affine(g2.normalize())),
+        ("g1_affine", Value::g1_affine(g1.to_affine())),
+        ("g2_affine", Value::g2_affine(g2.to_affine())),
         (
             "vec_g1_affine",
-            Value::vec_g1_affine(vec![g1.normalize(), (g1 + g1).normalize()]),
+            Value::vec_g1_affine(vec![g1.to_affine(), (g1 + g1).to_affine()]),
         ),
         (
             "vec_g2_affine",
-            Value::vec_g2_affine(vec![g2.normalize(), (g2 + g2).normalize()]),
+            Value::vec_g2_affine(vec![g2.to_affine(), (g2 + g2).to_affine()]),
         ),
         (
             "vec",
@@ -102,7 +102,7 @@ fn pairing_values<C: Backend>() -> Vec<(&'static str, Value<C>)> {
         ("vec_gt", Value::vec_gt(vec![gt, gt + gt])),
         (
             "vec_g2_prepared",
-            Value::vec_g2_key(vec![g2.normalize(), (g2 + g2).normalize()]),
+            Value::vec_g2_key(vec![g2.to_affine(), (g2 + g2).to_affine()]),
         ),
     ]
 }

@@ -112,13 +112,13 @@ impl<C: Backend> PartialEq for Value<C> {
             Value::VecIndex(a) => matches!(other, Value::VecIndex(b) if a == b),
             Value::VecScalar(a) => matches!(other, Value::VecScalar(b) if a == b),
             // Projective points compare by their normal form.
-            Value::G1(a) => matches!(other, Value::G1(b) if a.normalize() == b.normalize()),
-            Value::G2(a) => matches!(other, Value::G2(b) if a.normalize() == b.normalize()),
+            Value::G1(a) => matches!(other, Value::G1(b) if a.to_affine() == b.to_affine()),
+            Value::G2(a) => matches!(other, Value::G2(b) if a.to_affine() == b.to_affine()),
             Value::VecG1(a) => {
-                matches!(other, Value::VecG1(b) if a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.normalize() == y.normalize()))
+                matches!(other, Value::VecG1(b) if a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.to_affine() == y.to_affine()))
             }
             Value::VecG2(a) => {
-                matches!(other, Value::VecG2(b) if a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.normalize() == y.normalize()))
+                matches!(other, Value::VecG2(b) if a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.to_affine() == y.to_affine()))
             }
             Value::GT(a) => matches!(other, Value::GT(b) if a == b),
             Value::VecGT(a) => matches!(other, Value::VecGT(b) if a == b),
@@ -145,19 +145,19 @@ impl<C: Backend> std::hash::Hash for Value<C> {
             Value::VecIndex(v) => v.hash(state),
             Value::VecScalar(v) => v.hash(state),
             // Projective → affine for canonical hashing (matches PartialEq)
-            Value::G1(g) => g.normalize().hash(state),
-            Value::G2(g) => g.normalize().hash(state),
+            Value::G1(g) => g.to_affine().hash(state),
+            Value::G2(g) => g.to_affine().hash(state),
             Value::GT(g) => g.hash(state),
             Value::VecG1(v) => {
                 v.len().hash(state);
                 for g in v {
-                    g.normalize().hash(state);
+                    g.to_affine().hash(state);
                 }
             }
             Value::VecG2(v) => {
                 v.len().hash(state);
                 for g in v {
-                    g.normalize().hash(state);
+                    g.to_affine().hash(state);
                 }
             }
             Value::VecGT(v) => v.hash(state),
@@ -413,33 +413,6 @@ impl<C: Backend> Value<C> {
         Value::VecG2Affine(xs.into())
     }
 
-    /// Returns an integer representing the constructor order.
-    /// Higher values correspond to constructors defined earlier.
-    #[cfg(test)]
-    pub(crate) fn discriminant_order(&self) -> u8 {
-        match self {
-            Value::Poly(_) => 19,
-            Value::Index(_) => 15,
-            Value::Scalar(_) => 14,
-            Value::VecIndex(_) => 13,
-            Value::VecScalar(_) => 12,
-            Value::G1(_) => 10,
-            Value::G2(_) => 9,
-            Value::GT(_) => 8,
-            Value::VecG1(_) => 7,
-            Value::VecG2(_) => 6,
-            Value::VecGT(_) => 5,
-            Value::G1Affine(_) => 4,
-            Value::G2Affine(_) => 3,
-            Value::VecG1Affine(_) => 2,
-            Value::VecG2Affine(_) => 1,
-            Value::Vec(_) => 0,
-            Value::Record(_) => 0,
-            Value::Unit => 20,
-            Value::Bool(_) => 21,
-        }
-    }
-
     /// Lifts a machine integer into the backend scalar field.
     ///
     /// Used wherever an `Index`-typed operand has to meet a field-typed one. The
@@ -580,7 +553,7 @@ impl<C: Backend> Value<C> {
     /// checked. An index is accepted as a scalar, as arithmetic accepts it.
     ///
     /// A polynomial must have the type's shape and degree bound (see
-    /// [`VirtualPolynomial::conforms_to`]).
+    /// `VirtualPolynomial::conforms_to`).
     ///
     /// Unlike [`Self::typ`] this never panics, so it can vet a value that
     /// came from outside, such as a proof.

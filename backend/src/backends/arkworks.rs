@@ -121,11 +121,11 @@ macro_rules! curve_group {
                 *self += a;
             }
 
-            fn normalize(&self) -> Self::Affine {
+            fn to_affine(&self) -> Self::Affine {
                 self.into_affine()
             }
 
-            fn normalize_batch(v: &[Self]) -> Vec<Self::Affine> {
+            fn to_affine_batch(v: &[Self]) -> Vec<Self::Affine> {
                 <$curve as CurveGroup>::normalize_batch(v)
             }
 
@@ -187,11 +187,11 @@ impl<P: ark_ec::pairing::Pairing> Group for PairingOutput<P> {
         *self += a;
     }
 
-    fn normalize(&self) -> Self {
+    fn to_affine(&self) -> Self {
         *self
     }
 
-    fn normalize_batch(v: &[Self]) -> Vec<Self> {
+    fn to_affine_batch(v: &[Self]) -> Vec<Self> {
         v.to_vec()
     }
 

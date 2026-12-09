@@ -69,9 +69,9 @@ fn is_precomputed<C: Backend>(v: &Value<C>) -> bool {
 fn g1_points<C: Backend>(v: &Value<C>) -> crate::G1Points<C> {
     match v {
         Value::VecG1Affine(a) => a.clone(),
-        Value::G1(a) => vec![a.normalize()].into(),
+        Value::G1(a) => vec![a.to_affine()].into(),
         Value::G1Affine(a) => vec![**a].into(),
-        Value::VecG1(a) => C::G1::normalize_batch(a).into(),
+        Value::VecG1(a) => C::G1::to_affine_batch(a).into(),
         other @ (Value::Index(_)
         | Value::Scalar(_)
         | Value::VecIndex(_)
@@ -97,9 +97,9 @@ fn g1_points<C: Backend>(v: &Value<C>) -> crate::G1Points<C> {
 fn g2_points<C: Backend>(v: &Value<C>) -> crate::G2Points<C> {
     match v {
         Value::VecG2Affine(a) => a.clone(),
-        Value::G2(a) => vec![a.normalize()].into(),
+        Value::G2(a) => vec![a.to_affine()].into(),
         Value::G2Affine(a) => vec![**a].into(),
-        Value::VecG2(a) => C::G2::normalize_batch(a).into(),
+        Value::VecG2(a) => C::G2::to_affine_batch(a).into(),
         other @ (Value::Index(_)
         | Value::Scalar(_)
         | Value::VecIndex(_)

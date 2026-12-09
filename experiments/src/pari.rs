@@ -664,7 +664,7 @@ pub mod native_side {
 // proof, so only Zippel's is checked against a wrong one.)
 // ---------------------------------------------------------------------------
 #[cfg(test)]
-mod cross_tests {
+mod tests {
     use crate::cross::{Challenges, Direction};
     use crate::upstream::pari::{Pari, data_structures::Proof};
     use ark_bls12_381::{Bls12_381, Fr, G1Affine};

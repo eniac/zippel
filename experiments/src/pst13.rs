@@ -585,7 +585,7 @@ pub mod zippel_side {
 // byte-equality of the commitment and the per-round π values.
 // ---------------------------------------------------------------------------
 #[cfg(test)]
-mod cross_tests {
+mod tests {
     use super::shared::{Shared, build};
     use super::textbook_native_side::{Proof, prove, verify};
     use ark_bls12_381::G1Projective;

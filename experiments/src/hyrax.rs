@@ -327,7 +327,7 @@ pub mod native_side {
 // proof. The native takes its sponge, so it is given the challenge sequence.
 // ---------------------------------------------------------------------------
 #[cfg(test)]
-mod cross_tests {
+mod tests {
     use crate::cross::{Challenges, Direction};
     use crate::upstream::hyrax::{self as hyrax, Proof};
     use ark_bls12_381::{Fr, G1Affine};

@@ -78,7 +78,7 @@ experiments/
 │   ├── cache.rs           on-disk SRS cache
 │   ├── cross.rs           fixed-challenge cross-verification helpers (test-only)
 │   ├── ncloc.rs           protocol and native baseline source counts
-│   ├── spartan.rs         protocol harness + inline cross_tests
+│   ├── spartan.rs         protocol harness + inline cross-verification tests
 │   ├── sumcheck.rs
 │   ├── …                  other protocol harnesses
 │   ├── upstream/

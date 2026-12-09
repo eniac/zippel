@@ -95,7 +95,7 @@ impl<F: Field> VirtualPolynomial<F> {
     /// # Errors
     /// Returns [`PolyError::DimensionMismatch`] unless `free` lies inside the variables and
     /// `fixed` has one value for each of the others.
-    pub fn restrict(&self, free: Range<usize>, fixed: &[F]) -> Result<Self, PolyError> {
+    pub(crate) fn restrict(&self, free: Range<usize>, fixed: &[F]) -> Result<Self, PolyError> {
         check_free_range(self.num_vars, &free, fixed.len())?;
         if free.is_empty() {
             return Ok(Self::constant(self.evaluate(fixed)?, 0));
@@ -124,7 +124,7 @@ impl<F: Field> VirtualPolynomial<F> {
     /// Panics unless `keep` lies inside the variables, or if `2^(num_vars - keep.len())`
     /// overflows.
     #[must_use]
-    pub fn sum_over_hypercube(&self, keep: Range<usize>) -> Self {
+    pub(crate) fn sum_over_hypercube(&self, keep: Range<usize>) -> Self {
         assert!(
             keep.start <= keep.end && keep.end <= self.num_vars,
             "keeping variables {keep:?} of {}",

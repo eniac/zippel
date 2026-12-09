@@ -468,7 +468,7 @@ impl<C: Backend> Value<C> {
         match self {
             Value::VecG1Affine(v) => v.to_mut(),
             Value::VecG1(v) => {
-                *self = Value::vec_g1_affine(C::G1::normalize_batch(v));
+                *self = Value::vec_g1_affine(C::G1::to_affine_batch(v));
                 self.to_vec_g1_affine_mut()
             }
             Value::Index(_)
@@ -500,7 +500,7 @@ impl<C: Backend> Value<C> {
         match self {
             Value::VecG2Affine(v) => v.to_mut(),
             Value::VecG2(v) => {
-                *self = Value::vec_g2_affine(C::G2::normalize_batch(v));
+                *self = Value::vec_g2_affine(C::G2::to_affine_batch(v));
                 self.to_vec_g2_affine_mut()
             }
             Value::Index(_)

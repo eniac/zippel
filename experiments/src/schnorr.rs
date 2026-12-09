@@ -205,7 +205,7 @@ pub mod native_side {
 // challenge is the signature hash, so Zippel draws it through `SignatureHash`.
 // ---------------------------------------------------------------------------
 #[cfg(test)]
-mod cross_tests {
+mod tests {
     use crate::cross::Direction;
     use ark_bls12_381::{Fr, G1Affine, G1Projective};
     use ark_crypto_primitives::signature::SignatureScheme;

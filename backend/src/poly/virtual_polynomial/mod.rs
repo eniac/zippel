@@ -25,7 +25,7 @@ type Product<F> = (F, Vec<Arc<PolyVariant<F>>>);
 /// factors, `Σ c_i · Π_j f_ij`, the form sumcheck rounds work on without expanding it (after
 /// HyperPlonk's virtual polynomial). Every factor is in the polynomial's variables. A factor
 /// shared by several products is the same `Arc`, and operations on factors
-/// ([`Self::restrict`], the round kernel) visit it once. No product has a zero coefficient.
+/// (`restrict`, the round kernel) visit it once. No product has a zero coefficient.
 #[derive(Debug, Clone)]
 pub struct VirtualPolynomial<F: Field> {
     products: Vec<Product<F>>,
@@ -203,7 +203,7 @@ impl<F: Field> VirtualPolynomial<F> {
 
     /// Whether this has no products: zero by its form (`x - x` is not recognized;
     /// [`Self::same_polynomial`] compares polynomials).
-    pub fn is_zero(&self) -> bool {
+    pub(crate) fn is_zero(&self) -> bool {
         self.products.is_empty()
     }
 
@@ -211,7 +211,7 @@ impl<F: Field> VirtualPolynomial<F> {
     /// sparse tables, coefficient or evaluation form): their difference normalizes to zero. The
     /// language's `==` on polynomials; for true multivariate polynomials that multiplies the
     /// difference out (`Self::expand`).
-    pub fn same_polynomial(&self, other: &Self) -> bool {
+    pub(crate) fn same_polynomial(&self, other: &Self) -> bool {
         self.num_vars == other.num_vars && self.poly_sub(other).normalize().is_zero()
     }
 
@@ -234,7 +234,7 @@ impl<F: Field> VirtualPolynomial<F> {
     }
 
     /// The constant this is, when every factor is a constant.
-    pub fn to_scalar(&self) -> Option<F> {
+    pub(crate) fn to_scalar(&self) -> Option<F> {
         self.products
             .iter()
             .map(|(coeff, factors)| {
@@ -247,7 +247,7 @@ impl<F: Field> VirtualPolynomial<F> {
 
     /// `self + c`; adding zero adds nothing.
     #[must_use]
-    pub fn add_constant(&self, c: F) -> Self {
+    pub(crate) fn add_constant(&self, c: F) -> Self {
         let mut result = self.clone();
         if !c.is_zero() {
             result.products.push((c, Vec::new()));
@@ -256,7 +256,7 @@ impl<F: Field> VirtualPolynomial<F> {
     }
 
     /// Add two polynomials, merging their sums of products.
-    pub fn poly_add(&self, other: &Self) -> Self {
+    pub(crate) fn poly_add(&self, other: &Self) -> Self {
         let mut result = self.clone();
         result.add_scaled(other, F::one());
         result
@@ -292,14 +292,14 @@ impl<F: Field> VirtualPolynomial<F> {
     }
 
     /// Subtract two polynomials, merging their sums of products.
-    pub fn poly_sub(&self, other: &Self) -> Self {
+    pub(crate) fn poly_sub(&self, other: &Self) -> Self {
         let mut result = self.clone();
         result.add_scaled(other, -F::one());
         result
     }
 
     /// Multiply by a scalar
-    pub fn poly_mul_scalar(&self, scalar: F) -> Self {
+    pub(crate) fn poly_mul_scalar(&self, scalar: F) -> Self {
         let mut result = self.clone();
         if scalar.is_zero() {
             result.products.clear();
@@ -354,7 +354,7 @@ impl<F: Field> VirtualPolynomial<F> {
     ///
     /// # Panics
     /// Panics if the two have different numbers of variables.
-    pub fn poly_mul(&self, other: &Self) -> Self {
+    pub(crate) fn poly_mul(&self, other: &Self) -> Self {
         self.assert_same_vars(other);
         let products = self
             .products
@@ -381,7 +381,7 @@ impl<F: Field> VirtualPolynomial<F> {
     /// - in one variable: univariate coefficients ([`Self::to_univariate`]);
     /// - otherwise, a true multivariate polynomial (products of tables, multivariate factors,
     ///   mixes): its monomials (`Self::expand`).
-    pub fn normalize(&self) -> Cow<'_, PolyVariant<F>> {
+    pub(crate) fn normalize(&self) -> Cow<'_, PolyVariant<F>> {
         if let [(coeff, factors)] = self.products.as_slice()
             && coeff.is_one()
             && let [factor] = factors.as_slice()
@@ -406,7 +406,7 @@ impl<F: Field> VirtualPolynomial<F> {
     ///
     /// # Panics
     /// Panics unless this polynomial has one variable.
-    pub fn to_univariate(&self) -> DenseUni<F> {
+    pub(crate) fn to_univariate(&self) -> DenseUni<F> {
         assert_eq!(
             self.num_vars, 1,
             "a univariate form of a polynomial in one variable"
@@ -441,7 +441,7 @@ impl<F: Field> VirtualPolynomial<F> {
     ///   product of degree at most `d` in each variable (`Self::degree_bound`).
     ///
     /// Any other type gives `false`.
-    pub fn conforms_to(&self, typ: &crate::ATyp) -> bool {
+    pub(crate) fn conforms_to(&self, typ: &crate::ATyp) -> bool {
         use crate::ATyp;
         match *typ {
             ATyp::Poly(PolyTyp::Uni { degree: d }) => {
@@ -465,7 +465,7 @@ impl<F: Field> VirtualPolynomial<F> {
     /// # Errors
     /// [`PolyVariant::poly_div`]'s: [`PolyError::DivisionByZero`], or
     /// [`PolyError::Unsupported`] unless both are univariate.
-    pub fn poly_div(&self, other: &Self) -> Result<Self, PolyError> {
+    pub(crate) fn poly_div(&self, other: &Self) -> Result<Self, PolyError> {
         let result = self.normalize().poly_div(&other.normalize())?;
         Ok(VirtualPolynomial::from_poly(result))
     }
@@ -474,7 +474,7 @@ impl<F: Field> VirtualPolynomial<F> {
     ///
     /// # Errors
     /// As [`Self::poly_div`].
-    pub fn poly_rem(&self, other: &Self) -> Result<Self, PolyError> {
+    pub(crate) fn poly_rem(&self, other: &Self) -> Result<Self, PolyError> {
         let result = self.normalize().poly_rem(&other.normalize())?;
         Ok(VirtualPolynomial::from_poly(result))
     }

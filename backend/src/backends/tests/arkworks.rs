@@ -30,7 +30,7 @@ fn multi_pairing_matches_pairing_fold() {
 
 /// `g2` declared as a key of the BLS12-381 backend.
 fn arkworks_g2_key(g2: &[G2Projective]) -> G2Points<ArkBls12_381> {
-    let affine = <ArkBls12_381 as Backend>::G2::normalize_batch(g2);
+    let affine = <ArkBls12_381 as Backend>::G2::to_affine_batch(g2);
     let key = G2Points::<ArkBls12_381>::keyed(affine, PreComputation::prepare);
     assert!(
         key.precomputed().is_some(),
