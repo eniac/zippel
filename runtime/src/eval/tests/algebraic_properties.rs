@@ -10,7 +10,7 @@
 
 #[cfg(test)]
 mod scalar_field_properties {
-    use crate::eval::graph_tests::helpers::*;
+    use crate::eval::tests::helpers::*;
     use backend::ATyp;
     use graph::Op;
 
@@ -759,7 +759,7 @@ mod scalar_field_properties {
 
 #[cfg(test)]
 mod vector_properties {
-    use crate::eval::graph_tests::helpers::*;
+    use crate::eval::tests::helpers::*;
     use backend::{ATyp, Value};
     use graph::Op;
 
@@ -986,7 +986,7 @@ mod vector_properties {
 
 #[cfg(test)]
 mod complex_properties {
-    use crate::eval::graph_tests::helpers::*;
+    use crate::eval::tests::helpers::*;
     use backend::ATyp;
     use graph::Op;
 

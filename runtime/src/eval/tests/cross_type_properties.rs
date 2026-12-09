@@ -6,7 +6,7 @@
 
 #[cfg(test)]
 mod scalar_g1_properties {
-    use crate::eval::graph_tests::helpers::*;
+    use crate::eval::tests::helpers::*;
     use backend::{ATyp, Value};
     use graph::Op;
     use lang::id::Vid;
@@ -227,7 +227,7 @@ mod scalar_g1_properties {
 
 #[cfg(test)]
 mod mle_differential_tests {
-    use crate::eval::graph_tests::helpers::*;
+    use crate::eval::tests::helpers::*;
     use backend::poly::variant::DenseMle;
     use backend::{ATyp, PolyVariant, Value, VirtualPolynomial};
     use lang::id::Vid;
@@ -333,7 +333,7 @@ mod mle_differential_tests {
 
 #[cfg(test)]
 mod multivariate_app_tests {
-    use crate::eval::graph_tests::helpers::*;
+    use crate::eval::tests::helpers::*;
     use backend::poly::variant::{Multivariate, Term};
     use backend::{ATyp, PolyVariant, Value, VirtualPolynomial};
     use lang::id::Vid;

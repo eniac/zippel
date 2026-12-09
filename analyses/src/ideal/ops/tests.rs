@@ -1,6 +1,4 @@
-//! Shared test helpers for ops module tests.
-
-#![cfg(test)]
+//! Helpers for the tests of the ops modules.
 
 use crate::QualifierPropagation;
 use crate::TransClos;
@@ -20,7 +18,7 @@ use share::unwrap;
 
 use super::{Ideal, IdealBuilder};
 
-use crate::tests::lowered;
+use graph::testing::lowered;
 
 #[track_caller]
 pub fn trans_clos_from_src(src: &str) -> TransClos<ArkBls12_381> {

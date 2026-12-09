@@ -107,7 +107,7 @@ impl<C: Backend> ZippelDomainSeparator<C> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::test_helpers::lowered;
+    use crate::testing::lowered;
     use backend::ArkBls12_381;
     use log::debug;
     use share::Ctx;

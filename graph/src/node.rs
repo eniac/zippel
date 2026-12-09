@@ -409,3 +409,6 @@ impl<C: Backend, N> ToTraversal2<N> for Node<C, N> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

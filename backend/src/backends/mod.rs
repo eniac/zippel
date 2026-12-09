@@ -109,3 +109,6 @@ pub type GT<C> = <<C as Backend>::P as Pairing>::GT;
 pub type G1Affine<C> = <<C as Backend>::G1 as Group>::Affine;
 /// The normalized (affine) form of backend `C`'s second source group.
 pub type G2Affine<C> = <<C as Backend>::G2 as Group>::Affine;
+
+#[cfg(test)]
+mod tests;

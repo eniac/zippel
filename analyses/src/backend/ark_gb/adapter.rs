@@ -962,7 +962,7 @@ impl<F: Field, const W: usize> ArkMonomial<F, W> for ZippelTieredElimMono<W> {
 }
 
 #[cfg(test)]
-mod tiered_consistency_test {
+mod tests {
     use super::*;
     use ark_bls12_381::Fr;
 

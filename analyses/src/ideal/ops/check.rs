@@ -56,7 +56,7 @@ fn check_polys<C: AnalysisBackend>(ctx: &EncodeCtx<'_, C>, exp: &HOp<C>) -> Vec<
 #[cfg(test)]
 mod tests {
     use crate::ideal::IdealBuilder;
-    use crate::tests::lowered;
+    use graph::testing::lowered;
     use crate::{QualifierPropagation, TransClos};
     use backend::ArkBls12_381;
 

@@ -102,7 +102,6 @@ pub mod ram;
 pub mod record;
 pub mod reduce;
 pub mod sample;
-pub mod test_helpers;
 pub mod value;
 
 /// Panic with a standard message when an operation has no polynomial-ideal
@@ -115,3 +114,6 @@ pub fn uncovered_op(context: &str, target: &Var) -> ! {
         target.verbose()
     )
 }
+
+#[cfg(test)]
+mod tests;

@@ -525,7 +525,7 @@ fn inlined<C: AnalysisBackend>(
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_helpers::*;
+    use super::super::tests::*;
     use super::super::{Ideal, IdealBuilder};
     use backend::PolyTyp;
 

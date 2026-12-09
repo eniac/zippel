@@ -175,7 +175,7 @@ impl<A> ToTraversal1<A> for Box<A> {
 }
 
 #[cfg(test)]
-mod additional_tests {
+mod tests {
     use super::*;
 
     #[test]

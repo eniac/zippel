@@ -451,3 +451,6 @@ impl<F: Field> fmt::Display for PolyVariant<F> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

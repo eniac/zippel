@@ -4,8 +4,8 @@
 //! then builds an expected graph manually and asserts structural equality
 //! via the `PartialEq` (graph isomorphism) implementation.
 
-use super::test_helpers::lowered;
 use crate::node::ArgKind;
+use crate::testing::lowered;
 use crate::{
     Dep, DepType, GOp, GraphError, HOp, Node, Nothing, Op, PrivateValue, Ref, UDag, UDags, mk,
 };
@@ -3121,7 +3121,7 @@ fn nested_resolved_calls_can_lower_the_same_typed_module_twice() {
             verify(outer(poly([a]), a) == a)
         }
     ";
-    let typed = super::test_helpers::parse_and_check(src, &Ctx::new());
+    let typed = crate::testing::parse_and_check(src, &Ctx::new());
     let lower = || UDags::<B>::lower(&typed, crate::Relations::Lower).unwrap();
     let first = lower();
     let second = lower();

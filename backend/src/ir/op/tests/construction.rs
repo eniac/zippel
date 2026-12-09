@@ -5,9 +5,9 @@
 
 #[cfg(test)]
 mod op_construction_tests {
-    use crate::tests::test_helpers::*;
-    use crate::{GOp, Op};
-    use backend::{ATyp, Value};
+    use super::super::*;
+    use crate::ir::op::{GOp, Op};
+    use crate::{ATyp, Value};
     use lang::ast::{BinOp, CRange};
 
     type C = TestConfig;
@@ -268,7 +268,7 @@ mod op_construction_tests {
 
 #[cfg(test)]
 mod ref_tests {
-    use crate::Ref;
+    use crate::ir::op::Ref;
     use petgraph::graph::NodeIndex;
 
     #[test]
@@ -288,10 +288,10 @@ mod ref_tests {
 
 #[cfg(test)]
 mod op_additional_tests {
-    use crate::tests::test_helpers::*;
-    use crate::{GOp, Op, mk};
-    use backend::PolyTyp;
-    use backend::{ABase, ATyp, Value};
+    use super::super::*;
+    use crate::PolyTyp;
+    use crate::ir::op::{GOp, Op, mk};
+    use crate::{ABase, ATyp, Value};
     use lang::ast::BinOp;
     use lang::ast::CRange;
 
@@ -520,9 +520,9 @@ mod op_additional_tests {
         // Two `Uni(3)` polynomials; their FFTs are 4-vectors.
         let poly = |c: u64| {
             let coeffs = (0..4)
-                .map(|i| <C as backend::Backend>::F::from(c + i))
+                .map(|i| <C as crate::Backend>::F::from(c + i))
                 .collect();
-            GOp::<C>::value(&Value::poly(backend::VirtualPolynomial::univariate(coeffs)))
+            GOp::<C>::value(&Value::poly(crate::VirtualPolynomial::univariate(coeffs)))
         };
         let fft_a = Op::Fft(mk::<C>(poly(1)));
         let fft_b = Op::Fft(mk::<C>(poly(5)));
@@ -539,7 +539,7 @@ mod op_additional_tests {
         // Evaluations at 4 points interpolate to a `Uni(3)`.
         let evals = |c: u64| {
             let values = (0..4)
-                .map(|i| <C as backend::Backend>::F::from(c + i))
+                .map(|i| <C as crate::Backend>::F::from(c + i))
                 .collect();
             GOp::<C>::value(&Value::vec_scalar(values))
         };

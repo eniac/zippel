@@ -1,5 +1,5 @@
 ---
-source: backend/src/tests/golden_bytes.rs
+source: backend/src/value/tests/golden_bytes.rs
 expression: render(values)
 ---
 index: 0700000000000000

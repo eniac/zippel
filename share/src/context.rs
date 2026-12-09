@@ -643,7 +643,7 @@ impl<V: Ord + Clone> Set<&V> {
 }
 
 #[cfg(test)]
-mod additional_tests {
+mod tests {
     use super::*;
 
     #[test]
