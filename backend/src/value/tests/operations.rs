@@ -582,18 +582,6 @@ fn test_value_concat() {
     }
 }
 
-#[test]
-fn test_discriminant_order() {
-    // Just verify it returns something consistent
-    let scalar = Value::<TestConfig>::Scalar(Fr::zero());
-    let g1 = Value::<TestConfig>::G1(Arc::new(<TestConfig as Backend>::G1::generator()));
-    let vec = Value::<TestConfig>::Vec(vec![].into());
-
-    assert!(scalar.discriminant_order() < 20);
-    assert!(g1.discriminant_order() < 20);
-    assert!(vec.discriminant_order() < 20);
-}
-
 // New comprehensive algebraic property tests
 #[test]
 fn test_scalar_associativity_addition() {
@@ -937,16 +925,6 @@ fn test_zero_creation() {
 }
 
 #[test]
-fn test_discriminant_order_extended() {
-    let idx_val = Value::<TestConfig>::Index(5);
-    let scalar_val = Value::<TestConfig>::scalar_from_usize(10);
-
-    // Just ensure they return different values and don't panic
-    let _d2 = idx_val.discriminant_order();
-    let _d3 = scalar_val.discriminant_order();
-}
-
-#[test]
 fn test_typ_method() {
     let scalar = Value::<TestConfig>::scalar_from_usize(5);
     let typ = scalar.typ();
@@ -1033,13 +1011,13 @@ fn test_scalar_multiplication_variants() {
 
     // Scalar * G1Affine
     let g1_affine = Value::<TestConfig>::G1Affine(Arc::new(
-        <TestConfig as Backend>::G1::generator().normalize(),
+        <TestConfig as Backend>::G1::generator().to_affine(),
     ));
     let _result = &scalar * &g1_affine;
 
     // Scalar * G2Affine
     let g2_affine =
-        Value::<TestConfig>::G2Affine(<TestConfig as Backend>::G2::generator().normalize().into());
+        Value::<TestConfig>::G2Affine(<TestConfig as Backend>::G2::generator().to_affine().into());
     let _result = &scalar * &g2_affine;
 }
 
@@ -1489,7 +1467,7 @@ fn ram_ref_slice_matches_the_gathered_copy() {
     use crate::value::value_to_bytes;
     let mut rng = test_rng();
     let points: Vec<G1Affine<TestConfig>> = (0..8)
-        .map(|_| <TestConfig as Backend>::G1::rand(&mut rng).normalize())
+        .map(|_| <TestConfig as Backend>::G1::rand(&mut rng).to_affine())
         .collect();
     let scalars: Vec<Fr> = (0..8u64).map(Fr::from).collect();
     let run = Value::<TestConfig>::VecIndex((2..6).collect());
@@ -1517,7 +1495,7 @@ fn ram_ref_slice_of_a_g2_key_matches_the_copy() {
     use crate::value::value_to_bytes;
     type G2 = <TestConfig as Backend>::G2;
     let mut rng = test_rng();
-    let points: Vec<_> = (0..6).map(|_| G2::rand(&mut rng).normalize()).collect();
+    let points: Vec<_> = (0..6).map(|_| G2::rand(&mut rng).to_affine()).collect();
     let v = Value::<TestConfig>::vec_g2_key(points.clone());
     let view = v.ram_ref(&Value::VecIndex((1..4).collect()));
     let copy = Value::<TestConfig>::vec_g2_key(points[1..4].to_vec());
@@ -1574,14 +1552,14 @@ fn heap_payload(v: &Value<ArkBls12_381>) -> Option<*const u8> {
 fn cloning_a_value_shares_its_heap_payload() {
     type C = ArkBls12_381;
     let g2 = <C as Backend>::G2::zero();
-    let g2a = g2.normalize();
+    let g2a = g2.to_affine();
     let values: Vec<Value<C>> = vec![
         Value::VecIndex(vec![1, 2, 3].into()),
         Value::vec_scalar(vec![Fr::from(1u64); 3]),
         Value::vec_g1(vec![<C as Backend>::G1::zero(); 3]),
         Value::vec_g2(vec![g2; 3]),
         Value::vec_gt(vec![Default::default(); 3]),
-        Value::vec_g1_affine(vec![<C as Backend>::G1::zero().normalize(); 3]),
+        Value::vec_g1_affine(vec![<C as Backend>::G1::zero().to_affine(); 3]),
         Value::vec_g2_affine(vec![g2a; 3]),
         Value::vec_g2_key(vec![g2a; 3]),
         Value::Vec(vec![Value::Index(1), Value::Index(2)].into()),
@@ -1622,8 +1600,8 @@ fn conforms_to_accepts_every_representation_of_a_type() {
         (V::Index(3), ATyp::scalar()),
         (V::Index(6), ATyp::fin(evens.clone())),
         (V::g1(g1), ATyp::g1()),
-        (V::g1_affine(g1.normalize()), ATyp::g1()),
-        (V::g2_affine(g2.normalize()), ATyp::g2()),
+        (V::g1_affine(g1.to_affine()), ATyp::g1()),
+        (V::g2_affine(g2.to_affine()), ATyp::g2()),
         (V::Bool(true), ATyp::bool()),
         (V::vec_scalar(vec![Fr::from(1u64); 3]), ATyp::vec_scalar(3)),
         (
@@ -1631,10 +1609,10 @@ fn conforms_to_accepts_every_representation_of_a_type() {
             vec(ATyp::fin(evens.clone()), 3),
         ),
         (V::vec_g1(vec![g1; 2]), ATyp::vec_g1(2)),
-        (V::vec_g1_affine(vec![g1.normalize(); 2]), ATyp::vec_g1(2)),
-        (V::vec_g2_key(vec![g2.normalize(); 2]), ATyp::vec_g2(2)),
+        (V::vec_g1_affine(vec![g1.to_affine(); 2]), ATyp::vec_g1(2)),
+        (V::vec_g2_key(vec![g2.to_affine(); 2]), ATyp::vec_g2(2)),
         (
-            V::vec_g2_key(vec![g2.normalize(); 3]).ram_ref(&V::VecIndex(vec![0, 1].into())),
+            V::vec_g2_key(vec![g2.to_affine(); 3]).ram_ref(&V::VecIndex(vec![0, 1].into())),
             ATyp::vec_g2(2),
         ),
         (
@@ -1661,7 +1639,7 @@ fn conforms_to_accepts_every_representation_of_a_type() {
         (V::Scalar(Fr::from(3u64)), ATyp::fin(evens.clone())),
         (V::Index(3), ATyp::fin(evens.clone())),
         (V::Index(8), ATyp::fin(evens.clone())),
-        (V::g2_affine(g2.normalize()), ATyp::g1()),
+        (V::g2_affine(g2.to_affine()), ATyp::g1()),
         (V::vec_scalar(vec![Fr::from(1u64); 3]), ATyp::vec_scalar(4)),
         (V::vec_scalar(vec![Fr::from(1u64); 3]), ATyp::scalar()),
         (V::Scalar(Fr::from(1u64)), ATyp::vec_scalar(1)),
@@ -1671,7 +1649,7 @@ fn conforms_to_accepts_every_representation_of_a_type() {
         ),
         (V::vec_g1(vec![g1; 2]), ATyp::vec_g2(2)),
         (
-            V::vec_g2_key(vec![g2.normalize(); 3]).ram_ref(&V::VecIndex(vec![0, 1].into())),
+            V::vec_g2_key(vec![g2.to_affine(); 3]).ram_ref(&V::VecIndex(vec![0, 1].into())),
             ATyp::vec_g2(3),
         ),
         (
@@ -1827,7 +1805,7 @@ fn msm_bases_act_as_their_points() {
         use crate::value::value_to_bytes;
         let mut rng = test_rng();
         let points: Vec<G1Affine<C>> = (0..40)
-            .map(|_| <C as Backend>::G1::rand(&mut rng).normalize())
+            .map(|_| <C as Backend>::G1::rand(&mut rng).to_affine())
             .collect();
         let bases = Value::<C>::vec_g1_key(points.clone());
         let plain = Value::<C>::vec_g1_affine(points.clone());

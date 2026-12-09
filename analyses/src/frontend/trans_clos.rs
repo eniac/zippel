@@ -514,9 +514,9 @@ impl<C: AnalysisBackend> fmt::Display for TransClos<C> {
 mod tests {
     use super::*;
     use crate::QualifierPropagation;
-    use graph::testing::lowered;
     use backend::ArkBls12_381;
     use graph::QDag;
+    use graph::testing::lowered;
     use share::{Ctx, unwrap};
     use std::collections::HashSet;
 

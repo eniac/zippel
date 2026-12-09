@@ -341,17 +341,17 @@ fn make_inputs<C: Backend>(m: usize) -> (HashMap<Vid, Value<C>>, MatVec<C::F>) {
     let mat_c_t = mk_sparse_mle(triples_to_mle_evals(&r1cs.mat_c));
 
     let g_vec_proj: Vec<C::G1> = (0..ncols).map(|_| C::G1::rand(&mut rng)).collect();
-    let g_vec_aff = C::G1::normalize_batch(&g_vec_proj);
+    let g_vec_aff = C::G1::to_affine_batch(&g_vec_proj);
     // libspartan's generators: `gens_1` (g_1, h_1, shared by the PCS and the
     // sumchecks), and `gens_4`, `gens_3` for the round polynomials, each with its
     // own blinding base.
     let g_1 = C::G1::rand(&mut rng);
     let h_1 = C::G1::rand(&mut rng);
     let g_4_proj: Vec<C::G1> = (0..4).map(|_| C::G1::rand(&mut rng)).collect();
-    let g_4 = C::G1::normalize_batch(&g_4_proj);
+    let g_4 = C::G1::to_affine_batch(&g_4_proj);
     let h_4 = C::G1::rand(&mut rng);
     let g_3_proj: Vec<C::G1> = (0..3).map(|_| C::G1::rand(&mut rng)).collect();
-    let g_3 = C::G1::normalize_batch(&g_3_proj);
+    let g_3 = C::G1::to_affine_batch(&g_3_proj);
     let h_3 = C::G1::rand(&mut rng);
 
     let placeholder_tau: Vec<C::F> = vec![C::F::zero(); m];
@@ -380,7 +380,7 @@ fn make_inputs<C: Backend>(m: usize) -> (HashMap<Vid, Value<C>>, MatVec<C::F>) {
 }
 
 #[cfg(test)]
-mod cross_tests {
+mod tests {
     use backend::{Backend, Field, Value};
 
     fn corrupt_response<C: Backend>(proof: &mut [Value<C>]) {

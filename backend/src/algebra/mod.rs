@@ -137,11 +137,11 @@ pub trait Group:
     fn rand<R: Rng + ?Sized>(rng: &mut R) -> Self;
     /// `self + a`, in place.
     fn add_affine(&mut self, a: &Self::Affine);
-    /// The normalized form.
-    fn normalize(&self) -> Self::Affine;
-    /// The normalized forms, at once (one inversion for affine coordinates).
-    fn normalize_batch(v: &[Self]) -> Vec<Self::Affine>;
-    /// `self * s` for each `s` in `scalars`, normalized.
+    /// The affine form: the one an MSM consumes and equality and hashing go through.
+    fn to_affine(&self) -> Self::Affine;
+    /// The affine forms, at once (one inversion for affine coordinates).
+    fn to_affine_batch(v: &[Self]) -> Vec<Self::Affine>;
+    /// `self * s` for each `s` in `scalars`, in affine form.
     fn batch_mul(&self, scalars: &[Self::Scalar]) -> Vec<Self::Affine>;
     /// The multi-scalar multiplication `Σ scalars[i] * bases[i]`.
     ///

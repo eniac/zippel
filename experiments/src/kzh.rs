@@ -205,7 +205,7 @@ pub mod native_side {
 }
 
 #[cfg(test)]
-mod cross_tests {
+mod tests {
     use super::shared;
     use crate::cross::Direction;
     use crate::upstream::kzh::{self as kzh, OpeningProof};

@@ -72,7 +72,7 @@ fn check_keys<C: Backend, R: Rng + ?Sized>(rng: &mut R) {
     for n in [1, 5, 40] {
         let g1: Vec<C::G1> = (0..n).map(|_| C::G1::rand(rng)).collect();
         let g2: Vec<C::G2> = (0..n).map(|_| C::G2::rand(rng)).collect();
-        let (a1, a2) = (C::G1::normalize_batch(&g1), C::G2::normalize_batch(&g2));
+        let (a1, a2) = (C::G1::to_affine_batch(&g1), C::G2::to_affine_batch(&g2));
         let scalars: Vec<C::F> = (0..n).map(|_| C::F::rand(rng)).collect();
         let p1 = G1Points::<C>::keyed(a1.clone(), PreComputation::prepare);
         let p2 = G2Points::<C>::keyed(a2.clone(), PreComputation::prepare);
@@ -212,16 +212,16 @@ fn check_group<G: Group, R: Rng + ?Sized>(rng: &mut R) {
         );
         assert_eq!((p * a) * b, p * (a * b), "scalar multiplication associates");
         assert_eq!(
-            Into::<G>::into(p.normalize()),
+            Into::<G>::into(p.to_affine()),
             p,
             "normalizing keeps the element"
         );
         let mut r = p;
-        r.add_affine(&q.normalize());
+        r.add_affine(&q.to_affine());
         assert_eq!(r, p + q, "add_affine");
         assert_eq!(
             bytes(&p, G::write_bytes),
-            bytes(&p.normalize(), G::write_affine_bytes),
+            bytes(&p.to_affine(), G::write_affine_bytes),
             "both forms encode alike"
         );
         assert_eq!(
@@ -233,11 +233,11 @@ fn check_group<G: Group, R: Rng + ?Sized>(rng: &mut R) {
     for n in [0, 1, 2, 33, 300] {
         let bases: Vec<G> = (0..n).map(|_| G::rand(rng)).collect();
         let scalars: Vec<G::Scalar> = (0..n).map(|_| G::Scalar::rand(rng)).collect();
-        let affine = G::normalize_batch(&bases);
+        let affine = G::to_affine_batch(&bases);
         assert_eq!(
             affine,
-            bases.iter().map(G::normalize).collect::<Vec<_>>(),
-            "normalize_batch"
+            bases.iter().map(G::to_affine).collect::<Vec<_>>(),
+            "to_affine_batch"
         );
         let naive = bases
             .iter()
@@ -248,7 +248,7 @@ fn check_group<G: Group, R: Rng + ?Sized>(rng: &mut R) {
             let products: Vec<G> = scalars.iter().map(|s| *p * *s).collect();
             assert_eq!(
                 p.batch_mul(&scalars),
-                G::normalize_batch(&products),
+                G::to_affine_batch(&products),
                 "batch_mul"
             );
         }

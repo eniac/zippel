@@ -302,7 +302,7 @@ impl<C: Backend> Value<C> {
     ///
     /// This is the hot prover primitive. Scalar-times-group arms lower to a batched
     /// multi-scalar multiplication, and a projective basis is first converted with
-    /// `normalize_batch` so the whole batch costs one field inversion instead of one
+    /// `to_affine_batch` so the whole batch costs one field inversion instead of one
     /// per element. Group-times-group arms lower to a multi-pairing, and nested
     /// `Value::Vec` operands recurse element-wise.
     ///
@@ -323,7 +323,7 @@ impl<C: Backend> Value<C> {
                 Value::VecG2Affine(b) => *other = Value::GT(C::multi_pairing(a, b).into()),
                 // One inversion for the whole basis, then the affine MSM.
                 Value::VecIndex(_) | Value::VecScalar(_) => {
-                    Self::value_dot(&Value::vec_g1_affine(C::G1::normalize_batch(a)), other);
+                    Self::value_dot(&Value::vec_g1_affine(C::G1::to_affine_batch(a)), other);
                 }
                 Value::Vec(_) => *other = self.dot_by_elements(other),
                 Value::Index(_)
@@ -378,7 +378,7 @@ impl<C: Backend> Value<C> {
                 }
                 // One inversion for the whole basis, then the affine MSM.
                 Value::VecIndex(_) | Value::VecScalar(_) => {
-                    Self::value_dot(&Value::vec_g2_affine(C::G2::normalize_batch(b)), other);
+                    Self::value_dot(&Value::vec_g2_affine(C::G2::to_affine_batch(b)), other);
                 }
                 Value::Vec(_) => *other = self.dot_by_elements(other),
                 Value::Index(_)
@@ -490,11 +490,11 @@ impl<C: Backend> Value<C> {
                 Value::VecGT(b) => *other = Value::GT(GT::<C>::msm(b, v).into()),
                 // One inversion for the whole basis, then the affine MSM.
                 Value::VecG1(b) => {
-                    *other = Value::vec_g1_affine(C::G1::normalize_batch(b));
+                    *other = Value::vec_g1_affine(C::G1::to_affine_batch(b));
                     Self::value_dot(self, other);
                 }
                 Value::VecG2(b) => {
-                    *other = Value::vec_g2_affine(C::G2::normalize_batch(b));
+                    *other = Value::vec_g2_affine(C::G2::to_affine_batch(b));
                     Self::value_dot(self, other);
                 }
                 Value::Vec(_) => *other = self.dot_by_elements(other),

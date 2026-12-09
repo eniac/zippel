@@ -123,7 +123,7 @@ pub mod zippel_side {
             let base = VirtualPolynomial::dense_mle(nv, base_evals);
             let mut full_poly = base.clone();
             for _ in 1..md {
-                full_poly = full_poly.poly_mul(&base);
+                full_poly = &full_poly * &base;
             }
             let inputs = crate::harness_inputs([
                 (Vid("claimed_sum".to_string()), Value::Scalar(claimed_sum)),
@@ -246,7 +246,7 @@ pub mod native_side {
 // proof, and the native's subclaim holds for both.
 // ---------------------------------------------------------------------------
 #[cfg(test)]
-mod cross_tests {
+mod tests {
     use crate::cross::{Challenges, Direction};
     use crate::upstream::sumcheck::arithmetic::VirtualPolynomial;
     use crate::upstream::sumcheck::poly_iop::structs::{IOPProof, IOPProverMessage};
@@ -295,7 +295,7 @@ mod cross_tests {
             let base = backend::VirtualPolynomial::from_poly(PolyVariant::DenseMle(DenseMle::new(
                 nv, evals,
             )));
-            let full = (1..md).fold(base.clone(), |p, _| p.poly_mul(&base));
+            let full = (1..md).fold(base.clone(), |p, _| &p * &base);
 
             let (prover, verifier) = crate::cross::compile::<ArkBls12_381>(
                 "sumcheck",

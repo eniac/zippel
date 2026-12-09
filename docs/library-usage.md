@@ -164,7 +164,7 @@ input that doesn't fit its type:
 | Source type | Input | Build it with |
 |---|---|---|
 | `Mle<F, N>` | the multilinear extension of a table over `{0,1}^N` | `VirtualPolynomial::dense_mle(N, evals)` (all `2^N` entries) or `sparse_mle(N, entries)` (non-zero `(index, value)` pairs only); sums of these |
-| `Poly<F, V, D>` | a sum of products of `V`-variable multilinear polynomials, of degree at most `D` in each variable | products (`poly_mul`, `*`) and sums (`poly_add`, `+`) of `V`-variable MLEs, with at most `D` factors in each product |
+| `Poly<F, V, D>` | a sum of products of `V`-variable multilinear polynomials, of degree at most `D` in each variable | products (`*`) and sums (`+`) of `V`-variable MLEs, with at most `D` factors in each product |
 | `Uni<F, D>` | a univariate polynomial of degree at most `D` | `VirtualPolynomial::univariate(coeffs)`, constant term first |
 
 Table indices are LSB-first: entry `i` is the value at the point whose
@@ -184,7 +184,7 @@ For example, `p: Poly<F, NV, 3>`, the cube of one table:
 use zippel::backend::{Value, VirtualPolynomial};
 
 let f = VirtualPolynomial::dense_mle(nv, evals); // evals.len() == 1 << nv
-let p = Value::poly(f.poly_mul(&f).poly_mul(&f));
+let p = Value::poly(&(&f * &f) * &f);
 ```
 
 ## 4. Compile and run
@@ -278,8 +278,8 @@ complete examples.
   and `TWO_ADICITY`. `pow`, `fft` and `ifft` have default implementations
   (a radix-2 FFT over `two_adic_root`).
 - `Group`: the standard operators and scalar multiplication, plus `zero`,
-  `generator`, `is_zero`, `rand`, `add_affine`, `normalize`,
-  `normalize_batch`, `batch_mul`, `msm`, `write_bytes` and
+  `generator`, `is_zero`, `rand`, `add_affine`, `to_affine`,
+  `to_affine_batch`, `batch_mul`, `msm`, `write_bytes` and
   `write_affine_bytes`. `Affine` is the form an MSM takes; for a group with
   a single form, set it to `Self`.
 - `Pairing`: `pairing` and `multi_pairing`. A backend without a pairing

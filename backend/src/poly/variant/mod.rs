@@ -28,7 +28,7 @@ pub use uni::{DenseUni, SparseUni};
 
 /// Polynomial types supported by the backend. `Eq` is structural (the same encoding with the
 /// same contents); the language's `==` compares polynomials instead
-/// ([`VirtualPolynomial::same_polynomial`](crate::VirtualPolynomial::same_polynomial)).
+/// (`VirtualPolynomial::same_polynomial`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PolyVariant<F: Field> {
     /// Dense univariate polynomial
@@ -246,19 +246,6 @@ impl<F: Field> PolyVariant<F> {
             self.evaluate(&vec![F::zero(); num_vars])
                 .expect("a point in its variables")
         })
-    }
-
-    /// The same polynomial in the dense encoding of its kind; a sparse multivariate polynomial,
-    /// which has none, as itself.
-    #[cfg(test)]
-    pub(crate) fn to_dense(&self) -> Self {
-        match self {
-            PolyVariant::SparseUni(p) => PolyVariant::DenseUni(p.to_dense()),
-            PolyVariant::SparseMle(mle) => {
-                Self::dense_mle(mle.num_vars(), mle::to_dense(mle.num_vars(), mle.entries()))
-            }
-            _ => self.clone(),
-        }
     }
 
     /// Evaluate at a point with one coordinate per variable (one for the

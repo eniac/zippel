@@ -288,7 +288,7 @@ pub mod native_side {
 // implementation's proof.
 // ---------------------------------------------------------------------------
 #[cfg(test)]
-mod cross_tests {
+mod tests {
     use super::{shared, zippel_side};
     use crate::cross::{Challenges, Direction};
     use crate::upstream::hyperplonk::pcs::{BatchProof, Commitment, MultilinearKzgProof};

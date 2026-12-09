@@ -138,7 +138,7 @@ impl<C: Backend> Value<C> {
             },
             Value::G1(x) => match other {
                 Value::G1(y) => x == y,
-                Value::G1Affine(y) => **y == x.normalize(),
+                Value::G1Affine(y) => **y == x.to_affine(),
                 Value::Index(_)
                 | Value::Scalar(_)
                 | Value::VecIndex(_)
@@ -159,7 +159,7 @@ impl<C: Backend> Value<C> {
             },
             Value::G1Affine(x) => match other {
                 Value::G1Affine(y) => x == y,
-                Value::G1(y) => **x == y.normalize(),
+                Value::G1(y) => **x == y.to_affine(),
                 Value::Index(_)
                 | Value::Scalar(_)
                 | Value::VecIndex(_)
@@ -180,7 +180,7 @@ impl<C: Backend> Value<C> {
             },
             Value::G2(x) => match other {
                 Value::G2(y) => x == y,
-                Value::G2Affine(y) => **y == x.normalize(),
+                Value::G2Affine(y) => **y == x.to_affine(),
                 Value::Index(_)
                 | Value::Scalar(_)
                 | Value::VecIndex(_)
@@ -201,7 +201,7 @@ impl<C: Backend> Value<C> {
             },
             Value::G2Affine(x) => match other {
                 Value::G2Affine(y) => x == y,
-                Value::G2(y) => **x == y.normalize(),
+                Value::G2(y) => **x == y.to_affine(),
                 Value::Index(_)
                 | Value::Scalar(_)
                 | Value::VecIndex(_)
@@ -246,7 +246,7 @@ impl<C: Backend> Value<C> {
                 Value::VecG1Affine(ys) => xs
                     .par_iter()
                     .zip(ys.par_iter())
-                    .all(|(x, y)| &x.normalize() == y),
+                    .all(|(x, y)| &x.to_affine() == y),
                 Value::Vec(ys) => ys
                     .par_iter()
                     .zip(xs.par_iter())
@@ -273,7 +273,7 @@ impl<C: Backend> Value<C> {
                 Value::VecG1(ys) => ys
                     .par_iter()
                     .zip(xs.par_iter())
-                    .all(|(y, x)| &y.normalize() == x),
+                    .all(|(y, x)| &y.to_affine() == x),
                 Value::Vec(ys) => ys
                     .par_iter()
                     .zip(xs.par_iter())
@@ -300,7 +300,7 @@ impl<C: Backend> Value<C> {
                 Value::VecG2Affine(ys) => xs
                     .par_iter()
                     .zip(ys.par_iter())
-                    .all(|(x, y)| &x.normalize() == y),
+                    .all(|(x, y)| &x.to_affine() == y),
                 Value::Vec(ys) => ys
                     .par_iter()
                     .zip(xs.par_iter())
@@ -327,7 +327,7 @@ impl<C: Backend> Value<C> {
                 Value::VecG2(ys) => ys
                     .par_iter()
                     .zip(xs.par_iter())
-                    .all(|(y, x)| &y.normalize() == x),
+                    .all(|(y, x)| &y.to_affine() == x),
                 Value::Vec(ys) => ys
                     .par_iter()
                     .zip(xs.par_iter())

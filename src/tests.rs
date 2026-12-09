@@ -1135,7 +1135,7 @@ fn re_encoding_messages_changes_the_challenge() {
 #[test]
 fn vector_operations_run_for_every_operand_order_and_point_form() {
     let point = <<ArkBls12_381 as Backend>::G1 as backend::Group>::generator();
-    let affine = backend::Group::normalize(&point);
+    let affine = backend::Group::to_affine(&point);
     let keys = Value::vec_g1_key(vec![affine, affine]);
     let cases = [
         "let m = [[a, a], [a, a]]; verify(m * a == [[a * a, a * a], [a * a, a * a]])",

@@ -129,11 +129,11 @@ impl Group for ArkFrRistrettoPoint {
         *self += *a;
     }
 
-    fn normalize(&self) -> Self {
+    fn to_affine(&self) -> Self {
         *self
     }
 
-    fn normalize_batch(v: &[Self]) -> Vec<Self> {
+    fn to_affine_batch(v: &[Self]) -> Vec<Self> {
         v.to_vec()
     }
 

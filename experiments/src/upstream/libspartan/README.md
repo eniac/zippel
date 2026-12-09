@@ -19,7 +19,7 @@ native proof transcript. Ordinary native tests and the compatibility tests pass
 actual dependency in both directions using real Fiat–Shamir.
 
 ```sh
-cargo test --locked -j 6 -p experiments --lib spartan::cross_tests
+cargo test --locked -j 6 -p experiments --lib spartan::tests
 cargo test --locked -j 6 -p experiments --lib compatibility_tests
 ```
 

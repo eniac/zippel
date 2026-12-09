@@ -493,7 +493,7 @@ pub mod native_side {
 // proof.
 // ---------------------------------------------------------------------------
 #[cfg(test)]
-mod cross_tests {
+mod tests {
     use super::native_side::{IpaTranscript, Proof, Statement, prove, verify};
     use crate::cross::{Challenges, Direction};
     use ark_ec::{CurveGroup, VariableBaseMSM};
