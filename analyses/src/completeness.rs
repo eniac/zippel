@@ -208,9 +208,9 @@ mod tests {
     use crate::backend::GbBackendKind;
     use crate::error::AnalysisError;
     use crate::frontend::Polynomial;
-    use crate::tests::lowered;
     use backend::ArkBls12_381;
     use backend::PolyTyp;
+    use graph::testing::lowered;
 
     use share::Ctx;
     use share::unwrap;

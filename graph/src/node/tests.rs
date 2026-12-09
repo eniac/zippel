@@ -3,7 +3,7 @@
 #[cfg(test)]
 #[allow(clippy::module_inception)]
 mod node_tests {
-    use crate::tests::test_helpers::*;
+    use crate::tests::*;
     use crate::{Node, Op, Ref, mk};
     use backend::{ATyp, ArkBls12_381 as C};
     use lang::id::Vid;

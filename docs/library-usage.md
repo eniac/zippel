@@ -300,7 +300,7 @@ Three properties matter for correctness:
 - `two_adic_root(k)` is a primitive `2^k`-th root of unity for every
   `k <= TWO_ADICITY`.
 
-`backend/src/tests/conformance.rs` checks the shipped backends against
+`backend/src/backends/tests/conformance.rs` checks the shipped backends against
 these properties, and checks that their keyed operations agree with the
 plain ones. A backend added to Zippel is added to that test.
 

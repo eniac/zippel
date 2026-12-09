@@ -1,7 +1,7 @@
-use super::*;
 use crate::ArkBn254;
 use crate::poly::variant::PolyVariant;
 use crate::poly::virtual_polynomial::VirtualPolynomial;
+use crate::value::*;
 use crate::{ATyp, DivisionByZero, Field, Group};
 use ark_bn254::{Fr, G1Projective, G2Projective};
 use lang::ast::{BinOp, Exclusion};

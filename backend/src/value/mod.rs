@@ -17,8 +17,6 @@ mod sample;
 mod vector;
 
 #[cfg(test)]
-mod test_division;
-#[cfg(test)]
 mod tests;
 
 use crate::backends::keys::PreComputation;

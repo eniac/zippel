@@ -1625,3 +1625,6 @@ impl<C: Backend, R> From<CRange> for Op<C, R> {
         Op::Value(Value::VecIndex(r.into_iter().collect()))
     }
 }
+
+#[cfg(test)]
+mod tests;

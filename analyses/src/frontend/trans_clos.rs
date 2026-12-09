@@ -514,7 +514,7 @@ impl<C: AnalysisBackend> fmt::Display for TransClos<C> {
 mod tests {
     use super::*;
     use crate::QualifierPropagation;
-    use crate::tests::lowered;
+    use graph::testing::lowered;
     use backend::ArkBls12_381;
     use graph::QDag;
     use share::{Ctx, unwrap};

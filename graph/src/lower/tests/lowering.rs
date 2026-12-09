@@ -1,6 +1,6 @@
 //! Lowering whole modules to Graph IR, with a PDF of each graph when `dot` is installed.
 
-use super::test_helpers::{lowered, parse_and_check};
+use crate::testing::{lowered, parse_and_check};
 use crate::*;
 use backend::ArkBls12_381;
 use share::unwrap;

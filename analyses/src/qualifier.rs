@@ -202,10 +202,10 @@ impl QualifierPropagation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::lowered;
     use backend::ArkBls12_381;
     use backend::ir::op::mk;
     use graph::Node;
+    use graph::testing::lowered;
     use lang::typ::Qualifier;
     use share::unwrap;
 

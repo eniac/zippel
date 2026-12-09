@@ -1,5 +1,5 @@
 ---
-source: graph/src/tests/pinning_tests.rs
+source: graph/src/lower/tests/pinning.rs
 expression: rendered
 ---
 error: The verifier depends on random value `r`, which only the prover knows

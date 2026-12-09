@@ -232,8 +232,8 @@ mod tests {
     use super::KnowledgeAnalysis;
     use crate::GbBackendKind;
     use crate::QualifierPropagation;
-    use crate::tests::lowered;
     use backend::ArkBls12_381;
+    use graph::testing::lowered;
 
     use graph::WritePdf;
     use log::debug;

@@ -1,5 +1,10 @@
-//! `/` and `%` for tests, which divide by nonzero values. Elsewhere a division
-//! goes through [`Value::value_bin`], which reports a zero divisor.
+//! Tests of runtime values. `/` and `%` are defined here for tests, which divide by nonzero
+//! values; elsewhere a division goes through [`Value::value_bin`], which reports a zero divisor.
+
+mod golden_bytes;
+mod laws;
+mod operations;
+mod type_preservation;
 
 use super::Value;
 use crate::Backend;

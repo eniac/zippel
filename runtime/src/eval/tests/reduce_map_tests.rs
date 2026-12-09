@@ -2,7 +2,7 @@
 //! / `Op::LoopParam` and the streaming reduce-map evaluator.
 
 use crate::eval::eval_op;
-use crate::eval::graph_tests::helpers::{lowered, scalar};
+use crate::eval::tests::helpers::{lowered, scalar};
 use ark_ff::{One, Zero};
 use backend::PolyTyp;
 use backend::{ATyp, ArkBls12_381, Value};
@@ -253,7 +253,7 @@ fn map_eval_doubles_each_element() {
 #[test]
 fn reduce_map_over_the_hypercube_sums_the_round() {
     for free_variable in 0..3 {
-        use crate::eval::graph_tests::helpers::execute_graph;
+        use crate::eval::tests::helpers::execute_graph;
 
         // A helper function returning the computed round polynomial
         let src = r#"
@@ -313,7 +313,7 @@ fn reduce_map_over_the_hypercube_sums_the_round() {
 
 #[test]
 fn reduce_map_over_a_non_power_of_two_domain_sums_it() {
-    use crate::eval::graph_tests::helpers::execute_graph;
+    use crate::eval::tests::helpers::execute_graph;
 
     // Domain size 3 is not a power of 2, so this is not a hypercube sum; the result is
     // still the sum of the mapped polynomials.
@@ -372,7 +372,7 @@ fn reduce_map_over_a_non_power_of_two_domain_sums_it() {
 
 #[test]
 fn multiplicative_reduce_map_multiplies() {
-    use crate::eval::graph_tests::helpers::execute_graph;
+    use crate::eval::tests::helpers::execute_graph;
 
     // A multiplicative reduction is not a sumcheck round; the result is the product of
     // the mapped polynomials.
@@ -431,7 +431,7 @@ fn multiplicative_reduce_map_multiplies() {
 
 #[test]
 fn reduce_map_over_a_non_mle_sums_the_round() {
-    use crate::eval::graph_tests::helpers::execute_graph;
+    use crate::eval::tests::helpers::execute_graph;
     use backend::poly::variant::{Multivariate, Term};
     use backend::{PolyVariant, VirtualPolynomial};
 
@@ -488,7 +488,7 @@ fn reduce_map_over_a_non_mle_sums_the_round() {
 
 #[test]
 fn reduce_map_with_a_modified_loop_param_sums_it() {
-    use crate::eval::graph_tests::helpers::execute_graph;
+    use crate::eval::tests::helpers::execute_graph;
 
     // The loop parameter is modified inside the eval call: eval<0>(p, [t + one for t in tail]).
     // The evaluation points are not the loop parameter's tail coordinates.
@@ -553,7 +553,7 @@ fn reduce_map_with_a_modified_loop_param_sums_it() {
 
 #[test]
 fn reduce_map_with_a_loop_dependent_poly_sums_it() {
-    use crate::eval::graph_tests::helpers::execute_graph;
+    use crate::eval::tests::helpers::execute_graph;
 
     // Here, the polynomial being evaluated (which is `p` in the eval expression)
     // actually depends on `tail` (the loop parameter).
@@ -618,7 +618,7 @@ fn reduce_map_over_a_non_vector_domain_sums_it() {
 
 #[test]
 fn reduce_map_over_a_non_canonical_hypercube_sums_it() {
-    use crate::eval::graph_tests::helpers::execute_graph;
+    use crate::eval::tests::helpers::execute_graph;
 
     let src = r#"
         fn test_non_canonical<F: Field>(
@@ -674,7 +674,7 @@ fn reduce_map_over_a_non_canonical_hypercube_sums_it() {
 
 #[test]
 fn reduce_map_over_non_canonical_indices_sums_it() {
-    use crate::eval::graph_tests::helpers::execute_graph;
+    use crate::eval::tests::helpers::execute_graph;
 
     let src = r#"
         fn test_non_canonical_indices<F: Field>(
@@ -731,7 +731,7 @@ fn reduce_map_over_non_canonical_indices_sums_it() {
 
 #[test]
 fn reduce_map_with_an_arity_mismatch_sums_it() {
-    use crate::eval::graph_tests::helpers::execute_graph;
+    use crate::eval::tests::helpers::execute_graph;
 
     // Poly has 3 variables (so 2 tail variables needed).
     // The domain has length 8 (implying 3 tail variables).

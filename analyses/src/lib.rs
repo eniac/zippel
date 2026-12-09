@@ -61,6 +61,3 @@ pub use backend::GbBackendKind;
 pub trait AnalysisBackend: ::backend::Backend<F: ark_ff::PrimeField> {}
 
 impl<C: ::backend::Backend<F: ark_ff::PrimeField>> AnalysisBackend for C {}
-
-#[cfg(test)]
-mod tests;

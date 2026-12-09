@@ -186,3 +186,6 @@ mod vec;
 
 pub(crate) use fft::radix2;
 pub(crate) use vec::{batch_inverse, vec_rand};
+
+#[cfg(test)]
+mod tests;

@@ -230,9 +230,7 @@ fn add_sub_leaf<C: AnalysisBackend>(
 #[cfg(test)]
 mod tests {
     use super::super::multi_indices;
-    use super::super::test_helpers::{
-        assert_ideal_slot, scalar_poly_binop_ideal, trans_clos_from_src,
-    };
+    use super::super::tests::{assert_ideal_slot, scalar_poly_binop_ideal, trans_clos_from_src};
     use super::super::{Ideal, IdealBuilder};
     use backend::PolyTyp;
 

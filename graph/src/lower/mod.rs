@@ -836,3 +836,6 @@ impl<C: Backend> UDag<C> {
         Ok(GOp::Value(backend::Value::Unit))
     }
 }
+
+#[cfg(test)]
+mod tests;

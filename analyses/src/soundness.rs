@@ -692,8 +692,8 @@ mod tests {
     use crate::Var;
     use crate::backend::GbBackendKind;
     use crate::error::{AnalysisError, ExtractorRejection};
-    use crate::tests::lowered;
     use backend::ArkBls12_381;
+    use graph::testing::lowered;
 
     use share::Set;
     use share::{Ctx, unwrap};

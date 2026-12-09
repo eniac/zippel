@@ -5,7 +5,7 @@
 
 #[cfg(test)]
 mod op_construction {
-    use crate::eval::graph_tests::helpers::*;
+    use crate::eval::tests::helpers::*;
     use backend::{ATyp, Value};
     use graph::{GOp, Op};
     use lang::ast::BinOp;
@@ -501,7 +501,7 @@ mod op_construction {
 
 #[cfg(test)]
 mod op_integration {
-    use crate::eval::graph_tests::helpers::*;
+    use crate::eval::tests::helpers::*;
     use backend::{ATyp, Value};
     use graph::Op;
 

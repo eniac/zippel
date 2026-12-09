@@ -478,8 +478,8 @@ mod tests {
         );
         assert_eq!(dist, Distribution::Nonuniform);
     }
-    use crate::tests::lowered;
     use backend::ArkBls12_381;
+    use graph::testing::lowered;
 
     use petgraph::graph::NodeIndex;
     use share::unwrap;
